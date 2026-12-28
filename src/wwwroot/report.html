@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'">
+<title>Relatório PoolDisk Audit</title>
+<link rel="stylesheet" href="report.css">
+</head>
+<body>
+<header><img id="logo" src="logo.svg" alt=""><div><h1>PoolDisk Audit</h1><p>Relatório de saúde do disco</p></div><p id="when"></p></header>
+<section class="disk"><h2 id="name"></h2><p id="meta"></p></section>
+<section id="verdict"><div><h3 id="headline"></h3><p id="advice"></p><p id="lifeText"></p></div>
+  <div class="big"><b id="score"></b><span>nota de saúde</span></div><div class="big" id="lifeBox"><b id="life"></b><span>vida restante</span></div></section>
+<dl id="metrics"></dl>
+<div class="cols">
+  <section><h4>Por que esse resultado</h4><ul id="reasons"></ul></section>
+  <section><h4>Velocidade</h4><div id="speed"></div></section>
+</div>
+<section id="mapBox"><h4>Mapa da superfície</h4><div id="map"></div><p class="legend"><i class="ok"></i>bom <i class="slow"></i>lento <i class="fail"></i>falhou <i class="none"></i>não testado</p></section>
+<section id="historyBox"><h4>Histórico deste disco</h4><ul id="changes"></ul>
+  <table><thead><tr><th>Data</th><th>Resultado</th><th>Nota</th><th>Vida</th><th>Remap.</th><th>Instáveis</th><th>Leitura MB/s</th><th>Gravação MB/s</th></tr></thead><tbody id="rows"></tbody></table></section>
+<section id="notesBox"><h4>Observações</h4><ul id="notes"></ul></section>
+<section id="attrsBox"><h4>Detalhes técnicos (SMART)</h4>
+  <table><thead><tr><th>ID</th><th>Atributo</th><th>Valor</th><th>Pior</th><th>Limite</th><th>Bruto</th></tr></thead><tbody id="attrs"></tbody></table></section>
+<footer id="foot"></footer>
+<script src="common.js"></script><script src="report.js"></script>
+</body>
+</html>

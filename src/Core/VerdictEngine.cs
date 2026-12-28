@@ -1,0 +1,95 @@
+namespace PoolDiskAudit.Core;
+
+/// <summary>Transforma os números no veredito verde, amarelo ou vermelho. Os limites ficam todos aqui.</summary>
+public static class VerdictEngine
+{
+    public static Verdict Evaluate(SmartData? s, SurfaceResult? surface, DiskKind kind)
+    {
+        var reasons = new List<Reason>();
+        var score = 100;
+        void Add(Level level, int cost, string title, string text) { reasons.Add(new(level, title, text)); score -= cost; }
+        // Conta erros: a partir de 1 é cuidado, a partir de "bad" é ruim.
+        void Count(long? n, long bad, string title, string text)
+        {
+            if (n is > 0) Add(n >= bad ? Level.Ruim : Level.Cuidado, n >= bad ? 70 : 35, $"{n:N0} {title}", text);
+        }
+
+        if (s is not null)
+        {
+            var hdd = kind == DiskKind.Hdd;
+            if (kind != DiskKind.Nvme && s.Passed == false)
+                Add(Level.Ruim, 80, "O próprio disco avisou que vai falhar", "O autodiagnóstico SMART reprovou o disco.");
+            else if (s.Attributes.Any(a => a.FailingNow))
+                Add(Level.Ruim, 70, "Indicador abaixo do limite do fabricante", string.Join(", ", s.Attributes.Where(a => a.FailingNow).Select(a => a.Name)));
+            if (s.SelfTestFailed) Add(Level.Ruim, 60, "Falhou no último autoteste", "O teste interno do disco encontrou erro.");
+
+            if ((s.CriticalWarning & 0b11101) != 0)
+                Add(Level.Ruim, 80, "Alerta crítico do NVMe", "O SSD avisou de falta de reserva, perda de confiabilidade ou modo somente leitura.");
+
+            if (hdd) Count(s.Reallocated, 50, "setores remapeados", "Setores que morreram e foram trocados pela reserva do disco.");
+            else if (s.Reallocated is > 0) Add(Level.Bom, 3, $"{s.Reallocated:N0} blocos trocados", "Em SSD, alguns blocos trocados pela reserva são normais.");
+            Count(s.Pending, 10, "setores instáveis", "O disco não consegue ler esses setores direito.");
+            Count(s.Uncorrectable, 10, "setores sem correção", "Os dados desses setores não puderam ser recuperados.");
+            Count(s.ReportedErrors, 20, "erros de leitura sem correção", "Erros que o disco já registrou durante o uso.");
+            Count(s.MediaErrors, 50, "erros de integridade", "O SSD já falhou ao ler ou gravar dados.");
+
+            if (s.Spare is { } spare && s.SpareThreshold is { } min)
+            {
+                if (spare <= min) Add(Level.Ruim, 70, $"Reserva do SSD em {spare}%", "Quase não há blocos reservas pra trocar os que falharem.");
+                else if (spare <= min + 20) Add(Level.Cuidado, 35, $"Reserva do SSD em {spare}%", "Os blocos reservas estão acabando.");
+            }
+            if (s.WearPercent is { } wear && !hdd)
+            {
+                if (wear >= 100) Add(Level.Ruim, 70, "Vida útil esgotada", "Já passou do desgaste previsto pelo fabricante. Pode funcionar mais um tempo, mas sem garantia.");
+                else if (wear >= 80) Add(Level.Cuidado, 40, $"SSD bem gasto: {wear}% usado", "Está chegando no fim do desgaste previsto.");
+                else score -= wear / 4;
+            }
+            if (s.Temperature is { } t)
+            {
+                var limit = hdd ? 55 : s.TemperatureLimit ?? 70;
+                if (t >= limit) Add(Level.Cuidado, 31, $"Quente demais: {t} °C", "Melhore a ventilação e analise de novo.");
+            }
+            if (s.CrcErrors is > 0) Add(Level.Bom, 2, $"{s.CrcErrors:N0} erros de comunicação", "Costuma ser cabo ou adaptador, não o disco. Se o número subir, troque o cabo.");
+            if (hdd && s.Hours is > 30000) Add(Level.Bom, 8, $"{s.Hours:N0} horas ligado", "Disco rodado. Só isso não é defeito, mas mantenha backup.");
+        }
+
+        if (surface is { Bad: > 0 })
+            Add(surface.Bad >= 2 ? Level.Ruim : Level.Cuidado, surface.Bad >= 2 ? 80 : 45, $"{surface.Bad} falhas de leitura na superfície", "O app não conseguiu ler pontos do disco.");
+        if (surface is { Tested: > 0 } && surface.Slow * 50 > surface.Tested)
+            Add(Level.Cuidado, 31, $"{surface.Slow} pontos lentos", "Demoraram bem mais que o normal pra responder.");
+        if (surface is { StoppedEarly: true, Bad: < 2 })
+            Add(Level.Cuidado, 31, "Teste de superfície incompleto", "O disco respondeu devagar demais e o tempo acabou.");
+
+        var worst = reasons.Count == 0 ? Level.Bom : reasons.Max(r => r.Level);
+        if (s is null && worst != Level.Ruim) // sem SMART não dá pra dizer que está bom
+        {
+            reasons.Insert(0, new(Level.Desconhecido, "Não consegui ler a saúde (SMART)", "O adaptador pode estar bloqueando. Ligue direto na SATA ou use outro adaptador."));
+            return new(Level.Desconhecido, null, "Não dá pra garantir", "Sem os dados de saúde, eu não posso dizer que esse disco está bom.", null, null, reasons);
+        }
+
+        score = worst switch { Level.Ruim => Math.Clamp(score, 1, 30), Level.Cuidado => Math.Clamp(score, 31, 69), _ => Math.Clamp(score, 70, 100) };
+        int? life = kind != DiskKind.Hdd && s?.WearPercent is { } w ? Math.Clamp(100 - w, 0, 100) : null;
+        if (worst == Level.Bom && reasons.Count == 0) reasons.Add(new(Level.Bom, "Nenhum sinal de defeito", "Os indicadores lidos estão dentro do normal."));
+        var (headline, advice) = worst switch
+        {
+            Level.Ruim => ("Não use mais", "Salve o que for importante agora e troque esse disco."),
+            Level.Cuidado => ("Toma cuidado", "Faça backup e não deixe nada importante só nele."),
+            _ => ("Pode usar de boa", "Mesmo assim, mantenha backup: nenhum disco avisa sempre antes de falhar.")
+        };
+        return new(worst, score, headline, advice, life, LifeText(s, kind, worst), reasons.OrderByDescending(r => r.Level).ToList());
+    }
+
+    private static string? LifeText(SmartData? s, DiskKind kind, Level level)
+    {
+        if (kind == DiskKind.Hdd) return level switch
+        {
+            Level.Ruim => "Risco alto de falhar", Level.Cuidado => "Risco médio de falhar", _ => "Risco baixo de falhar"
+        };
+        if (level == Level.Ruim || s?.WearPercent is not { } wear) return null;
+        if (wear < 3 || s.Hours is not >= 500) return "Pouco uso ainda pra estimar em anos";
+        var years = (double)s.Hours * (100 - wear) / wear / (8 * 365);
+        return years > 10 ? "Mais de 10 anos no ritmo atual, com 8 h por dia"
+            : years < 1 ? "Menos de 1 ano no ritmo atual, com 8 h por dia"
+            : $"Cerca de {years:0.#} anos no ritmo atual, com 8 h por dia";
+    }
+}

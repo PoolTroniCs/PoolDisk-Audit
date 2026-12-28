@@ -1,0 +1,231 @@
+'use strict';
+const host = window.chrome?.webview;
+const post = m => host ? host.postMessage(m) : window.demo?.(m);
+const state = new Map(); // id do disco -> situação na tela
+let disks = [], current = null, admin = true, viewing = false, past = [];
+
+const colors = { ok: '#19e3ff', slow: '#ffc02e', bad: '#ff4766' };
+const of = id => { if (!state.has(id)) state.set(id, { busy: null, pct: 0, stage: '', cells: [], total: 400, report: null, changes: [], rows: [], message: '' }); return state.get(id); };
+
+function receive(m) {
+  if (m.type === 'hello') { $('version').textContent = 'versão ' + m.version; admin = m.admin; $('admin').hidden = admin; return; }
+  if (m.type === 'disks') {
+    disks = m.disks;
+    for (const id of state.keys()) if (!disks.some(d => d.id === id)) state.delete(id);
+    if (!disks.some(d => d.id === current)) current = disks[0]?.id ?? null;
+    drawList(); drawView(); return;
+  }
+  if (m.type === 'history') { past = m.disks; drawPast(); return; }
+  if (m.type === 'pdf') {
+    $('saved').className = m.error ? 'fail' : ''; $('savedText').textContent = m.error ?? 'PDF salvo em ' + m.path;
+    $('openPdf').hidden = $('showPdf').hidden = !!m.error; return;
+  }
+  if (!disks.some(d => d.id === m.id)) return;
+  const s = of(m.id);
+  if (m.pct != null) s.pct = m.pct;
+  switch (m.type) {
+    case 'progress': s.stage = m.stage; break;
+    case 'surface': s.total = m.total; s.cells[m.index] = { state: m.state, at: performance.now() }; break;
+    case 'speed': s.stage = `Lendo a ${nf(m.mbps)} MB/s`; break;
+    case 'writeProgress': s.stage = 'Testando a gravação'; break;
+    case 'result': s.fresh = s.busy === 'analyze'; Object.assign(s, { report: m.report, changes: m.changes, rows: m.rows, message: m.warning ?? '', busy: null });
+      if (viewing) post({ cmd: 'history' }); break;
+    case 'canceled': s.busy = null; s.message = 'Você parou o teste.'; break;
+    case 'error': s.busy = null; s.message = m.message; break;
+  }
+  updateItem(m.id);
+  if (m.id !== current) return;
+  if (m.type === 'surface' || m.type === 'writeProgress') drawProgress(s); else drawView();
+}
+
+function analyze(id) {
+  const s = of(id);
+  if (s.busy) return;
+  Object.assign(s, { busy: 'analyze', pct: 0, stage: 'Preparando', cells: [], report: null, message: '' });
+  updateItem(id); if (id === current) drawView();
+  post({ cmd: 'analyze', id });
+}
+
+function drawList() {
+  $('disks').replaceChildren(...disks.map(d => {
+    const b = el('button', null, 'disk'); b.dataset.id = d.id;
+    const info = [size(d.size), d.bus, d.letters.map(l => l + ':').join(' '), d.isSystem ? 'Windows' : ''].filter(Boolean).join(' · ');
+    b.append(el('strong', d.model), el('span', info), el('i'));
+    b.onclick = () => { current = d.id; showPast(false); for (const x of disks) updateItem(x.id); drawView(); };
+    return b;
+  }));
+  for (const d of disks) updateItem(d.id);
+  $('all').disabled = !disks.length;
+}
+
+function updateItem(id) {
+  const b = [...$('disks').children].find(x => x.dataset.id === id); if (!b) return;
+  const s = of(id);
+  b.className = 'disk ' + (s.busy ? 'busy' : s.report ? tones[s.report.verdict.level] : '');
+  b.setAttribute('aria-current', id === current && !viewing);
+  b.lastChild.style.transform = `scaleX(${s.busy ? s.pct / 100 : 0})`;
+}
+
+function drawProgress(s) {
+  $('stageName').textContent = s.stage;
+  $('headline').textContent = Math.round(s.pct) + '%';
+  $('bar').firstElementChild.style.transform = `scaleX(${s.pct / 100})`;
+}
+
+function drawView() {
+  const d = disks.find(x => x.id === current);
+  for (const x of disks) updateItem(x.id);
+  $('past').hidden = !viewing; $('empty').hidden = !!d || viewing; $('view').hidden = !d || viewing;
+  if (!d || viewing) return;
+  const s = of(d.id), r = s.report, v = r?.verdict;
+  const kind = kindNames[r?.disk.kind ?? d.kind];
+  $('name').textContent = r?.smart?.model ?? d.model;
+  $('meta').textContent = [kind, size(d.size), d.bus, 'serial ' + (r?.smart?.serial ?? (d.serial || 'não informado'))].join(' · ');
+  $('go').textContent = s.busy ? 'Parar' : r ? 'Analisar de novo' : 'Analisar';
+  $('go').classList.toggle('stop', !!s.busy);
+  $('pdf').disabled = !!s.busy || !r;
+  $('write').disabled = !!s.busy || !r || v.level === 'ruim' || !d.letters.length;
+  $('write').title = !r ? 'Analise o disco primeiro' : v.level === 'ruim' ? 'Bloqueado: gravar pode terminar de matar um disco ruim'
+    : !d.letters.length ? 'O disco não tem partição com letra no Windows' : 'Cria um arquivo temporário de até 2 GB e apaga no final';
+  $('message').textContent = s.message; $('message').hidden = !s.message;
+
+  const box = $('verdict');
+  box.className = 'verdict ' + (v && !s.busy ? tones[v.level] : '');
+  $('bar').hidden = !s.busy; $('scores').hidden = $('lifeText').hidden = !v || !!s.busy;
+  $('advice').textContent = '';
+  if (s.busy) drawProgress(s);
+  else if (v) {
+    $('stageName').textContent = 'Resultado'; $('headline').textContent = v.headline; $('advice').textContent = v.advice;
+    $('score').textContent = v.score ?? '–'; $('lifeBox').hidden = v.lifePercent == null; $('life').textContent = v.lifePercent + '%';
+    $('lifeText').textContent = v.lifeText ?? '';
+    if (s.fresh) { s.fresh = false; void box.offsetWidth; box.classList.add('reveal'); }
+  } else {
+    $('stageName').textContent = 'Pronto'; $('headline').textContent = 'Bora analisar?';
+    $('advice').textContent = 'Leio a saúde, a superfície e a velocidade. A análise não grava nada no disco.';
+  }
+
+  $('report').hidden = !r || s.busy === 'analyze';
+  if (r) drawReport(r, s);
+}
+
+function drawReport(r, s) {
+  const items = metricItems(r);
+  $('metrics').hidden = !items.length;
+  $('metrics').replaceChildren(...items);
+  $('reasons').replaceChildren(...reasonItems(r.verdict.reasons));
+  $('speed').replaceChildren(...speedItems(r));
+  $('notes').replaceChildren(...r.notes.map(n => el('li', n)));
+  $('attrs').replaceChildren(...attrRows(r));
+  $('historyBox').hidden = !s.rows.length;
+  $('changes').replaceChildren(...(s.changes.length ? reasonItems(s.changes) : [el('li', 'Primeira análise desse disco. Na próxima, eu comparo com esta.')]));
+  $('rows').replaceChildren(historyTable(s.rows));
+}
+
+function historyTable(rows, key) {
+  const box = el('div', null, 'scroll'), table = el('table'), head = el('tr'), body = el('tbody'), top = el('thead');
+  for (const x of ['Data', 'Resultado', 'Nota', 'Vida', 'Remapeados', 'Instáveis', 'Leitura MB/s', 'Gravação MB/s']) head.append(el('th', x));
+  if (key) head.append(el('th', 'Relatório'));
+  body.append(...rows.map(h => {
+    const t = historyRow(h);
+    if (key) { const c = el('td'), b = el('button', 'Salvar PDF', 'link'); b.onclick = () => savePdf({ key, when: h.when }); c.append(b); t.append(c); }
+    return t;
+  }));
+  top.append(head); table.append(top, body); box.append(table); return box;
+}
+
+function drawPast() {
+  const q = $('search').value.trim().toLowerCase();
+  const list = past.filter(d => (d.model + ' ' + d.serial).toLowerCase().includes(q));
+  $('pastList').replaceChildren(...(list.length ? list.map(d => {
+    const e = el('section', null, 'past'); e.append(el('h4', d.model), el('p', `${size(d.size)} · serial ${d.serial}`), historyTable(d.rows, d.key)); return e;
+  }) : [el('p', past.length ? 'Nenhum disco com esse modelo ou serial.' : 'Nada por aqui ainda. Analise um disco e ele entra no histórico.')]));
+}
+
+function showPast(on) {
+  viewing = on; $('history').setAttribute('aria-pressed', on);
+  if (on) post({ cmd: 'history' });
+  drawView();
+}
+
+function savePdf(what) {
+  $('saved').hidden = false; $('saved').className = ''; $('savedText').textContent = 'Gerando o PDF…';
+  $('openPdf').hidden = $('showPdf').hidden = true;
+  document.querySelector('main').scrollTop = 0;
+  post({ cmd: 'pdf', ...what });
+}
+
+/* O desenho do disco é o próprio mapa: cada pedaço aceso é um ponto que foi lido. */
+const canvas = $('map'), g = canvas.getContext('2d'), still = matchMedia('(prefers-reduced-motion: reduce)');
+function frame(now) {
+  requestAnimationFrame(frame);
+  const d = disks.find(x => x.id === current); if (!d || viewing || document.hidden) return;
+  const s = of(d.id), t = still.matches ? 0 : now / 1000, hdd = (s.report?.disk.kind ?? d.kind) === 'hdd';
+  const v = s.report && !s.busy ? s.report.verdict.level : null;
+  const tone = { bom: '#2bff9e', cuidado: '#ffc02e', ruim: '#ff4766', desconhecido: '#93a1c4' }[v] ?? '#19e3ff';
+  g.clearRect(0, 0, 840, 840); g.save(); g.translate(420, 420);
+  hdd ? platter(s, t, now, tone) : chip(s, t, now, tone);
+  g.restore();
+}
+function paint(c, now, idle) {
+  if (!c) { g.fillStyle = idle; g.shadowBlur = 0; g.globalAlpha = 1; return; }
+  const age = still.matches ? 1 : Math.min(1, (now - c.at) / 700);
+  g.fillStyle = age < .25 ? '#ffffff' : colors[c.state];
+  g.globalAlpha = c.state === 'ok' ? 1 - age * .45 : 1;
+}
+function platter(s, t, now, tone) {
+  const rings = 8, per = Math.ceil(s.total / rings), step = Math.PI * 2 / per;
+  g.save(); g.rotate(t * (s.busy ? .9 : .12));
+  for (let i = 0; i < s.total; i++) {
+    const r = 372 - Math.floor(i / per) * 31, a = (i % per) * step;
+    paint(s.cells[i], now, '#18213a');
+    g.beginPath(); g.arc(0, 0, r, a, a + step * .8); g.arc(0, 0, r - 23, a + step * .8, a, true); g.fill();
+  }
+  g.restore(); g.globalAlpha = 1;
+  g.lineWidth = 5; g.strokeStyle = tone; g.shadowColor = tone; g.shadowBlur = 26;
+  g.beginPath(); g.arc(0, 0, 392, 0, 7); g.stroke();
+  g.beginPath(); g.arc(0, 0, 84, 0, 7); g.fillStyle = '#0e1220'; g.fill(); g.stroke(); pulse(t, tone, 58, s.busy);
+  if (s.busy) { // braço de leitura acompanha a posição do teste
+    const r = 360 - (s.pct / 100) * 230;
+    g.strokeStyle = '#eef4ff'; g.lineWidth = 9; g.lineCap = 'round'; g.shadowColor = '#19e3ff';
+    g.beginPath(); g.moveTo(385, 385); g.lineTo(r * .72, r * .5); g.stroke();
+    g.beginPath(); g.arc(r * .72, r * .5, 13, 0, 7); g.fillStyle = '#19e3ff'; g.fill();
+  }
+  g.shadowBlur = 0;
+}
+function chip(s, t, now, tone) {
+  g.strokeStyle = tone; g.lineWidth = 5; g.shadowColor = tone; g.shadowBlur = 24;
+  g.beginPath(); g.roundRect(-330, -330, 660, 660, 26); g.stroke(); g.shadowBlur = 0;
+  for (let i = 0; i < 14; i++) for (let side = 0; side < 4; side++) { // terminais com um sinal correndo
+    g.save(); g.rotate(side * Math.PI / 2);
+    g.globalAlpha = s.busy ? .3 + .7 * Math.max(0, Math.sin(t * 7 - i * .55 - side * 1.6)) : .4;
+    g.fillStyle = tone; g.fillRect(-300 + i * 44, -386, 26, 40); g.restore();
+  }
+  g.globalAlpha = 1;
+  // 30 x 30 menos o miolo de 10 x 10 = 800 células: exatamente uma por ponto testado
+  for (let n = 0, i = 0; n < 900; n++) {
+    const x = n % 30, y = Math.floor(n / 30);
+    if (x > 9 && x < 20 && y > 9 && y < 20) continue;
+    paint(s.cells[i++], now, '#18213a');
+    g.fillRect(-314 + x * 21, -314 + y * 21, 17, 17);
+  }
+  g.globalAlpha = 1; pulse(t, tone, 70, s.busy);
+}
+function pulse(t, tone, w, busy) {
+  const beat = [[-1, 0], [-.45, 0], [-.25, -.55], [.05, .6], [.3, -.3], [.42, 0], [1, 0]];
+  g.strokeStyle = tone; g.lineWidth = 7; g.lineCap = g.lineJoin = 'round'; g.shadowColor = tone; g.shadowBlur = 20;
+  const k = busy ? 1 + .18 * Math.sin(t * 9) : 1 + .06 * Math.sin(t * 2);
+  g.beginPath(); beat.forEach(([x, y], n) => g[n ? 'lineTo' : 'moveTo'](x * w, y * w * k)); g.stroke(); g.shadowBlur = 0;
+}
+
+$('go').onclick = () => of(current).busy ? post({ cmd: 'cancel', id: current }) : analyze(current);
+$('write').onclick = () => { const s = of(current); Object.assign(s, { busy: 'write', pct: 0, stage: 'Testando a gravação', message: '' }); updateItem(current); drawView(); post({ cmd: 'write', id: current }); };
+$('all').onclick = () => disks.forEach(d => analyze(d.id));
+$('pdf').onclick = () => savePdf({ id: current });
+$('history').onclick = () => showPast(!viewing);
+$('search').oninput = drawPast;
+$('openPdf').onclick = () => post({ cmd: 'openPdf' });
+$('showPdf').onclick = () => post({ cmd: 'showPdf' });
+$('refresh').onclick = () => post({ cmd: 'refresh' });
+host?.addEventListener('message', e => receive(e.data));
+requestAnimationFrame(frame);
+post({ cmd: 'ready' });

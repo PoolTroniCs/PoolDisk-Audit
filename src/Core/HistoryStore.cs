@@ -1,0 +1,111 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+
+namespace PoolDiskAudit.Core;
+
+public static class AppJson
+{
+    public static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
+    };
+}
+
+/// <summary>Uma linha do histórico, já resumida pra mostrar na tela e no PDF.</summary>
+public sealed record HistoryRow(DateTime When, Level Level, int? Score, int? Life, long? Reallocated, long? Pending, long? Hours, double? Read, double? Write);
+public sealed record HistoryDisk(string Key, string Model, string Serial, long Size, List<HistoryRow> Rows);
+
+/// <summary>Guarda as análises em um arquivo por disco, só neste PC.</summary>
+public sealed partial class HistoryStore(string folder)
+{
+    private readonly Lock _lock = new();
+
+    /// <summary>Só vale o serial lido pelo SMART: sem SMART, o serial pode ser do adaptador e misturaria discos diferentes.</summary>
+    public static string? KeyOf(Report r) => string.IsNullOrWhiteSpace(r.Smart?.Serial) ? null : Clean($"{r.Smart.Model}_{r.Smart.Serial}");
+
+    public static string Clean(string text) => Unsafe().Replace(text.Trim(), "_");
+
+    /// <summary>Salva a análise. Se for a mesma (mesmo horário), atualiza em vez de repetir.</summary>
+    public void Save(Report report)
+    {
+        if (KeyOf(report) is not { } key) return;
+        lock (_lock)
+        {
+            var list = Load(key);
+            list.RemoveAll(r => r.When == report.When);
+            list.Add(report);
+            list.Sort((a, b) => a.When.CompareTo(b.When));
+            Directory.CreateDirectory(folder);
+            var path = PathOf(key);
+            File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(list, AppJson.Options));
+            File.Move(path + ".tmp", path, true); // troca de uma vez, pra não perder tudo se faltar luz
+        }
+    }
+
+    public List<Report> Load(string key)
+    {
+        lock (_lock)
+        {
+            var path = PathOf(key);
+            if (!File.Exists(path)) return [];
+            try { return JsonSerializer.Deserialize<List<Report>>(File.ReadAllText(path), AppJson.Options) ?? []; }
+            catch (JsonException)
+            {
+                File.Move(path, $"{path}.{DateTime.Now:yyyyMMddHHmmss}.danificado"); // guarda o arquivo ruim em vez de apagar
+                return [];
+            }
+        }
+    }
+
+    public List<HistoryDisk> All()
+    {
+        if (!Directory.Exists(folder)) return [];
+        var disks = new List<HistoryDisk>();
+        foreach (var file in Directory.GetFiles(folder, "*.json"))
+        {
+            var key = Path.GetFileNameWithoutExtension(file);
+            if (Load(key) is not { Count: > 0 } list) continue;
+            var last = list[^1];
+            disks.Add(new(key, last.Smart?.Model ?? last.Disk.Model, last.Smart?.Serial ?? "", last.Disk.Size, Rows(list)));
+        }
+        return disks.OrderByDescending(d => d.Rows[0].When).ToList();
+    }
+
+    /// <summary>Mais novo primeiro.</summary>
+    public static List<HistoryRow> Rows(IEnumerable<Report> list) => list.OrderByDescending(r => r.When).Select(r => new HistoryRow(
+        r.When, r.Verdict.Level, r.Verdict.Score, r.Verdict.LifePercent, r.Smart?.Reallocated, r.Smart?.Pending, r.Smart?.Hours,
+        r.Speed.Count > 0 ? r.Speed.Max(p => p.Mbps) : null, r.WriteMbps)).ToList();
+
+    /// <summary>Diz o que mudou de uma análise pra outra.</summary>
+    public static List<Reason> Compare(Report before, Report now)
+    {
+        var changes = new List<Reason>();
+        var since = $"Desde {before.When:dd/MM/yyyy HH:mm}";
+        void Up(long? a, long? b, Level level, string what)
+        {
+            if (a is not null && b > a) changes.Add(new(level, $"+{b - a:N0} {what}", $"{since}: foi de {a:N0} pra {b:N0}."));
+        }
+        if (before.Smart is { } x && now.Smart is { } y)
+        {
+            Up(x.Reallocated, y.Reallocated, now.Disk.Kind == DiskKind.Hdd ? Level.Ruim : Level.Cuidado, now.Disk.Kind == DiskKind.Hdd ? "setores remapeados" : "blocos trocados");
+            Up(x.Pending, y.Pending, Level.Ruim, "setores instáveis");
+            Up(x.Uncorrectable, y.Uncorrectable, Level.Ruim, "setores sem correção");
+            Up(x.ReportedErrors, y.ReportedErrors, Level.Ruim, "erros de leitura sem correção");
+            Up(x.MediaErrors, y.MediaErrors, Level.Ruim, "erros de integridade");
+            Up(x.CrcErrors, y.CrcErrors, Level.Cuidado, "erros de comunicação (cabo ou adaptador)");
+            Up(x.WearPercent, y.WearPercent, Level.Bom, "ponto(s) de desgaste");
+            if (y.Pending < x.Pending)
+                changes.Add(new(Level.Bom, $"{x.Pending - y.Pending:N0} setores instáveis a menos", $"{since}: foram relidos ou trocados pela reserva."));
+        }
+        if (before.Surface?.Bad is { } b0 && now.Surface?.Bad is { } b1 && b1 > b0)
+            changes.Add(new(Level.Ruim, "Mais falhas na superfície", $"{since}: foi de {b0} pra {b1}."));
+        if (!changes.Any(c => c.Level != Level.Bom))
+            changes.Insert(0, new(Level.Bom, "Não piorou", $"{since}, os indicadores de defeito não subiram."));
+        return changes.OrderByDescending(c => c.Level).ToList();
+    }
+
+    private string PathOf(string key) => Path.Combine(folder, Clean(key) + ".json");
+
+    [GeneratedRegex(@"[^A-Za-z0-9_-]+")] private static partial Regex Unsafe();
+}

@@ -1,0 +1,68 @@
+namespace PoolDiskAudit.Core;
+
+public enum DiskKind { Desconhecido, Hdd, Ssd, Nvme }
+public enum Level { Desconhecido, Bom, Cuidado, Ruim }
+
+public sealed record DiskInfo(
+    string Id, int Number, string Model, string Serial, long Size, string Bus,
+    DiskKind Kind, bool IsSystem, string[] Letters);
+
+public sealed record SmartAttribute(int Id, string Name, int Value, int Worst, int Threshold, string Raw, bool FailingNow);
+
+public sealed class SmartData
+{
+    public string? Model { get; set; }
+    public string? Serial { get; set; }
+    public string? Firmware { get; set; }
+    public DiskKind Kind { get; set; }
+    public string? LinkSpeed { get; set; }
+    public bool? Passed { get; set; }
+    public long? Hours { get; set; }
+    public long? PowerCycles { get; set; }
+    public int? Temperature { get; set; }
+    public int? TemperatureLimit { get; set; }
+    /// <summary>Desgaste do SSD em %. Pode passar de 100.</summary>
+    public int? WearPercent { get; set; }
+    public double? WrittenTb { get; set; }
+    public long? Reallocated { get; set; }
+    public long? Pending { get; set; }
+    public long? Uncorrectable { get; set; }
+    public long? ReportedErrors { get; set; }
+    public long? CrcErrors { get; set; }
+    public long? MediaErrors { get; set; }
+    public int? Spare { get; set; }
+    public int? SpareThreshold { get; set; }
+    public int CriticalWarning { get; set; }
+    public bool SelfTestFailed { get; set; }
+    public List<SmartAttribute> Attributes { get; set; } = [];
+}
+
+public sealed class SurfaceResult
+{
+    public int Planned { get; set; }
+    public int Tested { get; set; }
+    public int Slow { get; set; }
+    public int Bad { get; set; }
+    public bool StoppedEarly { get; set; }
+    /// <summary>Uma letra por ponto: o = bom, l = lento, x = falhou.</summary>
+    public string Map { get; set; } = "";
+}
+
+public sealed record SpeedPoint(int Position, double Mbps);
+public sealed record Reason(Level Level, string Title, string Text);
+public sealed record Verdict(Level Level, int? Score, string Headline, string Advice, int? LifePercent, string? LifeText, List<Reason> Reasons);
+
+public sealed class Report
+{
+    public required DiskInfo Disk { get; set; }
+    public DateTime When { get; set; } = DateTime.Now;
+    public SmartData? Smart { get; set; }
+    public SurfaceResult? Surface { get; set; }
+    public List<SpeedPoint> Speed { get; set; } = [];
+    public double? WriteMbps { get; set; }
+    public required Verdict Verdict { get; set; }
+    public List<string> Notes { get; set; } = [];
+}
+
+/// <summary>Erro com texto pronto pra mostrar na tela.</summary>
+public sealed class AppException(string message) : Exception(message);

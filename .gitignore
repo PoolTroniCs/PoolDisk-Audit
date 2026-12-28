@@ -1,0 +1,8 @@
+bin/
+obj/
+*.user
+.vs/
+dist/
+# Relatórios e histórico têm seriais: nunca vão pro GitHub
+relatorios/
+historico/

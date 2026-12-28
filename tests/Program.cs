@@ -1,0 +1,62 @@
+using PoolDiskAudit.Core;
+
+var failed = 0;
+void Check(string name, bool ok) { Console.WriteLine($"{(ok ? "OK   " : "FALHA")} {name}"); if (!ok) failed++; }
+
+static string Ata(int rotation, bool passed, params (int id, string name, int value, string raw)[] attrs) =>
+    $$"""{"model_name":"TESTE","rotation_rate":{{rotation}},"smart_status":{"passed":{{(passed ? "true" : "false")}}},"power_on_time":{"hours":9000},"temperature":{"current":35},"ata_smart_attributes":{"table":[{{string.Join(",", attrs.Select(a => $$"""{"id":{{a.id}},"name":"{{a.name}}","value":{{a.value}},"worst":{{a.value}},"thresh":0,"when_failed":"","raw":{"value":999999,"string":"{{a.raw}}"} }"""))}}]} }""";
+static string Nvme(int warning, int used, int spare, int media) =>
+    $$"""{"smart_status":{"passed":{{(warning == 0 ? "true" : "false")}}},"power_on_time":{"hours":3000},"temperature":{"current":40},"nvme_smart_health_information_log":{"critical_warning":{{warning}},"percentage_used":{{used}},"available_spare":{{spare}},"available_spare_threshold":10,"media_errors":{{media}},"data_units_written":2000000} }""";
+static Verdict V(string json, SurfaceResult? surface = null) { var s = SmartReader.Parse(json)!; return VerdictEngine.Evaluate(s, surface, s.Kind); }
+var ok = new SurfaceResult { Planned = 400, Tested = 400 };
+
+(int, string, int, string) R(string raw) => (5, "Reallocated_Sector_Ct", 100, raw);
+Check("HD limpo é verde", V(Ata(7200, true, R("0")), ok).Level == Level.Bom);
+Check("HD com 3 remapeados é amarelo", V(Ata(7200, true, R("3")), ok).Level == Level.Cuidado);
+Check("HD com 50 remapeados é vermelho", V(Ata(7200, true, R("50")), ok).Level == Level.Ruim);
+Check("HD com 12 instáveis é vermelho", V(Ata(7200, true, (197, "Current_Pending_Sector", 100, "12"))).Level == Level.Ruim);
+Check("SMART reprovado é vermelho", V(Ata(7200, false, R("0")), ok).Level == Level.Ruim);
+Check("Erro de cabo (CRC) não condena o disco", V(Ata(7200, true, (199, "UDMA_CRC_Error_Count", 200, "500")), ok).Level == Level.Bom);
+Check("HD não promete vida em %", V(Ata(7200, true, R("0"))).LifePercent is null);
+Check("SSD SATA: vida pelo valor normalizado", V(Ata(0, true, (231, "SSD_Life_Left", 87, "87"))).LifePercent == 87);
+Check("SSD SATA com 85% gasto é amarelo", V(Ata(0, true, (202, "Percent_Lifetime_Remain", 15, "85"))).Level == Level.Cuidado);
+Check("Crucial: pendente ECC é ignorado", V(Ata(0, true, (197, "Current_Pending_ECC_Cnt", 100, "1"))).Level == Level.Bom);
+Check("NVMe saudável é verde", V(Nvme(0, 3, 100, 0), ok).Level == Level.Bom);
+Check("NVMe só quente é amarelo, não vermelho", V(Nvme(2, 3, 100, 0).Replace("\"current\":40", "\"current\":85")).Level == Level.Cuidado);
+Check("NVMe somente leitura é vermelho", V(Nvme(8, 3, 100, 0)).Level == Level.Ruim);
+Check("NVMe sem reserva é vermelho", V(Nvme(0, 3, 9, 0)).Level == Level.Ruim);
+Check("NVMe com 100% gasto é vermelho", V(Nvme(0, 104, 100, 0)) is { Level: Level.Ruim, LifePercent: 0 });
+Check("Duas falhas de superfície é vermelho", V(Nvme(0, 3, 100, 0), new() { Planned = 400, Tested = 400, Bad = 2 }).Level == Level.Ruim);
+Check("Sem SMART nunca é verde", VerdictEngine.Evaluate(null, ok, DiskKind.Hdd) is { Level: Level.Desconhecido, Score: null });
+Check("Sem SMART mas com falhas é vermelho", VerdictEngine.Evaluate(null, new() { Tested = 10, Bad = 5 }, DiskKind.Hdd).Level == Level.Ruim);
+Check("Resposta inválida do smartctl não quebra", SmartReader.Parse("") is null && SmartReader.Parse("{}") is null);
+
+// Histórico, numa pasta temporária
+var temp = Path.Combine(Path.GetTempPath(), "PoolDiskTeste-" + Guid.NewGuid().ToString("N"));
+var store = new HistoryStore(temp);
+Report Rep(string raw, int day, string serial = "ABC/1") { var s = SmartReader.Parse(Ata(7200, true, R(raw)))!; s.Serial = serial; return new Report { Disk = new("x", 1, "TESTE", "", 1000, "USB", DiskKind.Hdd, false, []), When = new DateTime(2026, 1, day, 10, 0, 0, DateTimeKind.Local), Smart = s, Verdict = VerdictEngine.Evaluate(s, ok, DiskKind.Hdd) }; }
+var (r1, r2) = (Rep("3", 1), Rep("9", 2));
+store.Save(r2); store.Save(r1); store.Save(Rep("0", 3, "OUTRO"));
+var key = HistoryStore.KeyOf(r1)!;
+Check("Histórico separa por serial e ordena por data", store.Load(key) is [{ Smart.Reallocated: 3 }, { Smart.Reallocated: 9 }] && store.All().Count == 2);
+r2.WriteMbps = 99; store.Save(r2);
+Check("Gravação atualiza a mesma análise, sem repetir", store.Load(key) is [_, { WriteMbps: 99 }]);
+Check("Comparação avisa que piorou", HistoryStore.Compare(r1, r2)[0] is { Level: Level.Ruim, Title: "+6 setores remapeados" });
+Check("Comparação sem mudança diz que não piorou", HistoryStore.Compare(r1, Rep("3", 5))[0].Title == "Não piorou");
+Check("Sem serial do SMART não entra no histórico", HistoryStore.KeyOf(new Report { Disk = r1.Disk, Verdict = r1.Verdict }) is null);
+Check("Nome de arquivo não escapa da pasta", !HistoryStore.Clean("..\\..\\x/y").Contains('.'));
+File.WriteAllText(Path.Combine(temp, key + ".json"), "{quebrado");
+Check("Arquivo danificado é guardado, não apagado", store.Load(key).Count == 0 && Directory.GetFiles(temp, "*.danificado").Length == 1);
+Directory.Delete(temp, true);
+
+if (args.Contains("--real"))
+    foreach (var d in DiskDetector.List())
+    {
+        Console.WriteLine($"\nDisco {d.Number}: {d.Model} | {d.Bus} | {d.Kind} | {d.Size / 1e9:0} GB | {string.Join(",", d.Letters)} | Windows: {d.IsSystem}");
+        var r = await Analyzer.RunAsync(d.Id, _ => { }, default);
+        Console.WriteLine($"  {r.Verdict.Level} nota {r.Verdict.Score}, vida {r.Verdict.LifePercent}% ({r.Verdict.LifeText}), {r.Smart?.Hours} h, {r.Smart?.Temperature} C, {r.Smart?.WrittenTb:0.0} TB");
+        Console.WriteLine($"  superfície {r.Surface?.Tested}/{r.Surface?.Planned} ruins {r.Surface?.Bad} lentos {r.Surface?.Slow}; velocidade {string.Join(" ", r.Speed.Select(p => $"{p.Mbps:0}"))}");
+        foreach (var n in r.Notes) Console.WriteLine($"  nota: {n}");
+    }
+Console.WriteLine(failed == 0 ? "\nTudo certo." : $"\n{failed} falha(s).");
+return failed;

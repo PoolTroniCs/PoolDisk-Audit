@@ -1,0 +1,23 @@
+'use strict';
+const host = window.chrome.webview;
+host.addEventListener('message', async e => {
+  const { report: r, changes, rows, version } = e.data, v = r.verdict;
+  $('when').textContent = date(r.when);
+  $('name').textContent = r.smart?.model ?? r.disk.model;
+  $('meta').textContent = [kindNames[r.disk.kind], size(r.disk.size), r.disk.bus, 'serial ' + (r.smart?.serial ?? 'não lido'), r.smart?.firmware && 'firmware ' + r.smart.firmware].filter(Boolean).join(' · ');
+  $('verdict').className = tones[v.level];
+  $('headline').textContent = v.headline; $('advice').textContent = v.advice; $('lifeText').textContent = v.lifeText ?? '';
+  $('score').textContent = v.score ?? '–'; $('lifeBox').hidden = v.lifePercent == null; $('life').textContent = v.lifePercent + '%';
+  $('metrics').append(...metricItems(r)); $('reasons').append(...reasonItems(v.reasons)); $('speed').append(...speedItems(r));
+  const map = r.surface?.map ?? '';
+  $('mapBox').hidden = !map;
+  if (map) $('map').append(...Array.from({ length: r.surface.planned }, (_, i) => el('i', null, { o: 'ok', l: 'slow', x: 'fail' }[map[i]] ?? '')));
+  $('changes').append(...reasonItems(changes)); $('rows').append(...rows.slice(0, 12).map(historyRow)); $('historyBox').hidden = rows.length < 2;
+  $('notes').append(...r.notes.map(n => el('li', n))); $('notesBox').hidden = !r.notes.length;
+  $('attrs').append(...attrRows(r)); $('attrsBox').hidden = !r.smart;
+  $('foot').textContent = `Gerado pelo PoolDisk Audit ${version}, by PoolTroniCs. Teste de superfície por amostragem: um resultado bom não garante que o disco nunca vai falhar. Mantenha backup.`;
+  await $('logo').decode().catch(() => {});
+  await document.fonts.ready;
+  host.postMessage('rendered');
+});
+host.postMessage('loaded');

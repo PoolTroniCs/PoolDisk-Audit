@@ -1,0 +1,50 @@
+<img src="src/wwwroot/logo.svg" width="96" alt="Logotipo do PoolDisk Audit">
+
+# PoolDisk Audit
+
+Aplicativo para Windows 10 e 11 que analisa HD, SSD e NVMe, ligados por SATA, M.2 ou adaptador USB, e diz em português simples se dá pra continuar usando.
+
+By **PoolTroniCs**
+
+| Veredito | O que significa |
+|---|---|
+| 🟢 Pode usar de boa | Nenhum sinal de defeito nos dados lidos |
+| 🟡 Toma cuidado | Há sinais de alerta: faça backup |
+| 🔴 Não use mais | Salve o que for importante e troque o disco |
+| ⚪ Não dá pra garantir | O adaptador ou o disco não informou a saúde (SMART) |
+
+## O que faz
+
+- Lê o SMART e mostra nota de saúde, motivos e, em SSD, a vida restante.
+- Testa a superfície por amostragem e a velocidade de leitura.
+- Testa a gravação só quando você pede, com um arquivo temporário apagado no final.
+- Analisa vários discos ao mesmo tempo e percebe quando um é ligado ou retirado.
+- Guarda o histórico por serial e avisa o que piorou.
+- Gera relatório em PDF.
+
+A análise só lê: ela não grava nada no disco testado. O histórico e os relatórios ficam no seu PC, em `Documentos\PoolDisk Audit`.
+
+## Limites
+
+- Nenhum programa prevê com certeza quando um disco vai falhar. **Mantenha sempre um backup.**
+- O teste de superfície é por amostragem e pode não encontrar um defeito pequeno.
+- Alguns adaptadores USB bloqueiam o SMART. Nesse caso, o app não diz que o disco está bom.
+
+## Compilar
+
+Precisa do [SDK do .NET 10](https://dotnet.microsoft.com/download) e do WebView2 Runtime.
+
+```powershell
+dotnet build src -c Release
+dotnet run --project tests
+```
+
+O app fica em `src\bin\Release\net10.0-windows\PoolDiskAudit.exe` e pede permissão de administrador, necessária pra ler os discos direto.
+
+## Créditos
+
+A leitura do SMART usa o `smartctl` 7.5, do projeto [smartmontools](https://www.smartmontools.org/), sem modificações e como programa separado. Ele é distribuído sob a GPL versão 2:
+
+- Licença: [smartmontools-COPYING.txt](src/tools/smartmontools-COPYING.txt)
+- Autores: [smartmontools-AUTHORS.txt](src/tools/smartmontools-AUTHORS.txt)
+- Código-fonte: [smartmontools 7.5](https://github.com/smartmontools/smartmontools/releases/tag/RELEASE_7_5)
