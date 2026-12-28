@@ -83,6 +83,18 @@ th{color:var(--dim);font-weight:400}
 #saved{background:var(--panel);border:1px solid var(--good);border-radius:6px;padding:10px 16px;margin-bottom:18px;overflow-wrap:anywhere;user-select:text}
 #saved.fail{border-color:var(--bad)}
 #search{font:15px "Segoe UI",sans-serif;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px 14px;width:260px}
+.tools{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.tools button{padding:7px 14px;font-size:14px}
+.rail-foot{display:flex;justify-content:space-between}
+dialog{margin:auto;width:min(620px,calc(100vw - 48px));max-height:calc(100vh - 48px);background:var(--panel);color:var(--text);border:1px solid var(--cyan);border-radius:10px;padding:24px 26px}
+dialog::backdrop{background:#04060ccc}
+dialog h3{font-size:24px;margin-bottom:12px}
+dialog p,dialog label{display:block;margin:10px 0 6px}
+dialog .actions{justify-content:flex-end;margin-top:18px}
+.plain{list-style:disc;padding-left:20px;color:var(--dim)}
+fieldset{border:0;padding:0}fieldset label{display:inline-block;margin-right:18px}
+textarea{width:100%;font:15px "Segoe UI",sans-serif;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 12px;resize:vertical}
+pre{max-height:210px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:12px;font:12px/1.5 Consolas,monospace;user-select:text}
 .history{margin-top:26px}
 .past{border-top:1px solid var(--line);padding:18px 0;margin-top:18px}
 .past p{color:var(--dim);margin-bottom:8px;user-select:text}

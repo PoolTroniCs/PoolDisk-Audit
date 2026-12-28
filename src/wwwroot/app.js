@@ -8,7 +8,7 @@ const colors = { ok: '#19e3ff', slow: '#ffc02e', bad: '#ff4766' };
 const of = id => { if (!state.has(id)) state.set(id, { busy: null, pct: 0, stage: '', cells: [], total: 400, report: null, changes: [], rows: [], message: '' }); return state.get(id); };
 
 function receive(m) {
-  if (m.type === 'hello') { $('version').textContent = 'versão ' + m.version; admin = m.admin; $('admin').hidden = admin; return; }
+  if (m.type === 'hello') { $('version').textContent = 'versão ' + m.version; admin = m.admin; $('admin').hidden = admin; setSound(m.sound); return; }
   if (m.type === 'disks') {
     disks = m.disks;
     for (const id of state.keys()) if (!disks.some(d => d.id === id)) state.delete(id);
@@ -20,6 +20,13 @@ function receive(m) {
     $('saved').className = m.error ? 'fail' : ''; $('savedText').textContent = m.error ?? 'PDF salvo em ' + m.path;
     $('openPdf').hidden = $('showPdf').hidden = !!m.error; return;
   }
+  if (m.type === 'feedback') { draft = m; drawPreview(); return; }
+  if (m.type === 'feedbackSent') {
+    if (m.ok) $('feedbackBox').close();
+    else note('Não consegui abrir o GitHub. Use "Copiar texto" e cole numa nova issue do projeto.');
+    return;
+  }
+  if (m.type === 'error' && !m.id) { showError(m.message); return; }
   if (!disks.some(d => d.id === m.id)) return;
   const s = of(m.id);
   if (m.pct != null) s.pct = m.pct;
@@ -27,11 +34,11 @@ function receive(m) {
     case 'progress': s.stage = m.stage; break;
     case 'surface': s.total = m.total; s.cells[m.index] = { state: m.state, at: performance.now() }; break;
     case 'speed': s.stage = `Lendo a ${nf(m.mbps)} MB/s`; break;
-    case 'writeProgress': s.stage = 'Testando a gravação'; break;
-    case 'result': s.fresh = s.busy === 'analyze'; Object.assign(s, { report: m.report, changes: m.changes, rows: m.rows, message: m.warning ?? '', busy: null });
+    case 'writeProgress': s.stage = m.stage ?? 'Testando a gravação'; break;
+    case 'result': s.fresh = s.busy !== 'write'; if (s.fresh) chime(m.report.verdict.level); Object.assign(s, { report: m.report, changes: m.changes, rows: m.rows, message: m.warning ?? '', busy: null });
       if (viewing) post({ cmd: 'history' }); break;
-    case 'canceled': s.busy = null; s.message = 'Você parou o teste.'; break;
-    case 'error': s.busy = null; s.message = m.message; break;
+    case 'canceled': s.busy = null; s.failed = false; s.message = 'Você parou o teste.'; break;
+    case 'error': s.busy = null; s.message = m.message; s.failed = !!m.unexpected; break;
   }
   updateItem(m.id);
   if (m.id !== current) return;
@@ -87,7 +94,10 @@ function drawView() {
   $('write').disabled = !!s.busy || !r || v.level === 'ruim' || !d.letters.length;
   $('write').title = !r ? 'Analise o disco primeiro' : v.level === 'ruim' ? 'Bloqueado: gravar pode terminar de matar um disco ruim'
     : !d.letters.length ? 'O disco não tem partição com letra no Windows' : 'Cria um arquivo temporário de até 2 GB e apaga no final';
-  $('message').textContent = s.message; $('message').hidden = !s.message;
+  $('capacity').disabled = $('write').disabled || d.isSystem;
+  $('capacity').title = d.isSystem ? 'Não faço esse teste no disco do Windows' : $('write').disabled ? $('write').title : 'Confere se o disco guarda mesmo o tamanho que promete';
+  $('wrong').disabled = $('label').disabled = $('pdf').disabled; $('tools').hidden = !r;
+  $('messageText').textContent = s.message; $('report1').hidden = !s.failed; $('message').hidden = !s.message;
 
   const box = $('verdict');
   box.className = 'verdict ' + (v && !s.busy ? tones[v.level] : '');
@@ -127,7 +137,7 @@ function historyTable(rows, key) {
   if (key) head.append(el('th', 'Relatório'));
   body.append(...rows.map(h => {
     const t = historyRow(h);
-    if (key) { const c = el('td'), b = el('button', 'Salvar PDF', 'link'); b.onclick = () => savePdf({ key, when: h.when }); c.append(b); t.append(c); }
+    if (key) { const c = el('td'), b = el('button', 'Salvar PDF', 'link'); b.onclick = () => savePdf({ key, when: h.when }); const e = el('button', 'Etiqueta', 'link'); e.onclick = () => savePdf({ key, when: h.when }, 'label'); c.append(b, ' ', e); t.append(c); }
     return t;
   }));
   top.append(head); table.append(top, body); box.append(table); return box;
@@ -141,17 +151,53 @@ function drawPast() {
   }) : [el('p', past.length ? 'Nenhum disco com esse modelo ou serial.' : 'Nada por aqui ainda. Analise um disco e ele entra no histórico.')]));
 }
 
+/* Relato: a prévia mostra exatamente o texto que vai pro GitHub */
+let draft = { title: '', body: '' }, aboutVerdict = false;
+const fullText = () => draft.body + ($('comment').value.trim() ? '\n\n### Comentário\n' + $('comment').value.trim() : '');
+const note = text => { $('feedbackNote').textContent = text; $('feedbackNote').hidden = !text; };
+function openFeedback(verdict) {
+  aboutVerdict = verdict; draft = { title: '', body: '' }; $('comment').value = ''; note('');
+  for (const x of document.getElementsByName('says')) x.checked = false;
+  $('feedbackTitle').textContent = verdict ? 'O veredito está errado?' : 'Relatar um problema'; $('saysBox').hidden = !verdict;
+  drawPreview(); $('feedbackBox').showModal();
+  if (!verdict) askFeedback();
+}
+function askFeedback() {
+  const says = aboutVerdict ? document.querySelector('[name=says]:checked')?.value : null;
+  post({ cmd: 'feedback', ...(current && { id: current }), ...(says && { says }) });
+}
+function drawPreview() {
+  $('preview').textContent = draft.title ? draft.title + '\n\n' + fullText() : aboutVerdict ? 'Escolha uma opção acima pra ver o texto.' : 'Montando o texto…';
+  $('feedbackYes').disabled = $('feedbackCopy').disabled = !draft.title;
+}
+function showError(text) { $('saved').hidden = false; $('saved').className = 'fail'; $('savedText').textContent = text; $('openPdf').hidden = $('showPdf').hidden = true; }
+window.addEventListener('error', e => { post({ cmd: 'screenError', text: `${e.message} (${e.filename.split('/').pop()}:${e.lineno})` }); showError('Deu um erro na tela. Use "Relatar problema" pra enviar.'); });
+
+let sound = true, audio;
+function setSound(on) { sound = on; $('sound').textContent = on ? 'Som ligado' : 'Som desligado'; $('sound').setAttribute('aria-pressed', on); }
+function chime(level) { // sobe = bom, repete = cuidado, desce = ruim
+  if (!sound) return;
+  audio ??= new AudioContext(); audio.resume();
+  const notes = { bom: [523, 659, 784], cuidado: [523, 523], ruim: [330, 247, 165], desconhecido: [440] }[level];
+  notes.forEach((f, i) => {
+    const o = audio.createOscillator(), v = audio.createGain(), t = audio.currentTime + i * .17;
+    o.type = level === 'ruim' ? 'sawtooth' : 'sine'; o.frequency.value = f;
+    v.gain.setValueAtTime(0, t); v.gain.linearRampToValueAtTime(level === 'ruim' ? .1 : .2, t + .02); v.gain.exponentialRampToValueAtTime(.001, t + .32);
+    o.connect(v).connect(audio.destination); o.start(t); o.stop(t + .34);
+  });
+}
+
 function showPast(on) {
   viewing = on; $('history').setAttribute('aria-pressed', on);
   if (on) post({ cmd: 'history' });
   drawView();
 }
 
-function savePdf(what) {
-  $('saved').hidden = false; $('saved').className = ''; $('savedText').textContent = 'Gerando o PDF…';
+function savePdf(what, cmd = 'pdf') {
+  $('saved').hidden = false; $('saved').className = ''; $('savedText').textContent = cmd === 'label' ? 'Gerando a etiqueta…' : 'Gerando o PDF…';
   $('openPdf').hidden = $('showPdf').hidden = true;
   document.querySelector('main').scrollTop = 0;
-  post({ cmd: 'pdf', ...what });
+  post({ cmd, ...what });
 }
 
 /* O desenho do disco é o próprio mapa: cada pedaço aceso é um ponto que foi lido. */
@@ -221,6 +267,22 @@ $('go').onclick = () => of(current).busy ? post({ cmd: 'cancel', id: current }) 
 $('write').onclick = () => { const s = of(current); Object.assign(s, { busy: 'write', pct: 0, stage: 'Testando a gravação', message: '' }); updateItem(current); drawView(); post({ cmd: 'write', id: current }); };
 $('all').onclick = () => disks.forEach(d => analyze(d.id));
 $('pdf').onclick = () => savePdf({ id: current });
+$('label').onclick = () => savePdf({ id: current }, 'label');
+$('capacity').onclick = () => { $('capacityName').textContent = $('name').textContent; $('capacityBox').showModal(); };
+$('capacityNo').onclick = () => $('capacityBox').close();
+$('capacityYes').onclick = () => {
+  $('capacityBox').close();
+  Object.assign(of(current), { busy: 'capacity', pct: 0, stage: 'Preparando o teste de capacidade', message: '' });
+  updateItem(current); drawView(); post({ cmd: 'capacity', id: current });
+};
+$('wrong').onclick = () => openFeedback(true);
+$('report1').onclick = $('report2').onclick = () => openFeedback(false);
+$('feedbackNo').onclick = () => $('feedbackBox').close();
+$('comment').oninput = drawPreview;
+for (const x of document.getElementsByName('says')) x.onchange = askFeedback;
+$('feedbackCopy').onclick = () => { post({ cmd: 'copy', text: draft.title + '\n\n' + fullText() }); note('Texto copiado.'); };
+$('feedbackYes').onclick = () => post({ cmd: 'sendFeedback', title: draft.title, body: fullText() });
+$('sound').onclick = () => { setSound(!sound); post({ cmd: 'sound', on: sound }); if (sound) chime('bom'); };
 $('history').onclick = () => showPast(!viewing);
 $('search').oninput = drawPast;
 $('openPdf').onclick = () => post({ cmd: 'openPdf' });

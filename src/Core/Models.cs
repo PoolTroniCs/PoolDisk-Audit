@@ -48,6 +48,18 @@ public sealed class SurfaceResult
     public string Map { get; set; } = "";
 }
 
+/// <summary>Resultado do teste de capacidade real (disco falso).</summary>
+public sealed class CapacityResult
+{
+    public bool Passed { get; set; }
+    public long TestedBytes { get; set; }
+    public long GoodBytes { get; set; }
+    public long Wrong { get; set; }
+    public int Errors { get; set; }
+    public bool StoppedEarly { get; set; }
+    public double WriteMbps { get; set; }
+}
+
 public sealed record SpeedPoint(int Position, double Mbps);
 public sealed record Reason(Level Level, string Title, string Text);
 public sealed record Verdict(Level Level, int? Score, string Headline, string Advice, int? LifePercent, string? LifeText, List<Reason> Reasons);
@@ -60,6 +72,7 @@ public sealed class Report
     public SurfaceResult? Surface { get; set; }
     public List<SpeedPoint> Speed { get; set; } = [];
     public double? WriteMbps { get; set; }
+    public CapacityResult? Capacity { get; set; }
     public required Verdict Verdict { get; set; }
     public List<string> Notes { get; set; } = [];
 }

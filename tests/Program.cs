@@ -49,6 +49,30 @@ File.WriteAllText(Path.Combine(temp, key + ".json"), "{quebrado");
 Check("Arquivo danificado é guardado, não apagado", store.Load(key).Count == 0 && Directory.GetFiles(temp, "*.danificado").Length == 1);
 Directory.Delete(temp, true);
 
+// Capacidade: disco honesto, falso que dá a volta, falso que descarta e com erro
+CapacityResult Cap(FakeDisk d) => CapacityTester.Run(d, (_, _) => { }, default, 16);
+Check("Capacidade: disco honesto passa", Cap(new(200, 200, 0)) is { Passed: true, Wrong: 0 });
+var wrap = Cap(new(200, 64, 1));
+Check("Capacidade: falso que dá a volta é pego cedo", wrap is { Passed: false, Wrong: > 0, StoppedEarly: true } && wrap.TestedBytes < 200 * 4096);
+Check("Capacidade: falso que descarta é pego e estima o tamanho", Cap(new(200, 64, 2)) is { Passed: false, GoodBytes: 64 * 4096 });
+Check("Capacidade: erro de gravação reprova sem travar", Cap(new(200, 64, 3)) is { Passed: false, Errors: 5 });
+Check("Capacidade falsa vira vermelho, mesmo sem SMART", VerdictEngine.Evaluate(null, ok, DiskKind.Ssd, wrap).Level == Level.Ruim);
+var temp2 = Directory.CreateTempSubdirectory("PoolDiskCap-").FullName;
+using (var files = new CapacityTester.FileStore(temp2, 64L << 20, default))
+    Check("Capacidade: arquivos de verdade conferem", CapacityTester.Run(files, (_, _) => { }, default, 4) is { Passed: true, TestedBytes: 64L << 20 });
+Check("Capacidade: arquivos do teste somem", Directory.GetFiles(temp2).Length == 0);
+Directory.Delete(temp2);
+bool Refuses(DiskInfo d) { try { CapacityTester.Check(d); return false; } catch (AppException) { return true; } }
+Check("Capacidade: recusa o disco do Windows e o deste projeto", DiskDetector.List().Where(d => d.IsSystem || d.Letters.Contains(AppContext.BaseDirectory[..1])).All(Refuses));
+
+// Relato: nada pessoal pode sair
+var fb = Rep("3", 1, "SERIAL-XYZ"); fb.Disk = fb.Disk with { Serial = "OUTRO-SERIAL" };
+var (ft, fbody) = Feedback.Build("0.3.0", fb.Disk, fb, null, "Ruim");
+Check("Relato de veredito tem SMART e opinião, sem serial", fbody.Contains("Reallocated_Sector_Ct = 3") && ft.Contains("é Ruim") && !(ft + fbody).Contains("SERIAL-XYZ") && !(ft + fbody).Contains("OUTRO-SERIAL"));
+var (et, ebody) = Feedback.Build("0.3.0", fb.Disk, null, $"Falha em C:\\Users\\Fulano de Tal\\x.txt no {Environment.MachineName} de {Environment.UserName} serial OUTRO-SERIAL\n at X() in D:\\a b\\c.cs:line 3", null);
+Check("Relato de erro esconde caminho, PC, usuário e serial", !new[] { "Fulano", "c.cs", Environment.MachineName, "OUTRO-SERIAL" }.Any(x => (et + ebody).Contains(x, StringComparison.OrdinalIgnoreCase)));
+Check("Relato grande demais não é cortado escondido", Feedback.Url("a", new string('ç', 4000)) is null && Feedback.Url("a b", "c&d")!.EndsWith("title=a%20b&body=c%26d"));
+
 if (args.Contains("--real"))
     foreach (var d in DiskDetector.List())
     {
@@ -60,3 +84,22 @@ if (args.Contains("--real"))
     }
 Console.WriteLine(failed == 0 ? "\nTudo certo." : $"\n{failed} falha(s).");
 return failed;
+
+/// <summary>Disco simulado. Modo 0 = honesto, 1 = dá a volta, 2 = descarta o que passa, 3 = dá erro ao passar.</summary>
+sealed class FakeDisk(long claimed, long real, int mode) : IBlockStore
+{
+    private readonly Dictionary<long, byte[]> _data = [];
+    public int BlockSize => 4096;
+    public long Blocks => claimed;
+    public int Write(long i, ReadOnlySpan<byte> d)
+    {
+        if (i >= real && mode == 3) return 1117;
+        if (i < real || mode == 1) _data[i % real] = d.ToArray();
+        return 0;
+    }
+    public int Read(long i, Span<byte> d)
+    {
+        if (_data.TryGetValue(mode == 1 ? i % real : i, out var x)) x.CopyTo(d); else d.Clear();
+        return 0;
+    }
+}

@@ -3,7 +3,7 @@ namespace PoolDiskAudit.Core;
 /// <summary>Transforma os números no veredito verde, amarelo ou vermelho. Os limites ficam todos aqui.</summary>
 public static class VerdictEngine
 {
-    public static Verdict Evaluate(SmartData? s, SurfaceResult? surface, DiskKind kind)
+    public static Verdict Evaluate(SmartData? s, SurfaceResult? surface, DiskKind kind, CapacityResult? capacity = null)
     {
         var reasons = new List<Reason>();
         var score = 100;
@@ -59,6 +59,11 @@ public static class VerdictEngine
             Add(Level.Cuidado, 31, $"{surface.Slow} pontos lentos", "Demoraram bem mais que o normal pra responder.");
         if (surface is { StoppedEarly: true, Bad: < 2 })
             Add(Level.Cuidado, 31, "Teste de superfície incompleto", "O disco respondeu devagar demais e o tempo acabou.");
+
+        if (capacity is { Wrong: > 0 })
+            Add(Level.Ruim, 90, "Não guarda o que promete", $"Só {capacity.GoodBytes / 1e9:0} GB voltaram certos de {capacity.TestedBytes / 1e9:0} GB gravados. É sinal de capacidade falsa ou memória com defeito.");
+        else if (capacity is { Errors: > 0 })
+            Add(Level.Ruim, 80, "Erros no teste de capacidade", "O disco falhou ao gravar ou ler os dados do teste.");
 
         var worst = reasons.Count == 0 ? Level.Bom : reasons.Max(r => r.Level);
         if (s is null && worst != Level.Ruim) // sem SMART não dá pra dizer que está bom

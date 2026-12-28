@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text.Json;
@@ -19,13 +18,14 @@ internal sealed class MainForm : Form
 #endif
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "PoolDisk Audit");
 
+    private static readonly string MuteFile = Path.Combine(DataFolder, "sem-som");
     private readonly WebView2 _web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(8, 10, 18) };
     private readonly System.Windows.Forms.Timer _rescan = new() { Interval = 1200 };
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _running = new();
     private readonly ConcurrentDictionary<string, Report> _reports = new();
     private readonly HistoryStore _history = new(Path.Combine(DataFolder, "Historico"));
     private CoreWebView2Environment? _env;
-    private string? _lastPdf;
+    private string? _lastPdf, _lastError;
 
     public MainForm()
     {
@@ -37,6 +37,7 @@ internal sealed class MainForm : Form
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Controls.Add(_web);
         _rescan.Tick += async (_, _) => { _rescan.Stop(); await SendDisksAsync(); };
+        Application.ThreadException += (_, e) => Unexpected(e.Exception, null);
         Load += async (_, _) => await StartAsync();
         FormClosing += (_, _) => { foreach (var c in _running.Values) c.Cancel(); };
     }
@@ -95,7 +96,7 @@ internal sealed class MainForm : Form
         {
             case "ready":
                 using (var user = WindowsIdentity.GetCurrent())
-                    Send(new { type = "hello", version = Application.ProductVersion, admin = new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator) });
+                    Send(new { type = "hello", version = Application.ProductVersion, sound = !File.Exists(MuteFile), admin = new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator) });
                 await SendDisksAsync();
                 break;
             case "refresh": await SendDisksAsync(); break;
@@ -122,9 +123,41 @@ internal sealed class MainForm : Form
                 });
                 break;
             case "history": Send(new { type = "history", disks = await Task.Run(_history.All) }); break;
-            case "pdf": await SavePdfAsync(doc.RootElement, id); break;
-            case "openPdf" when File.Exists(_lastPdf): Process.Start("explorer.exe", $"\"{_lastPdf}\"")?.Dispose(); break;
-            case "showPdf" when File.Exists(_lastPdf): Process.Start("explorer.exe", $"/select,\"{_lastPdf}\"")?.Dispose(); break;
+            case "capacity" when id is not null:
+                await RunAsync(id, async ct =>
+                {
+                    if (!_reports.TryGetValue(id, out var report)) throw new AppException("Analise o disco antes de testar a capacidade.");
+                    if (report.Verdict.Level == Level.Ruim) throw new AppException("Não vou gravar num disco em vermelho: isso pode terminar de matar ele.");
+                    var disk = DiskDetector.Require(id);
+                    report.Capacity = await Task.Factory.StartNew(() => CapacityTester.RunOnDisk(disk,
+                        (stage, pct) => Send(new { type = "writeProgress", id, stage, pct }), ct), ct, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                    report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity);
+                    SaveAndSend(id, report);
+                });
+                break;
+            case "pdf" or "label": await SavePdfAsync(doc.RootElement, id, command == "label"); break;
+            case "sound":
+                try
+                {
+                    Directory.CreateDirectory(DataFolder);
+                    if (doc.RootElement.GetProperty("on").GetBoolean()) File.Delete(MuteFile); else File.WriteAllText(MuteFile, "");
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // vale só até fechar
+                break;
+            case "screenError": _lastError = "Erro na tela: " + doc.RootElement.GetProperty("text").GetString(); break;
+            case "feedback":
+                var about = id is null ? null : (await Task.Run(DiskDetector.List)).FirstOrDefault(d => d.Id == id);
+                var says = doc.RootElement.TryGetProperty("says", out var opinion) ? opinion.GetString() : null;
+                var (title, body) = Feedback.Build(Application.ProductVersion, about, id is null ? null : _reports.GetValueOrDefault(id), _lastError, says);
+                Send(new { type = "feedback", title, body });
+                break;
+            case "sendFeedback":
+                var url = Feedback.Url(doc.RootElement.GetProperty("title").GetString()!, doc.RootElement.GetProperty("body").GetString()!);
+                Send(new { type = "feedbackSent", ok = url is not null && ShellOpen.Try(url) });
+                break;
+            case "copy": try { Clipboard.SetText(doc.RootElement.GetProperty("text").GetString()!); } catch (ExternalException) { } break;
+            case "openPdf" when File.Exists(_lastPdf): ShellOpen.Try(_lastPdf!); break;
+            case "showPdf" when File.Exists(_lastPdf): ShellOpen.Try("explorer.exe", $"/select,\"{_lastPdf}\""); break;
         }
     }
 
@@ -147,7 +180,7 @@ internal sealed class MainForm : Form
         return (before is null ? [] : HistoryStore.Compare(before, report), HistoryStore.Rows(list));
     }
 
-    private async Task SavePdfAsync(JsonElement message, string? id)
+    private async Task SavePdfAsync(JsonElement message, string? id, bool label)
     {
         try
         {
@@ -160,11 +193,11 @@ internal sealed class MainForm : Form
             }
             if (report is null || _env is null) throw new AppException("Não achei essa análise pra gerar o PDF.");
             var (changes, rows) = Past(report);
-            _lastPdf = await PdfReport.SaveAsync(_env, Handle, Host, WebFolder, Path.Combine(DataFolder, "Relatorios"), report, changes, rows, Application.ProductVersion);
+            _lastPdf = await PdfReport.SaveAsync(_env, Handle, Host, WebFolder, Path.Combine(DataFolder, "Relatorios"), report, changes, rows, Application.ProductVersion, label);
             Send(new { type = "pdf", path = _lastPdf });
         }
         catch (AppException e) { Send(new { type = "pdf", error = e.Message }); }
-        catch (Exception e) { Send(new { type = "pdf", error = "Não consegui gerar o PDF: " + e.Message }); }
+        catch (Exception e) { _lastError = e.ToString(); Send(new { type = "pdf", error = "Não consegui gerar o PDF: " + e.Message }); }
     }
 
     /// <summary>Uma tarefa por disco; discos diferentes rodam juntos.</summary>
@@ -172,11 +205,18 @@ internal sealed class MainForm : Form
     {
         using var source = new CancellationTokenSource();
         if (!_running.TryAdd(id, source)) return;
+        _ = SetThreadExecutionState(0x80000001); // não deixa o PC dormir no meio do teste
         try { await Task.Run(() => work(source.Token)); }
         catch (OperationCanceledException) { Send(new { type = "canceled", id }); }
-        catch (AppException e) { Send(new { type = "error", id, message = e.Message }); }
-        catch (Exception e) { Send(new { type = "error", id, message = "Deu um erro inesperado: " + e.Message }); }
-        finally { _running.TryRemove(id, out _); }
+        catch (AppException e) { _lastError = e.Message; Send(new { type = "error", id, message = e.Message }); }
+        catch (Exception e) { Unexpected(e, id); }
+        finally { _running.TryRemove(id, out _); if (_running.IsEmpty) _ = SetThreadExecutionState(0x80000000); }
+    }
+
+    private void Unexpected(Exception e, string? id)
+    {
+        _lastError = e.ToString();
+        Send(new { type = "error", id, unexpected = true, message = "Deu um erro inesperado: " + e.Message });
     }
 
     private async Task SendDisksAsync() => Send(new { type = "disks", disks = await Task.Run(DiskDetector.List) });
@@ -201,6 +241,9 @@ internal sealed class MainForm : Form
         var dark = 1;
         _ = DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int));
     }
+
+    [DllImport("kernel32.dll")]
+    private static extern uint SetThreadExecutionState(uint flags);
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);

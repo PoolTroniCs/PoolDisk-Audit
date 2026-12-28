@@ -1,0 +1,42 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+namespace PoolDiskAudit.Core;
+
+/// <summary>Leitura/gravação com vigia: um disco ruim pode travar, então cancela após 15 segundos.</summary>
+internal sealed unsafe class RawIo : IDisposable
+{
+    public const int Size = 4 << 20;
+    private readonly void* _buffer = NativeMemory.AlignedAlloc(Size, 4096);
+    private readonly System.Threading.Timer _watchdog;
+    private SafeFileHandle? _handle;
+    private long _started;
+
+    public RawIo(CancellationToken ct) => _watchdog = new(_ =>
+    {
+        var t = Interlocked.Read(ref _started);
+        if (t != 0 && _handle is { } h && (ct.IsCancellationRequested || Stopwatch.GetElapsedTime(t).TotalSeconds > 15))
+            try { Native.CancelIoEx(h, 0); } catch (ObjectDisposedException) { }
+    }, null, 250, 250);
+
+    public Span<byte> Data => new(_buffer, Size);
+
+    public int Transfer(SafeFileHandle handle, long offset, int count, out double ms, bool write = false)
+    {
+        _handle = handle;
+        var t = Stopwatch.GetTimestamp();
+        Interlocked.Exchange(ref _started, t);
+        var error = Native.Transfer(handle, _buffer, count, offset, write);
+        Interlocked.Exchange(ref _started, 0);
+        ms = Stopwatch.GetElapsedTime(t).TotalMilliseconds;
+        return error;
+    }
+
+    public void Dispose()
+    {
+        using (var stopped = new ManualResetEvent(false))
+            if (_watchdog.Dispose(stopped)) stopped.WaitOne();
+        NativeMemory.AlignedFree(_buffer);
+    }
+}

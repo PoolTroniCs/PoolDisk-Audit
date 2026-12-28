@@ -16,6 +16,7 @@ function metricItems(r) {
     ['Temperatura', m.temperature != null && m.temperature + ' °C'], ['Total gravado', m.writtenTb != null && nf(m.writtenTb, 1) + ' TB'],
     ['Setores remapeados', hdd && m.reallocated != null && nf(m.reallocated)], ['Setores instáveis', hdd && m.pending != null && nf(m.pending)],
     ['Reserva', m.spare != null && m.spare + '%'], ['Conexão', m.linkSpeed],
+    ['Capacidade', r.capacity && (r.capacity.passed ? 'Confere' : 'Não confere')],
     ['Pontos lidos', r.surface && `${r.surface.tested} de ${r.surface.planned}`]
   ].filter(x => x[1]).map(([k, x]) => { const e = el('div'); e.append(el('dt', k), el('dd', x)); return e; });
 }

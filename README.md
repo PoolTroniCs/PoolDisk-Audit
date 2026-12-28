@@ -20,7 +20,15 @@ By **PoolTroniCs**
 - Testa a gravação só quando você pede, com um arquivo temporário apagado no final.
 - Analisa vários discos ao mesmo tempo e percebe quando um é ligado ou retirado.
 - Guarda o histórico por serial e avisa o que piorou.
-- Gera relatório em PDF.
+- Gera relatório em PDF e etiqueta de 60 x 40 mm pra colar no disco.
+- Descobre disco com capacidade falsa, enchendo o espaço livre e lendo tudo de volta. Só roda em disco praticamente vazio e com confirmação.
+- Avisa com som quando a análise termina.
+
+## Relatar um erro ou um veredito errado
+
+Use **Relatar problema** ou **Veredito errado** no app. Ele mostra todo o texto antes, sem serial, caminhos nem nome do PC, e abre o GitHub pra você confirmar o envio. O relato fica público e precisa de uma conta no GitHub.
+
+## Privacidade
 
 A análise só lê: ela não grava nada no disco testado. O histórico e os relatórios ficam no seu PC, em `Documentos\PoolDisk Audit`.
 

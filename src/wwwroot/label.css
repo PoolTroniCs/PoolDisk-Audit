@@ -1,0 +1,12 @@
+/* 60 x 40 mm, só preto e branco: serve pra impressora térmica */
+*{box-sizing:border-box;margin:0}[hidden]{display:none!important}
+html,body{background:#fff;color:#000}
+body{width:56mm;height:36mm;font:7.5pt/1.25 "Segoe UI",sans-serif;display:flex;flex-direction:column;overflow:hidden}
+h1,b{font-family:Bahnschrift,"Segoe UI",sans-serif}
+h1{background:#000;color:#fff;font-size:15pt;line-height:1.1;padding:1.2mm 2mm;border-radius:1mm;text-align:center}
+.row{display:flex;gap:3mm;align-items:center;margin:1.3mm 0}
+.row div{text-align:center}.row b{display:block;font-size:14pt;line-height:1}.row span{font-size:6.5pt}
+#why{flex:1;font-size:7pt;line-height:1.2;max-height:8.6mm;overflow:hidden}
+#name{font-weight:600;font-size:8.5pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#meta{overflow-wrap:anywhere}
+footer{margin-top:auto;display:flex;justify-content:space-between;border-top:.3mm solid #000;padding-top:.8mm;font-size:6.5pt}

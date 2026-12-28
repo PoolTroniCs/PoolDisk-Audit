@@ -17,6 +17,7 @@
   <nav id="disks" aria-label="Discos conectados"></nav>
   <button id="all" class="ghost">Analisar todos</button>
   <button id="history" class="ghost">Histórico</button>
+  <div class="rail-foot"><button id="sound" class="link" aria-pressed="true">Som ligado</button><button id="report2" class="link">Relatar problema</button></div>
   <p id="admin" class="warn" hidden>Sem permissão de administrador: só a leitura do SMART funciona.</p>
 </aside>
 
@@ -31,12 +32,17 @@
     <header class="top">
       <div><h2 id="name"></h2><p id="meta"></p></div>
       <div class="actions">
-        <button id="pdf" class="ghost">Salvar PDF</button>
-        <button id="write" class="ghost">Testar gravação</button>
         <button id="go" class="primary">Analisar</button>
       </div>
     </header>
 
+    <div class="tools" id="tools">
+      <button id="pdf" class="ghost">Salvar PDF</button>
+      <button id="label" class="ghost">Etiqueta</button>
+      <button id="write" class="ghost">Testar gravação</button>
+      <button id="capacity" class="ghost">É falso?</button>
+      <button id="wrong" class="ghost">Veredito errado</button>
+    </div>
     <section class="stage">
       <canvas id="map" width="840" height="840" aria-hidden="true"></canvas>
       <div class="verdict" id="verdict" aria-live="polite">
@@ -53,7 +59,7 @@
       </div>
     </section>
 
-    <p id="message" class="warn" role="status" hidden></p>
+    <p id="message" class="warn" role="status" hidden><span id="messageText"></span> <button id="report1" class="link">Enviar erro</button></p>
 
     <div id="report" hidden>
       <dl id="metrics"></dl>
@@ -68,6 +74,23 @@
     </div>
   </div>
 </main>
+<dialog id="capacityBox" aria-labelledby="capacityTitle">
+  <h3 id="capacityTitle">Testar a capacidade real?</h3>
+  <p>Vou encher o espaço livre de <b id="capacityName"></b> com dados de teste e ler tudo de volta. Um disco falso devolve dados errados.</p>
+  <ul class="plain"><li>Pode demorar horas em disco grande. Dá pra parar quando quiser.</li><li>Gasta uma gravação completa da vida do SSD.</li><li>Só funciona em disco praticamente vazio, e os arquivos do teste somem no final.</li><li>Se o disco for falso, talvez precise formatar depois.</li></ul>
+  <div class="actions"><button id="capacityNo" class="ghost">Cancelar</button><button id="capacityYes" class="primary">Testar</button></div>
+</dialog>
+<dialog id="feedbackBox" aria-labelledby="feedbackTitle">
+  <h3 id="feedbackTitle"></h3>
+  <fieldset id="saysBox"><legend>Pra você, esse disco está:</legend>
+    <label><input type="radio" name="says" value="Bom"> Bom</label><label><input type="radio" name="says" value="Cuidado"> Pra tomar cuidado</label><label><input type="radio" name="says" value="Ruim"> Ruim</label></fieldset>
+  <label for="comment">Conte o que aconteceu (opcional)</label>
+  <textarea id="comment" rows="3" maxlength="800"></textarea>
+  <p>Isto é tudo o que vai ser enviado. O texto fica <b>público</b> no GitHub:</p>
+  <pre id="preview" tabindex="0"></pre>
+  <p id="feedbackNote" class="warn" hidden></p>
+  <div class="actions"><button id="feedbackNo" class="ghost">Cancelar</button><button id="feedbackCopy" class="ghost">Copiar texto</button><button id="feedbackYes" class="primary">Abrir no GitHub</button></div>
+</dialog>
 <script src="common.js"></script>
 <script src="app.js"></script>
 </body>
