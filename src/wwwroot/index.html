@@ -176,6 +176,10 @@
     <nav id="recoverPath" aria-label="Pasta aberta"></nav>
     <input id="recoverSearch" type="search" placeholder="Buscar pelo nome" aria-label="Buscar pelo nome">
   </div>
+  <div id="recoverKinds" role="group" aria-label="Mostrar só">
+    <button data-kind="" aria-pressed="true">Pastas</button><button data-kind="fotos" aria-pressed="false">Fotos</button><button data-kind="videos" aria-pressed="false">Vídeos</button><button data-kind="musicas" aria-pressed="false">Músicas</button><button data-kind="documentos" aria-pressed="false">Documentos</button>
+    <button id="recoverAll" class="link" hidden></button>
+  </div>
   <div id="recoverList"></div>
   <label id="recoverGoneBox"><input type="checkbox" id="recoverDeleted"> Mostrar também os que tinham sido apagados. Podem vir com o conteúdo errado</label>
   <p id="recoverCount" role="status"></p>
@@ -183,6 +187,12 @@
   <p id="recoverError" class="warn" role="alert" hidden></p>
   <p class="small">No disco com problema eu só leio. Se o Windows pedir pra formatar, clique em Cancelar.</p>
   <div class="actions"><button id="recoverNo" class="ghost">Fechar</button><button id="recoverScan" class="ghost">Busca por tipo</button><button id="recoverYes" class="primary">Salvar</button></div>
+</dialog>
+<dialog id="photoBox" aria-labelledby="photoName">
+  <h3 id="photoName"></h3>
+  <p id="photoState" role="status"></p>
+  <canvas id="photo" hidden></canvas>
+  <div class="actions"><button id="photoBack" class="ghost">Anterior</button><button id="photoNext" class="ghost">Próxima</button><button id="photoNo" class="primary">Fechar</button></div>
 </dialog>
 <dialog id="readBox" aria-labelledby="readTitle">
   <h3 id="readTitle">Teste completo de leitura</h3>

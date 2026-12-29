@@ -202,6 +202,10 @@ pre{max-height:210px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;b
 #recoverBox{width:min(860px,calc(100vw - 48px))}#recoverDiag{max-height:min(210px,26vh);overflow:auto}
 #recoverFind{display:flex;gap:14px;align-items:center;margin-top:14px}#recoverPath{flex:1;min-width:0;display:flex;flex-wrap:wrap;gap:2px 6px;align-items:center;overflow-wrap:anywhere}#recoverSearch{width:230px;font:15px "Segoe UI",sans-serif;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 11px}
 #recoverList{height:min(300px,32vh);overflow:auto;border:1px solid var(--line,#1f2945);border-radius:8px;margin:10px 0;background:var(--bg)}#recoverList>p{margin:12px 14px}
-.file{display:grid;grid-template-columns:22px 1fr 90px 90px;gap:10px;align-items:center;padding:7px 14px}.file:nth-child(even){background:#ffffff06}.file input{margin:0}
+.file{display:grid;grid-template-columns:22px 48px 1fr 90px 90px;gap:10px;align-items:center;padding:7px 14px}.file:nth-child(even){background:#ffffff06}.file input{margin:0}
 .file>div{min-width:0;overflow-wrap:anywhere}.file>span{text-align:right;color:#93a1c4;font-size:14px}.file .link{text-align:left}.file small{display:block;color:#93a1c4}.file.gone>div>:first-child{opacity:.7;font-style:italic}
 #recoverBox .small{font-size:14px;color:#93a1c4}#recoverBox [hidden]{display:none}
+#recoverKinds{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}#recoverKinds [data-kind]{font:600 14px "Segoe UI",sans-serif;color:var(--dim);background:none;border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer}
+#recoverKinds [aria-pressed=true]{color:var(--cyan);border-color:var(--cyan);background:#19e3ff14}#recoverAll{margin-left:auto}
+.thumb{width:48px;height:40px;padding:0;display:grid;place-items:center;background:#ffffff0a;border:1px solid var(--line);border-radius:5px;overflow:hidden;cursor:zoom-in;color:var(--dim)}.thumb canvas{width:100%;height:100%;object-fit:cover}.thumb.broken{border-style:dashed;color:var(--care,#ffc02e)}
+#photoBox{width:min(980px,calc(100vw - 48px))}#photoName{overflow-wrap:anywhere}#photo{display:block;margin:auto;max-width:100%;max-height:calc(100vh - 270px)}#photo[hidden]{display:none}

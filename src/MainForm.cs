@@ -34,6 +34,7 @@ internal sealed class MainForm : Form
     private readonly SemaphoreSlim _identifying = new(1, 1);
     private readonly ConcurrentDictionary<string, Recovery> _found = new();
     private string? _saveTo;
+    private CancellationTokenSource? _peek;
     private CoreWebView2Environment? _env;
     private string? _lastPdf, _lastError;
 
@@ -359,13 +360,21 @@ internal sealed class MainForm : Form
             case "recoverList" when id is not null && !_running.ContainsKey(id):
                 if (!_found.TryGetValue(id, out var opened)) { Send(new { type = "recoverGone", id }); break; }
                 var q = doc.RootElement;
+                var type = q.GetProperty("kind").GetString();
                 var (inside, text, gone, picked) = (q.GetProperty("folder").GetInt32(), q.GetProperty("search").GetString(), q.GetProperty("deleted").GetBoolean(), Chosen(q));
                 if (inside < 0 || inside >= opened.Tree.Count) inside = 0;
-                var (page, total, chosen) = await Task.Run(() => { var (items, n) = opened.Tree.List(inside, text, gone); return (items, n, opened.Tree.Files(picked, gone)); });
+                var (page, total, chosen) = await Task.Run(() => { var (items, n) = opened.Tree.List(inside, text, gone, 500, type); return (items, n, opened.Tree.Files(picked, gone)); });
                 Send(new { type = "recoverList", id, folder = inside, total, path = opened.Tree.PathOf(inside).Select(n => new { n.Id, n.Name }),
-                    items = page.Select(n => new { n.Id, n.Name, n.Folder, n.Deleted, n.Size, n.When, n.Blocked, over = opened.Tree.PathOf(n.Parent).Select(p => p.Id), where = string.IsNullOrWhiteSpace(text) ? null : string.Join(" \\ ", opened.Tree.PathOf(n.Parent).Skip(1).Select(p => p.Name)) }),
+                    items = page.Select(n => new { n.Id, n.Name, n.Folder, n.Deleted, n.Size, n.When, n.Blocked, over = opened.Tree.PathOf(n.Parent).Select(p => p.Id), where = string.IsNullOrWhiteSpace(text) && string.IsNullOrEmpty(type) ? null : string.Join(" \\ ", opened.Tree.PathOf(n.Parent).Skip(1).Select(p => p.Name)) }),
                     files = chosen.Count, size = chosen.Where(f => f.Blocked is null).Sum(f => f.Size) });
                 break;
+            case "recoverAll" when id is not null && !_running.ContainsKey(id) && _found.TryGetValue(id, out var whole): // marcar tudo que o filtro mostra
+                var a = doc.RootElement;
+                var (at, find, old2, only) = (a.GetProperty("folder").GetInt32(), a.GetProperty("search").GetString(), a.GetProperty("deleted").GetBoolean(), a.GetProperty("kind").GetString());
+                if (at < 0 || at >= whole.Tree.Count) break;
+                Send(new { type = "recoverAll", id, ids = await Task.Run(() => whole.Tree.List(at, find, old2, int.MaxValue, only).Items.Where(n => !n.Folder && n.Blocked is null).Select(n => n.Id).ToList()) });
+                break;
+            case "recoverPeek" when id is not null: await PeekAsync(id, doc.RootElement.GetProperty("node").GetInt32()); break;
             case "recoverPick" when id is not null:
                 using (var dialog = new FolderBrowserDialog { Description = "Onde salvar os arquivos recuperados", UseDescriptionForTitle = true, ShowNewFolderButton = true })
                     if (dialog.ShowDialog(this) == DialogResult.OK)
@@ -417,6 +426,27 @@ internal sealed class MainForm : Form
             case "openPdf" when File.Exists(_lastPdf): ShellOpen.Try(_lastPdf!); break;
             case "showPdf" when File.Exists(_lastPdf): ShellOpen.Try("explorer.exe", $"/select,\"{_lastPdf}\""); break;
         }
+    }
+
+    /// <summary>Manda a foto pra tela, que decodifica na área isolada do navegador. Aqui, como administrador, ninguém abre a imagem.</summary>
+    private async Task PeekAsync(string id, int node)
+    {
+        string? data = null;
+        if (!_running.ContainsKey(id) && _found.TryGetValue(id, out var found) && node > 0 && node < found.Tree.Count)
+        {
+            using var stop = _peek = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            try
+            {
+                data = await Task.Run(() =>
+                {
+                    using var source = new DiskSource(DiskDetector.Require(id), stop.Token);
+                    return Recoverer.Peek(source, found.Tree[node], 25 << 20, stop.Token) is { } b ? Convert.ToBase64String(b) : null;
+                });
+            }
+            catch (Exception e) when (e is OperationCanceledException or AppException or Win32Exception or IOException) { } // sem prévia
+            finally { _peek = null; }
+        }
+        Send(new { type = "recoverPeek", id, node, data });
     }
 
     private static List<int> Chosen(JsonElement message) => message.GetProperty("chosen").EnumerateArray().Select(x => x.GetInt32()).ToList();
@@ -629,6 +659,7 @@ internal sealed class MainForm : Form
     {
         using var source = new CancellationTokenSource();
         if (!_running.TryAdd(id, source)) return;
+        try { _peek?.Cancel(); } catch (ObjectDisposedException) { } // solta o disco pro trabalho novo
         if (_updating)
         {
             _running.TryRemove(id, out _);

@@ -8,6 +8,7 @@ public sealed class ExFat
 {
     private sealed record Item(ExFat Volume, uint First, bool Straight, long Size, long Ready) : IContent
     {
+        public long Start => Volume.Valid(First) ? Volume.At(First) : -1;
         public long CopyTo(RawSource s, Sink w, CancellationToken ct) => Volume.Copy(this, s, w, ct);
     }
     private long Fat { get; init; }

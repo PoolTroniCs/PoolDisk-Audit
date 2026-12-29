@@ -14,6 +14,7 @@ public sealed class Ntfs
     {
         public required Ntfs Volume; public string? Name; public int Space = 9; public long Parent; public int ParentSeq, Seq, Unit;
         public bool Folder, InUse, HasData, Encrypted, Packed; public long Size, Ready; public DateTime? When; public byte[]? Resident; public List<Run> Runs = [];
+        public long Start => Resident is null && Runs.Count > 0 && Runs[0] is { Vcn: 0, Lcn: >= 0 } r ? Volume.Start + r.Lcn * Volume.Cluster : -1;
         public long CopyTo(RawSource s, Sink w, CancellationToken ct) => Volume.Copy(this, s, w, ct);
     }
 

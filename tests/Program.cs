@@ -219,6 +219,14 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
         Check("Salvar: parar não deixa arquivo pela metade", Recoverer.Save(source, recovery.Tree, all, output + "\\p", _ => { }, stop.Token) is { Stopped: true, Saved: 0 } && Directory.GetFiles(output + "\\p").Length == 1);
     }
     finally { if (Directory.Exists(output)) Directory.Delete(output, true); }
+    // Filtro rápido, prévia e o que já tem nome não aparece duas vezes
+    var named = Recoverer.Open(source, "X", false, (_, _) => { }, default); var album = named.Tree.Add(0, "Album", true);
+    named.Tree.Add(album, "Praia.JPG", false, planted["jpg"].Data.Length, null, false, new Found("", "", planted["jpg"].At, planted["jpg"].Data.Length)); named.Tree.Add(album, "texto.pdf", false, 9, null, true, new Found("", "", planted["pdf"].At, 9));
+    Recoverer.Scan(source, named, _ => { }, (_, _) => { }, default);
+    Check("Busca por tipo não repete o que já tem nome", named.Tree.List(0, null, true, 500, "fotos").Items.Count(n => n.Name.EndsWith("jpg", StringComparison.OrdinalIgnoreCase)) == 1 && named.Diagnosis[^1].Text.Contains("Outros 1"));
+    Check("Filtro: só documentos, e apagado só quando pedido", named.Tree.List(0, null, false, 500, "documentos").Total == 2 && named.Tree.List(0, null, true, 500, "documentos").Total == 3 && named.Tree.List(album, "praia", false, 500, "fotos").Total == 1 && named.Tree.List(0, null, false).Items.All(n => n.Folder));
+    var praia = named.Tree.List(0, "praia", false).Items[0];
+    Check("Prévia lê a foto inteira e recusa arquivo grande", Recoverer.Peek(source, praia, 1 << 20, default)!.AsSpan().SequenceEqual(planted["jpg"].Data) && Recoverer.Peek(source, praia, 1000, default) is null);
     var plain = new byte[4096]; var packed = new byte[] { 0x03, 0xB0, 0x02, (byte)'A', 0xFC, 0x0F, 0, 0 }; // "A" repetido
     Check("NTFS compactado é aberto", Ntfs.Lznt1(packed, plain) && plain.All(b => b == 'A'));
 }

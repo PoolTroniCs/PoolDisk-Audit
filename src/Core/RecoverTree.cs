@@ -3,7 +3,12 @@ namespace PoolDiskAudit.Core;
 public delegate void Sink(ReadOnlySpan<byte> data);
 
 /// <summary>De onde sai o conteúdo de um arquivo. Devolve quantos bytes não deu pra ler.</summary>
-public interface IContent { long CopyTo(RawSource source, Sink write, CancellationToken ct); }
+public interface IContent
+{
+    /// <summary>Onde o arquivo começa no disco, ou -1 se não tem um lugar próprio.</summary>
+    long Start { get; }
+    long CopyTo(RawSource source, Sink write, CancellationToken ct);
+}
 
 public sealed class Node
 {
@@ -26,6 +31,17 @@ public sealed class RecoverTree
     private readonly List<Node> _nodes = [new() { Name = "Disco", Folder = true, Children = [] }];
     public Node this[int id] => _nodes[id];
     public int Count => _nodes.Count;
+    internal IEnumerable<Node> All => _nodes;
+
+    /// <summary>Grupos do filtro rápido, pela extensão.</summary>
+    public static readonly Dictionary<string, string[]> Kinds = new()
+    {
+        ["fotos"] = ["jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif", "avif", "tif", "tiff", "cr2", "cr3", "nef", "arw", "dng", "raf", "orf", "rw2", "psd"],
+        ["videos"] = ["mp4", "mov", "avi", "mkv", "webm", "wmv", "m4v", "mpg", "mpeg", "3gp", "mts", "m2ts", "flv", "vob"],
+        ["musicas"] = ["mp3", "wav", "m4a", "flac", "ogg", "opus", "aac", "wma", "aiff"],
+        ["documentos"] = ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "txt", "rtf", "csv", "epub"]
+    };
+    private static bool Is(Node n, string? kind) => string.IsNullOrEmpty(kind) || !n.Folder && Kinds.TryGetValue(kind, out var list) && list.Contains(Path.GetExtension(n.Name).TrimStart('.').ToLowerInvariant());
 
     public int Add(int parent, string name, bool folder, long size = 0, DateTime? when = null, bool deleted = false, IContent? content = null, string? blocked = null)
     {
@@ -44,10 +60,10 @@ public sealed class RecoverTree
     }
 
     /// <summary>Conteúdo de uma pasta, ou a busca pelo nome em tudo que está dentro dela.</summary>
-    public (List<Node> Items, int Total) List(int folder, string? search, bool deleted, int max = 500)
+    public (List<Node> Items, int Total) List(int folder, string? search, bool deleted, int max = 500, string? kind = null)
     {
-        var all = string.IsNullOrWhiteSpace(search) ? (_nodes[folder].Children ?? []).Select(i => _nodes[i]).Where(n => deleted || !n.Deleted)
-            : Under(folder, deleted).Where(n => n.Name.Contains(search.Trim(), StringComparison.CurrentCultureIgnoreCase));
+        var all = string.IsNullOrWhiteSpace(search) && string.IsNullOrEmpty(kind) ? (_nodes[folder].Children ?? []).Select(i => _nodes[i]).Where(n => deleted || !n.Deleted)
+            : Under(folder, deleted).Where(n => Is(n, kind) && n.Name.Contains(search?.Trim() ?? "", StringComparison.CurrentCultureIgnoreCase));
         var list = all.OrderByDescending(n => n.Folder).ThenBy(n => n.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         return (list.Take(max).ToList(), list.Count);
     }

@@ -6,6 +6,7 @@ namespace PoolDiskAudit.Core;
 
 public sealed record Found(string Group, string Ext, long At, long Size) : IContent
 {
+    public long Start => At;
     public long CopyTo(RawSource s, Sink write, CancellationToken ct)
     {
         var buffer = new byte[1 << 20]; long bad = 0;
@@ -22,9 +23,10 @@ public sealed record Found(string Group, string Ext, long At, long Size) : ICont
 public sealed class CarveResult
 {
     public List<Found> Files { get; } = [];
-    /// <summary>Partições NTFS e exFAT que apareceram no caminho.</summary>
+    /// <summary>Partições NTFS, exFAT e FAT32 que apareceram no caminho.</summary>
     public List<long> NtfsMft { get; } = [];
     public List<long> ExFat { get; } = [];
+    public List<long> Fat32 { get; } = [];
     public long BadBytes { get; set; }
     public long Read { get; set; }
     public bool Stopped { get; set; }
@@ -60,6 +62,7 @@ public static class Carver
                         if (d[i] == 0 && U32(d, i) == 0 && U32(d, i + 4) == 0) continue;
                         if (d[i] == 'F' && U32(d, i) == 0x454C4946) { if (IsMft(d.Slice(i, 512))) result.NtfsMft.Add(at + i); continue; }
                         if (d[i] == 0xEB && d.Slice(i + 3, 8).SequenceEqual("EXFAT   "u8)) { result.ExFat.Add(at + i); continue; }
+                        if (d[i] is 0xEB or 0xE9 && Fat32.IsBoot(d.Slice(i, 512))) { result.Fat32.Add(at + i); continue; }
                         if (at + i < skip || Sniff(d.Slice(i, 16)) is not { } kind) continue;
                         if (Measure(s, at + i, kind) is not { } f || f.At + f.Size > s.Size) continue;
                         if (f.Group == "Fotos" && f.Size < MinImage) { skip = f.At + f.Size; continue; } // miniatura e ícone

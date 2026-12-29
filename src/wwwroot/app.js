@@ -15,7 +15,7 @@ function receive(m) {
     for (const id of state.keys()) if (!disks.some(d => d.id === id)) state.delete(id);
     if (!disks.some(d => d.id === current)) current = disks[0]?.id ?? null;
     if (target && !disks.some(d => d.id === target)) { target = null; closeErase(); }
-    if (asking && !disks.some(d => d.id === asking)) { asking = null; for (const x of ['readBox', 'prepareBox', 'stableBox', 'selfBox', 'rescueBox', 'recoverBox', 'sureBox']) if ($(x).open) $(x).close(); } // tiraram o disco com a janela aberta
+    if (asking && !disks.some(d => d.id === asking)) { asking = null; for (const x of ['readBox', 'prepareBox', 'stableBox', 'selfBox', 'rescueBox', 'photoBox', 'recoverBox', 'sureBox']) if ($(x).open) $(x).close(); } // tiraram o disco com a janela aberta
     if (goal && !disks.some(d => d.id === goal)) { goal = null; for (const x of ['sureBox', 'rescueBox']) if ($(x).open) $(x).close(); }
     drawList(); drawView(); return;
   }
@@ -64,6 +64,8 @@ function receive(m) {
       if (m.id === current && !viewing && !document.querySelector('dialog[open]')) openRecovery(); break;
     case 'recoverGone': s.recovery = null; if ($('recoverBox').open) $('recoverBox').close(); if (m.id === asking && !s.busy) startRecovery(m.id); return;
     case 'recoverList': if ($('recoverBox').open && m.id === asking) drawRecovery(m); return;
+    case 'recoverAll': if ($('recoverBox').open && m.id === asking) { for (const x of m.ids) chosen.add(x); askList(); } return;
+    case 'recoverPeek': showPeek(m); return;
     case 'recoverFolder': if (m.path) saveTo = m.path; $('recoverError').textContent = m.error ?? ''; $('recoverError').hidden = !m.error; readyToSave(); return;
     case 'recoverSaved': { const r = m.saved; s.busy = null; s.failed = false; s.good = !r.failed && !r.damaged;
       s.message = `${r.stopped ? 'Você parou. Já salvei' : 'Salvei'} ${nf(r.saved)} arquivos (${bytes(r.bytes)}).` + (r.damaged ? ` ${nf(r.damaged)} vieram com pedaço faltando.` : '') + (r.empty ? ` ${nf(r.empty)} só tinham zeros e não salvei.` : '')
@@ -502,30 +504,35 @@ let saveTo = null, folderNow = 0, chosen = new Set(), typing = 0;
 function startRecovery(id) { begin(id, 'recover', 'Abrindo o disco'); post({ cmd: 'recoverOpen', id }); }
 $('recover').onclick = () => { asking = current; if (of(asking).recovery) openRecovery(); else startRecovery(asking); };
 function openRecovery() {
-  const m = of(current).recovery; if (asking !== current || m.shown !== true) { chosen = new Set(); folderNow = 0; $('recoverSearch').value = ''; }
+  const m = of(current).recovery; if (asking !== current || m.shown !== true) { chosen = new Set(); folderNow = 0; $('recoverSearch').value = ''; kindNow = ''; thumbs.clear(); }
   asking = current; m.shown = true; $('recoverDisk').textContent = about(asking); $('recoverError').hidden = true;
   $('recoverDiag').replaceChildren(...reasonItems(m.diagnosis));
-  $('recoverFind').hidden = $('recoverList').hidden = $('recoverGoneBox').hidden = $('recoverCount').hidden = $('recoverWhere').hidden = $('recoverYes').hidden = !m.files;
+  $('recoverFind').hidden = $('recoverKinds').hidden = $('recoverList').hidden = $('recoverGoneBox').hidden = $('recoverCount').hidden = $('recoverWhere').hidden = $('recoverYes').hidden = !m.files;
   $('recoverScan').className = m.files ? 'ghost' : 'primary'; $('recoverFolder').textContent = saveTo ?? 'escolha uma pasta em outro disco';
   $('recoverYes').disabled = true; $('recoverBox').showModal(); $('recoverNo').focus({ preventScroll: true }); $('recoverBox').scrollTop = 0; askList();
 }
-function askList() { post({ cmd: 'recoverList', id: asking, folder: folderNow, search: $('recoverSearch').value, deleted: $('recoverDeleted').checked, chosen: [...chosen] }); }
+function askList() { post({ cmd: 'recoverList', id: asking, folder: folderNow, ...query(), chosen: [...chosen] }); }
+const query = () => ({ search: $('recoverSearch').value, deleted: $('recoverDeleted').checked, kind: kindNow });
 let listed = null;
 function drawRecovery(m) {
-  listed = m; folderNow = m.folder;
+  listed = m; folderNow = m.folder; for (const b of $('recoverKinds').querySelectorAll('[data-kind]')) b.setAttribute('aria-pressed', b.dataset.kind === kindNow);
+  const files = m.items.filter(n => !n.folder && !n.blocked), narrowed = kindNow || $('recoverSearch').value, all = $('recoverAll'), marked = files.length > 0 && files.every(n => chosen.has(n.id));
+  all.hidden = !narrowed || !files.length; all.textContent = marked ? 'Limpar escolha' : `Marcar todos (${nf(m.total)})`; all.onclick = () => { if (marked) { chosen.clear(); askList(); } else post({ cmd: 'recoverAll', id: asking, folder: folderNow, ...query() }); };
+  photos = files.filter(n => isPhoto(n.name)); waiting = []; watcher.disconnect();
   $('recoverPath').replaceChildren(...m.path.flatMap((p, i) => { const b = el('button', p.name, 'link'); b.onclick = () => { folderNow = p.id; $('recoverSearch').value = ''; askList(); }; return i ? [el('span', '›'), b] : [b]; }));
-  const old = $('recoverList').scrollTop, same = $('recoverList').dataset.key === `${m.folder}|${$('recoverSearch').value}`;
+  const old = $('recoverList').scrollTop, key = `${m.folder}|${kindNow}|${$('recoverSearch').value}`, same = $('recoverList').dataset.key === key;
   $('recoverList').replaceChildren(...m.items.map(n => {
     const row = el('div', null, 'file' + (n.deleted ? ' gone' : '')), box = el('input'), under = n.over.some(x => chosen.has(x));
     box.type = 'checkbox'; box.checked = under || chosen.has(n.id); box.disabled = under || !!n.blocked; box.setAttribute('aria-label', 'Escolher ' + n.name);
     box.onchange = () => { if (box.checked) chosen.add(n.id); else chosen.delete(n.id); askList(); };
     const name = n.folder ? el('button', '📁 ' + n.name, 'link') : el('span', n.name); if (n.folder) name.onclick = () => { folderNow = n.id; $('recoverSearch').value = ''; askList(); };
+    let art = el('i'); if (photos.includes(n)) { art = el('button', null, 'thumb'); art.dataset.node = n.id; art.title = 'Ver ' + n.name; art.setAttribute('aria-label', art.title); art.onclick = () => openPhoto(n.id); if (thumbs.has(n.id)) paintThumb(art, thumbs.get(n.id)); else watcher.observe(art); }
     const text = el('div'); text.append(name); const more = [n.where, n.deleted && 'tinha sido apagado', n.blocked].filter(Boolean).join(' · '); if (more) text.append(el('small', more));
-    row.append(box, text, el('span', n.folder ? '' : bytes(n.size)), el('span', n.when ? new Date(n.when).toLocaleDateString('pt-BR') : '')); return row;
+    row.append(box, art, text, el('span', n.folder ? '' : bytes(n.size)), el('span', n.when ? new Date(n.when).toLocaleDateString('pt-BR') : '')); return row;
   }));
-  if (!m.items.length) $('recoverList').append(el('p', $('recoverSearch').value ? 'Nada com esse nome aqui dentro.' : 'Pasta vazia.'));
+  if (!m.items.length) $('recoverList').append(el('p', $('recoverSearch').value ? 'Nada com esse nome aqui dentro.' : kindNow ? 'Nada desse tipo aqui dentro.' : 'Pasta vazia.'));
   if (m.total > m.items.length) $('recoverList').append(el('p', `Mostrando ${nf(m.items.length)} de ${nf(m.total)}. Use a busca pra achar o resto. Marcar a pasta pega todos.`));
-  $('recoverList').dataset.key = `${m.folder}|${$('recoverSearch').value}`; $('recoverList').scrollTop = same ? old : 0;
+  $('recoverList').dataset.key = key; $('recoverList').scrollTop = same ? old : 0;
   readyToSave();
 }
 function readyToSave() {
@@ -533,6 +540,35 @@ function readyToSave() {
   $('recoverCount').textContent = listed?.files ? `Escolhidos: ${nf(listed.files)} arquivos, ${bytes(listed.size)}` : 'Marque os arquivos ou pastas que quer salvar.';
   $('recoverYes').disabled = !listed?.files || !saveTo;
 }
+for (const b of $('recoverKinds').querySelectorAll('[data-kind]')) b.onclick = () => { kindNow = b.dataset.kind; askList(); };
+
+/* Prévia: pede uma foto por vez ao app e guarda só a miniatura. Quem abre a imagem é o navegador, que é isolado */
+let kindNow = '', photos = [], waiting = [], peeking = null, photoNow = null; const thumbs = new Map(); // id -> miniatura, ou null se não abriu
+const isPhoto = n => /\.(jpe?g|png|gif|webp|bmp|avif)$/i.test(n);
+const watcher = new IntersectionObserver(list => { for (const x of list) { const id = +x.target.dataset.node; waiting = waiting.filter(w => w !== id); if (x.isIntersecting && !thumbs.has(id)) waiting.push(id); } nextPeek(); }, { root: $('recoverList') });
+function nextPeek() {
+  if (peeking != null || !$('recoverBox').open) return;
+  const id = photoNow?.wait ? photoNow.id : waiting.shift(); if (id == null) return;
+  peeking = id; post({ cmd: 'recoverPeek', id: asking, node: id });
+}
+async function showPeek(m) {
+  peeking = null; let image = null;
+  if (m.id === asking && m.data) try { image = await createImageBitmap(new Blob([Uint8Array.from(atob(m.data), c => c.charCodeAt(0))])); } catch { } // foto estragada não abre
+  if (m.id !== asking || !$('recoverBox').open) return;
+  const fit = (c, max) => { const k = Math.min(1, max / Math.max(image.width, image.height)); c.width = Math.max(1, image.width * k); c.height = Math.max(1, image.height * k); c.getContext('2d').drawImage(image, 0, 0, c.width, c.height); return c; };
+  thumbs.set(m.node, image && fit(document.createElement('canvas'), 96));
+  const art = $('recoverList').querySelector(`[data-node="${m.node}"]`); if (art) paintThumb(art, thumbs.get(m.node));
+  if (photoNow?.id === m.node) { photoNow.wait = false; $('photo').hidden = !image; if (image) fit($('photo'), 1400); $('photoState').textContent = image ? `${image.width} x ${image.height}` : 'Não consegui abrir. A foto pode estar estragada ou ser grande demais pra prévia, mas dá pra salvar e conferir.'; }
+  image?.close(); nextPeek();
+}
+function paintThumb(art, c) { art.replaceChildren(...(c ? [c] : ['?'])); art.classList.toggle('broken', !c); }
+function openPhoto(id) {
+  photoNow = { id, wait: true }; const i = photos.findIndex(p => p.id === id); $('photoName').textContent = photos[i].name; $('photo').hidden = true; $('photoState').textContent = 'Abrindo...';
+  $('photoBack').disabled = i < 1; $('photoNext').disabled = i >= photos.length - 1; $('photoBack').onclick = () => openPhoto(photos[i - 1].id); $('photoNext').onclick = () => openPhoto(photos[i + 1].id);
+  if (!$('photoBox').open) $('photoBox').showModal(); nextPeek();
+}
+$('photoNo').onclick = () => $('photoBox').close(); $('photoBox').onclose = () => { photoNow = null; nextPeek(); };
+$('photoBox').onkeydown = e => { const b = { ArrowLeft: 'photoBack', ArrowRight: 'photoNext' }[e.key]; if (b && !$(b).disabled) $(b).click(); };
 $('recoverSearch').oninput = () => { clearTimeout(typing); typing = setTimeout(askList, 250); };
 $('recoverDeleted').onchange = askList;
 $('recoverPick').onclick = () => post({ cmd: 'recoverPick', id: asking });

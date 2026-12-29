@@ -73,6 +73,10 @@ public static partial class Recoverer
         {
             r.Opened.Add(start); kind = "exFAT"; root = r.Tree.Add(0, $"{name} (exFAT)", true); n = fat.Load(s, r.Tree, root, progress, ct); how = fat.How;
         }
+        else if (Fat32.Open(s, start) is { } old)
+        {
+            r.Opened.Add(start); kind = "FAT32"; root = r.Tree.Add(0, $"{name} (FAT32)", true); n = old.Load(s, r.Tree, root, progress, ct); how = old.How;
+        }
         else return false;
         r.Diagnosis.Add(new(n.Files > 0 ? Level.Bom : Level.Cuidado, $"{name}, {kind}: {n.Files:N0} arquivos", $"Sistema de arquivos: {how}."));
         return true;
@@ -82,7 +86,7 @@ public static partial class Recoverer
     {
         var d = new byte[4096]; if (s.Read(p.Start, d) > 0) return (Level.Ruim, ("o começo não lê", "Faça o Resgate pra outro disco primeiro."));
         if (d.AsSpan(3, 8).SequenceEqual("-FVE-FS-"u8)) return (Level.Cuidado, ("protegida com BitLocker", "Desbloqueie no Windows com a senha ou a chave de recuperação. Sem ela, ninguém lê os arquivos."));
-        if (d.AsSpan(82, 5).SequenceEqual("FAT32"u8)) return (Level.Cuidado, ("FAT32", "Ainda não leio a lista de arquivos desse formato. A Busca por tipo funciona."));
+        if (d.AsSpan(82, 5).SequenceEqual("FAT32"u8)) return (Level.Cuidado, ("FAT32 muito estragado", "Não consegui abrir a lista de arquivos. Faça a Busca por tipo."));
         if (U16(d, 1080) == 0xEF53) return (Level.Cuidado, ("Linux (ext4)", "Ainda não leio a lista de arquivos desse formato. A Busca por tipo funciona."));
         if (d.AsSpan(32, 4).SequenceEqual("NXSB"u8) || d.AsSpan(1024, 2).SequenceEqual("H+"u8)) return (Level.Cuidado, ("Mac", "Ainda não leio a lista de arquivos desse formato. A Busca por tipo pode achar alguma coisa."));
         if (p.Length < 1L << 30) return (Level.Bom, null); // partições pequenas de inicialização
@@ -93,7 +97,7 @@ public static partial class Recoverer
     {
         var list = new List<Part>(); var b = new byte[512];
         void Add(long start, long length) { if (start >= 0 && length > 0 && start < s.Size && !list.Exists(x => x.Start == start)) list.Add(new(start, Math.Min(length, s.Size - start))); }
-        bool Boot(long at) => s.Get(at, b) && (b.AsSpan(3, 8).SequenceEqual("NTFS    "u8) || b.AsSpan(3, 8).SequenceEqual("EXFAT   "u8) || b.AsSpan(3, 8).SequenceEqual("-FVE-FS-"u8));
+        bool Boot(long at) => s.Get(at, b) && (b.AsSpan(3, 8).SequenceEqual("NTFS    "u8) || b.AsSpan(3, 8).SequenceEqual("EXFAT   "u8) || b.AsSpan(3, 8).SequenceEqual("-FVE-FS-"u8) || Fat32.IsBoot(b));
         if (Boot(0)) { Add(0, s.Size); return list; } // pendrive sem tabela
         foreach (var sector in new[] { 512, 4096 })
             foreach (var at in new[] { sector, s.Size - sector }) // a tabela GPT e a cópia dela no final
@@ -135,6 +139,7 @@ public static partial class Recoverer
             var n = 0;
             foreach (var at in found.NtfsMft) Try(-1, at);
             foreach (var at in found.ExFat) { Try(at, -1); Try(at - 12 * 512, -1); Try(at - 12 * 4096, -1); } // pode ser a cópia
+            foreach (var at in found.Fat32) { Try(at, -1); Try(at - 6 * 512, -1); Try(at - 6 * 4096, -1); }
             void Try(long start, long mft)
             {
                 if (mft < 0 && start < 0) return;
@@ -144,6 +149,9 @@ public static partial class Recoverer
             }
         }
         var root = r.Tree.Add(0, r.Scanned ? $"Busca por tipo, {DateTime.Now:HH:mm}" : "Busca por tipo", true); r.Scanned = true;
+        // O que já apareceu com nome e pasta não precisa vir de novo sem nome.
+        var named = r.Tree.All.Where(n => !n.Deleted && n.Blocked is null && n.Content is { Start: >= 0 }).Select(n => n.Content!.Start).ToHashSet();
+        var repeated = found.Files.RemoveAll(f => named.Contains(f.At));
         foreach (var group in found.Files.GroupBy(f => f.Group).OrderBy(g => g.Key))
         {
             var folder = r.Tree.Add(root, group.Key, true);
@@ -153,8 +161,8 @@ public static partial class Recoverer
                 foreach (var f in type) r.Tree.Add(sub, $"{type.Key}_{++i:000000}.{type.Key}", false, f.Size, null, false, f);
             }
         }
-        r.Diagnosis.Add(new(found.Files.Count > 0 ? Level.Bom : Level.Cuidado, $"Busca por tipo{(found.Stopped ? $" parada em {100.0 * found.Read / s.Size:0}%" : "")}: {found.Files.Count:N0} arquivos",
-            "Vêm sem o nome e a pasta originais. Arquivo que estava dividido em pedaços fica de fora." + (found.BadBytes > 0 ? $" {found.BadBytes / 1024:N0} KB do disco não leram." : "")));
+        r.Diagnosis.Add(new(found.Files.Count + repeated > 0 ? Level.Bom : Level.Cuidado, $"Busca por tipo{(found.Stopped ? $" parada em {100.0 * found.Read / s.Size:0}%" : "")}: {found.Files.Count:N0} arquivos{(repeated > 0 ? " a mais" : "")}",
+            (repeated > 0 ? $"Outros {repeated:N0} já estavam na lista, com nome. " : "") + (found.Files.Count > 0 ? "Vêm sem o nome e a pasta originais. " : "") + "Arquivo que estava dividido em pedaços fica de fora." + (found.BadBytes > 0 ? $" {found.BadBytes / 1024:N0} KB do disco não leram." : "")));
         return found;
     }
 
@@ -177,6 +185,14 @@ public static partial class Recoverer
         var clean = new string(name.Select(c => c < 32 || "<>:\"/\\|?*".Contains(c) ? '_' : c).ToArray()).TrimEnd('.', ' ');
         if (clean.Length > 200) clean = clean[..150] + clean[^50..];
         return clean.Length == 0 ? "_" : Reserved().IsMatch(clean) ? "_" + clean : clean;
+    }
+
+    /// <summary>Lê um arquivo pequeno pra memória, pra mostrar a prévia. Nulo se não der.</summary>
+    public static byte[]? Peek(RawSource s, Node f, int max, CancellationToken ct)
+    {
+        if (f.Folder || f.Blocked is not null || f.Content is null || f.Size <= 0 || f.Size > max) return null;
+        var data = new MemoryStream((int)f.Size); f.Content.CopyTo(s, d => data.Write(d), ct);
+        return data.ToArray();
     }
 
     public static SaveResult Save(RawSource s, RecoverTree tree, List<Node> files, string folder, Action<Live> report, CancellationToken ct, HeatPause? rest = null)
