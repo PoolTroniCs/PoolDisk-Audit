@@ -4,7 +4,7 @@ const post = m => host ? host.postMessage(m) : window.demo?.(m);
 const state = new Map(); // id do disco -> situação na tela
 let disks = [], current = null, admin = true, viewing = false, past = [];
 
-const colors = { ok: '#19e3ff', slow: '#ffc02e', bad: '#ff4766' };
+const colors = { ok: '#19e3ff', slow: '#ffc02e', bad: '#ff4766', wipe: '#8a5cff' };
 const of = id => { if (!state.has(id)) state.set(id, { busy: null, pct: 0, stage: '', cells: [], total: 400, report: null, changes: [], rows: [], message: '' }); return state.get(id); };
 
 function receive(m) {
@@ -32,9 +32,14 @@ function receive(m) {
   if (m.pct != null) s.pct = m.pct;
   switch (m.type) {
     case 'progress': s.stage = m.stage; break;
-    case 'surface': s.total = m.total; s.cells[m.index] = { state: m.state, at: performance.now() }; break;
+    case 'surface': if (m.index === 0) s.cells = []; s.total = m.total; s.cells[m.index] = { state: m.state, at: performance.now() }; break;
     case 'speed': s.stage = `Lendo a ${nf(m.mbps)} MB/s`; break;
     case 'writeProgress': s.stage = m.stage ?? 'Testando a gravação'; break;
+    case 'eraseProgress': {
+      s.stage = m.stage;
+      for (let i = s.cells.length, end = Math.floor(s.total * m.pct / 100); i < end; i++) s.cells[i] = { state: 'wipe', at: performance.now() };
+      break;
+    }
     case 'result': s.fresh = s.busy !== 'write'; if (s.fresh) chime(m.report.verdict.level); Object.assign(s, { report: m.report, changes: m.changes, rows: m.rows, message: m.warning ?? '', busy: null });
       if (viewing) post({ cmd: 'history' }); break;
     case 'canceled': s.busy = null; s.failed = false; s.message = 'Você parou o teste.'; break;
@@ -42,7 +47,7 @@ function receive(m) {
   }
   updateItem(m.id);
   if (m.id !== current) return;
-  if (m.type === 'surface' || m.type === 'writeProgress') drawProgress(s); else drawView();
+  if (m.type === 'surface' || m.type === 'writeProgress' || m.type === 'eraseProgress') drawProgress(s); else drawView();
 }
 
 function analyze(id) {
@@ -96,6 +101,8 @@ function drawView() {
     : !d.letters.length ? 'O disco não tem partição com letra no Windows' : 'Cria um arquivo temporário de até 2 GB e apaga no final';
   $('capacity').disabled = $('write').disabled || d.isSystem;
   $('capacity').title = d.isSystem ? 'Não faço esse teste no disco do Windows' : $('write').disabled ? $('write').title : 'Confere se o disco guarda mesmo o tamanho que promete';
+  $('erase').disabled = !!s.busy || !r || d.isSystem || !admin || [...state.values()].some(x => x.busy === 'erase');
+  $('erase').title = d.isSystem ? 'O disco do Windows nunca pode ser apagado' : !admin ? 'Abra o app como administrador' : 'Apaga dados e partições do disco inteiro';
   $('wrong').disabled = $('label').disabled = $('pdf').disabled; $('tools').hidden = !r;
   $('messageText').textContent = s.message; $('report1').hidden = !s.failed; $('message').hidden = !s.message;
 
@@ -114,7 +121,7 @@ function drawView() {
     $('advice').textContent = 'Leio a saúde, a superfície e a velocidade. A análise não grava nada no disco.';
   }
 
-  $('report').hidden = !r || s.busy === 'analyze';
+  $('report').hidden = !r || s.busy === 'analyze' || s.busy === 'erase';
   if (r) drawReport(r, s);
 }
 
@@ -274,6 +281,28 @@ $('capacityYes').onclick = () => {
   $('capacityBox').close();
   Object.assign(of(current), { busy: 'capacity', pct: 0, stage: 'Preparando o teste de capacidade', message: '' });
   updateItem(current); drawView(); post({ cmd: 'capacity', id: current });
+};
+$('erase').onclick = () => {
+  const d = disks.find(x => x.id === current), r = of(current).report, hdd = r.disk.kind === 'hdd';
+  const rows = [['Modelo', r.smart?.model ?? d.model], ['Serial', r.smart?.serial ?? (d.serial || 'não informado')], ['Tamanho', size(d.size)], ['Letras', d.letters.map(l => l + ':').join(' ') || 'nenhuma']];
+  $('eraseDisk').replaceChildren(...rows.map(([k, x]) => { const e = el('div'); e.append(el('dt', k), el('dd', x)); return e; }));
+  $('eraseSsd').hidden = hdd; $('eraseWord').value = ''; $('eraseFull').checked = false; eraseTime(); $('eraseYes').disabled = true;
+  $('eraseBox').showModal(); $('eraseWord').focus();
+};
+function eraseTime() {
+  const d = disks.find(x => x.id === current), r = of(current).report;
+  const avg = r.speed.length ? r.speed.reduce((a, p) => a + p.mbps, 0) / r.speed.length : 100;
+  const h = d.size / 1e6 / (r.disk.kind === 'hdd' ? Math.min(avg, 150) : avg) / 3600 * ($('eraseFull').checked ? 2 : 1);
+  $('eraseTime').textContent = 'Estimativa: ' + (h < 1 ? `uns ${Math.max(1, Math.round(h * 60))} minutos` : `umas ${nf(h, 1)} horas`) + '. Pode variar bastante.';
+}
+$('eraseFull').onchange = eraseTime;
+$('eraseWord').oninput = () => { $('eraseYes').disabled = $('eraseWord').value !== 'APAGAR'; };
+$('eraseNo').onclick = () => $('eraseBox').close();
+$('eraseYes').onclick = () => {
+  const id = current, s = of(id);
+  $('eraseBox').close();
+  Object.assign(s, { busy: 'erase', pct: 0, stage: 'Preparando o disco', message: '', cells: [], failed: false });
+  updateItem(id); drawView(); post({ cmd: 'erase', id, word: $('eraseWord').value, full: $('eraseFull').checked });
 };
 $('wrong').onclick = () => openFeedback(true);
 $('report1').onclick = $('report2').onclick = () => openFeedback(false);

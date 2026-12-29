@@ -122,7 +122,7 @@ public static class CapacityTester
         private const int PerFile = 256;
         private readonly string _id = Guid.NewGuid().ToString("N");
         private readonly List<SafeFileHandle> _files = [];
-        private readonly RawIo _io = new(ct);
+        private readonly RawIo _io = new(ct, 60);
 
         public int BlockSize => RawIo.Size;
         public long Blocks => bytes / RawIo.Size;

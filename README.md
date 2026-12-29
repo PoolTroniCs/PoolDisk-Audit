@@ -22,6 +22,7 @@ By **PoolTroniCs**
 - Guarda o histórico por serial e avisa o que piorou.
 - Gera relatório em PDF e etiqueta de 60 x 40 mm pra colar no disco.
 - Descobre disco com capacidade falsa, enchendo o espaço livre e lendo tudo de volta. Só roda em disco praticamente vazio e com confirmação.
+- Zera o disco inteiro, um por vez: some com dados, partições e a cópia da tabela no final do disco, e depois lê de volta pra conferir. Dá pra parar a qualquer momento. O disco do Windows é sempre bloqueado, e é preciso digitar `APAGAR`.
 - Avisa com som quando a análise termina.
 
 ## Relatar um erro ou um veredito errado
@@ -36,6 +37,8 @@ A análise só lê: ela não grava nada no disco testado. O histórico e os rela
 
 - Nenhum programa prevê com certeza quando um disco vai falhar. **Mantenha sempre um backup.**
 - O teste de superfície é por amostragem e pode não encontrar um defeito pequeno.
+- Zerar não apaga o SMART e não conserta disco ruim. Em SSD, pode não alcançar as áreas reservadas.
+- HD do tipo SMR vazio pode responder sem ler o prato. O app avisa quando isso acontece.
 - Alguns adaptadores USB bloqueiam o SMART. Nesse caso, o app não diz que o disco está bom.
 
 ## Compilar

@@ -3,7 +3,7 @@ namespace PoolDiskAudit.Core;
 /// <summary>Transforma os números no veredito verde, amarelo ou vermelho. Os limites ficam todos aqui.</summary>
 public static class VerdictEngine
 {
-    public static Verdict Evaluate(SmartData? s, SurfaceResult? surface, DiskKind kind, CapacityResult? capacity = null)
+    public static Verdict Evaluate(SmartData? s, SurfaceResult? surface, DiskKind kind, CapacityResult? capacity = null, EraseResult? erase = null)
     {
         var reasons = new List<Reason>();
         var score = 100;
@@ -50,6 +50,10 @@ public static class VerdictEngine
                 if (t >= limit) Add(Level.Cuidado, 31, $"Quente demais: {t} °C", "Melhore a ventilação e analise de novo.");
             }
             if (s.CrcErrors is > 0) Add(Level.Bom, 2, $"{s.CrcErrors:N0} erros de comunicação", "Costuma ser cabo ou adaptador, não o disco. Se o número subir, troque o cabo.");
+            foreach (var a in s.Attributes.Where(a => a.FailedBefore))
+                if (a.Id is 190 or 194) Add(Level.Bom, 3, "Já esquentou demais no passado", "A temperatura passou do limite do fabricante em algum momento. Cuide da ventilação.");
+                else Add(Level.Cuidado, 31, "Indicador já ficou abaixo do limite", $"{a.Name} falhou no passado e depois se recuperou.");
+            if (hdd && s.LoadCycles is > 200000) Add(Level.Bom, 4, $"{s.LoadCycles:N0} estacionamentos da cabeça", "Desgaste mecânico acumulado. Sozinho não é defeito.");
             if (hdd && s.Hours is > 30000) Add(Level.Bom, 8, $"{s.Hours:N0} horas ligado", "Disco rodado. Só isso não é defeito, mas mantenha backup.");
         }
 
@@ -60,6 +64,10 @@ public static class VerdictEngine
         if (surface is { StoppedEarly: true, Bad: < 2 })
             Add(Level.Cuidado, 31, "Teste de superfície incompleto", "O disco respondeu devagar demais e o tempo acabou.");
 
+        if (surface is { Instant: > 0 } && surface.Instant * 10 > surface.Tested && erase is not { Passed: true, FullCheck: true })
+            Add(Level.Bom, 5, "Superfície testada só em parte", $"Em {surface.Instant} de {surface.Tested} pontos o HD respondeu sem ler o prato, porque a área está vazia. Pra testar de verdade, zere o disco com conferência completa.");
+        if (erase is { Stopped: false, Passed: false })
+            Add(Level.Ruim, 80, "Falhou ao zerar o disco", $"{erase.WriteErrors} trechos não gravaram, {erase.ReadErrors} não leram e {erase.NotZero} não ficaram zerados. Pode ter sobrado dado antigo.");
         if (capacity is { Wrong: > 0 })
             Add(Level.Ruim, 90, "Não guarda o que promete", $"Só {capacity.GoodBytes / 1e9:0} GB voltaram certos de {capacity.TestedBytes / 1e9:0} GB gravados. É sinal de capacidade falsa ou memória com defeito.");
         else if (capacity is { Errors: > 0 })

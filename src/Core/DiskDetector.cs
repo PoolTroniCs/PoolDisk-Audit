@@ -11,10 +11,10 @@ public static class DiskDetector
     public static List<DiskInfo> List()
     {
         var letters = LettersByDisk();
-        var windows = Path.GetPathRoot(Environment.SystemDirectory)![..1];
+        var system = SystemDisks();
         var disks = new List<DiskInfo>();
         for (var n = 0; n < 64; n++)
-            if (Read(n, letters.GetValueOrDefault(n, []), windows) is { } d) disks.Add(d);
+            if (Read(n, letters.GetValueOrDefault(n, []), system) is { } d) disks.Add(d);
         return disks;
     }
 
@@ -22,7 +22,35 @@ public static class DiskDetector
     public static DiskInfo Require(string id) => List().FirstOrDefault(d => d.Id == id)
         ?? throw new AppException("Esse disco não está mais conectado.");
 
-    private static DiskInfo? Read(int n, string[] letters, string windows)
+    /// <summary>Só pros testes: aceita apenas disco virtual (VHD), nunca um disco de verdade.</summary>
+    public static DiskInfo Virtual(int number) => Read(number, LettersByDisk().GetValueOrDefault(number, []), SystemDisks(), true)
+        ?? throw new AppException("Esse número não é de um disco virtual.");
+
+    /// <summary>Volumes, com ou sem letra, e em quais discos cada um está.</summary>
+    public static List<(string Path, int[] Disks)> Volumes() =>
+        Native.VolumeNames().Select(v => (v, DisksOf(v))).Where(v => v.Item2.Length > 0).ToList();
+
+    /// <summary>Discos do Windows e da partição de inicialização, que às vezes fica em outro disco.</summary>
+    private static HashSet<int> SystemDisks()
+    {
+        var disks = new HashSet<int>(DisksOf($@"\\.\{Path.GetPathRoot(Environment.SystemDirectory)![..1]}:"));
+        if (Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\Setup", "SystemPartition", null) is string boot)
+            disks.UnionWith(DisksOf(@"\\?\GLOBALROOT" + boot));
+        return disks;
+    }
+
+    private static int[] DisksOf(string volume)
+    {
+        try
+        {
+            using var h = Native.Open(volume, 0);
+            if (Native.Ioctl(h, VolumeExtents, [], 1024) is not { } e) return [];
+            return Enumerable.Range(0, Math.Min(BitConverter.ToInt32(e, 0), 40)).Select(i => BitConverter.ToInt32(e, 8 + i * 24)).Distinct().ToArray();
+        }
+        catch (Win32Exception) { return []; }
+    }
+
+    private static DiskInfo? Read(int n, string[] letters, HashSet<int> system, bool onlyVirtual = false)
     {
         try
         {
@@ -33,7 +61,7 @@ public static class DiskDetector
 
             var bus = BitConverter.ToInt32(d, 28);
             var size = BitConverter.ToInt64(g, 24);
-            if (size <= 0 || bus is 12 or 13 or 14 or 15) return null; // leitor vazio, cartão SD ou disco virtual
+            if (size <= 0 || bus is 12 or 13 || onlyVirtual != bus is 14 or 15) return null; // leitor vazio, cartão SD ou disco virtual
 
             var model = $"{Text(d, 12)} {Text(d, 16)}".Trim();
             var serial = Text(d, 24);
@@ -44,7 +72,7 @@ public static class DiskDetector
 
             return new DiskInfo($"{n}|{model}|{serial}|{size}", n, model.Length > 0 ? model : $"Disco {n}", serial, size,
                 bus switch { 3 or 11 => "SATA", 7 => "USB", 8 => "RAID", 10 => "SAS", 17 => "NVMe", _ => "Outro" },
-                kind, letters.Contains(windows), letters);
+                kind, system.Contains(n), letters);
         }
         catch (Win32Exception) { return null; }
     }
@@ -64,18 +92,11 @@ public static class DiskDetector
         {
             if (drive.DriveType is not (DriveType.Fixed or DriveType.Removable)) continue;
             var letter = drive.Name[..1];
-            try
+            foreach (var disk in DisksOf($@"\\.\{letter}:"))
             {
-                using var h = Native.Open($@"\\.\{letter}:", 0);
-                if (Native.Ioctl(h, VolumeExtents, [], 1024) is not { } e) continue;
-                for (int i = 0, count = Math.Min(BitConverter.ToInt32(e, 0), 40); i < count; i++)
-                {
-                    var disk = BitConverter.ToInt32(e, 8 + i * 24);
-                    if (!map.TryGetValue(disk, out var list)) map[disk] = list = [];
-                    if (!list.Contains(letter)) list.Add(letter);
-                }
+                if (!map.TryGetValue(disk, out var list)) map[disk] = list = [];
+                list.Add(letter);
             }
-            catch (Win32Exception) { }
         }
         return map.ToDictionary(p => p.Key, p => p.Value.ToArray());
     }

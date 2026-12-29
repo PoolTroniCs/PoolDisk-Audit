@@ -7,7 +7,7 @@ public sealed record DiskInfo(
     string Id, int Number, string Model, string Serial, long Size, string Bus,
     DiskKind Kind, bool IsSystem, string[] Letters);
 
-public sealed record SmartAttribute(int Id, string Name, int Value, int Worst, int Threshold, string Raw, bool FailingNow);
+public sealed record SmartAttribute(int Id, string Name, int Value, int Worst, int Threshold, string Raw, bool FailingNow, bool FailedBefore = false);
 
 public sealed class SmartData
 {
@@ -29,6 +29,7 @@ public sealed class SmartData
     public long? Uncorrectable { get; set; }
     public long? ReportedErrors { get; set; }
     public long? CrcErrors { get; set; }
+    public long? LoadCycles { get; set; }
     public long? MediaErrors { get; set; }
     public int? Spare { get; set; }
     public int? SpareThreshold { get; set; }
@@ -44,6 +45,8 @@ public sealed class SurfaceResult
     public int Slow { get; set; }
     public int Bad { get; set; }
     public bool StoppedEarly { get; set; }
+    /// <summary>Pontos que o HD respondeu rápido demais pra ter lido o prato.</summary>
+    public int Instant { get; set; }
     /// <summary>Uma letra por ponto: o = bom, l = lento, x = falhou.</summary>
     public string Map { get; set; } = "";
 }
@@ -60,6 +63,22 @@ public sealed class CapacityResult
     public double WriteMbps { get; set; }
 }
 
+/// <summary>Resultado do apagamento total.</summary>
+public sealed class EraseResult
+{
+    public DateTime When { get; set; } = DateTime.Now;
+    public long Size { get; set; }
+    public long Erased { get; set; }
+    public bool Stopped { get; set; }
+    public bool FullCheck { get; set; }
+    public bool Passed { get; set; }
+    public int WriteErrors { get; set; }
+    public int ReadErrors { get; set; }
+    public int NotZero { get; set; }
+    public long Checked { get; set; }
+    public double WriteMbps { get; set; }
+}
+
 public sealed record SpeedPoint(int Position, double Mbps);
 public sealed record Reason(Level Level, string Title, string Text);
 public sealed record Verdict(Level Level, int? Score, string Headline, string Advice, int? LifePercent, string? LifeText, List<Reason> Reasons);
@@ -73,6 +92,7 @@ public sealed class Report
     public List<SpeedPoint> Speed { get; set; } = [];
     public double? WriteMbps { get; set; }
     public CapacityResult? Capacity { get; set; }
+    public EraseResult? Erase { get; set; }
     public required Verdict Verdict { get; set; }
     public List<string> Notes { get; set; } = [];
 }

@@ -4,7 +4,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace PoolDiskAudit.Core;
 
-/// <summary>Leitura/gravação com vigia: um disco ruim pode travar, então cancela após 15 segundos.</summary>
+/// <summary>Leitura/gravação com vigia: um disco ruim pode travar, então cancela depois de um tempo.</summary>
 internal sealed unsafe class RawIo : IDisposable
 {
     public const int Size = 4 << 20;
@@ -13,10 +13,10 @@ internal sealed unsafe class RawIo : IDisposable
     private SafeFileHandle? _handle;
     private long _started;
 
-    public RawIo(CancellationToken ct) => _watchdog = new(_ =>
+    public RawIo(CancellationToken ct, int timeout = 15) => _watchdog = new(_ =>
     {
         var t = Interlocked.Read(ref _started);
-        if (t != 0 && _handle is { } h && (ct.IsCancellationRequested || Stopwatch.GetElapsedTime(t).TotalSeconds > 15))
+        if (t != 0 && _handle is { } h && (ct.IsCancellationRequested || Stopwatch.GetElapsedTime(t).TotalSeconds > timeout))
             try { Native.CancelIoEx(h, 0); } catch (ObjectDisposedException) { }
     }, null, 250, 250);
 

@@ -37,6 +37,8 @@ public static class DiskTester
             var state = error != 0 ? "bad" : ms > slowMs ? "slow" : "ok";
             if (state == "bad") result.Bad++;
             if (state == "slow") result.Slow++;
+            // Buscar a trilha e ler 1 MB leva uns 10 ms; bem menos que isso, o HD respondeu sem ler.
+            if (kind == DiskKind.Hdd && error == 0 && ms < 4) result.Instant++;
             result.Map += state switch { "bad" => 'x', "slow" => 'l', _ => 'o' };
             report(i, points, state);
         }

@@ -35,6 +35,8 @@ public static class Analyzer
             notes.Add(speed.Count > 0 && speed.Max(p => p.Mbps) < 45
                 ? "Velocidade típica de USB 2.0: o limite parece ser a porta ou o adaptador, não o disco."
                 : "Ligado por USB: o adaptador pode limitar a velocidade.");
+        if (kind == DiskKind.Hdd && speed.Any(p => p.Mbps > 300))
+            notes.Add("Velocidade acima do que um HD consegue: ele respondeu áreas vazias sem ler o prato. Só o valor abaixo de 300 MB/s é real.");
         if (smart is not null && surface is null) notes.Insert(0, "O veredito usa só o SMART, porque a superfície não foi testada.");
         return new Report { Disk = disk with { Kind = kind }, Smart = smart, Surface = surface, Speed = speed, Notes = notes, Verdict = VerdictEngine.Evaluate(smart, surface, kind) };
     }

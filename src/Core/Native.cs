@@ -56,6 +56,31 @@ internal static unsafe partial class Native
         return done == count ? 0 : 38; // ERROR_HANDLE_EOF
     }
 
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool FlushFileBuffers(SafeFileHandle h);
+
+    [LibraryImport("kernel32.dll", EntryPoint = "FindFirstVolumeW", SetLastError = true)]
+    private static partial nint FindFirstVolume(char* name, int length);
+    [LibraryImport("kernel32.dll", EntryPoint = "FindNextVolumeW", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool FindNextVolume(nint find, char* name, int length);
+    [LibraryImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool FindVolumeClose(nint find);
+
+    /// <summary>Todos os volumes, inclusive os que não têm letra.</summary>
+    public static List<string> VolumeNames()
+    {
+        var list = new List<string>();
+        var name = stackalloc char[260];
+        var find = FindFirstVolume(name, 260);
+        if (find == -1) return list;
+        do list.Add(new string(name).TrimEnd('\\')); while (FindNextVolume(find, name, 260));
+        FindVolumeClose(find);
+        return list;
+    }
+
     /// <summary>Erros que querem dizer "o disco sumiu", e não "setor ruim".</summary>
     public static bool IsDisconnected(int error) => error is 2 or 6 or 21 or 55 or 433 or 1167;
 }

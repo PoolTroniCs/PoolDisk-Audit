@@ -135,6 +135,26 @@ internal sealed class MainForm : Form
                     SaveAndSend(id, report);
                 });
                 break;
+            case "erase" when id is not null:
+                var word = doc.RootElement.GetProperty("word").GetString();
+                var full = doc.RootElement.GetProperty("full").GetBoolean();
+                await RunAsync(id, async ct =>
+                {
+                    if (!_reports.ContainsKey(id)) throw new AppException("Analise o disco antes de apagar, pra gente comparar o antes e depois.");
+                    var disk = DiskDetector.Require(id);
+                    var erase = await Task.Factory.StartNew(() => Eraser.RunOnDisk(disk, word, full,
+                        (stage, pct) => Send(new { type = "eraseProgress", id, stage, pct }), ct), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                    if (erase.Stopped)
+                        throw new AppException($"Você parou. Já tinham sido zerados {100.0 * erase.Erased / erase.Size:0.#}% do disco e a tabela de partições. O que foi apagado não volta.");
+                    var report = await Analyzer.RunAsync(id, Send, ct);
+                    report.Erase = erase;
+                    report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, null, erase);
+                    if (erase.Passed) report.Notes.Insert(0, $"Disco zerado em {erase.When:dd/MM/yyyy HH:mm}, com conferência {(erase.FullCheck ? "completa" : "por amostragem")} sem erro. Pra usar de novo, crie uma partição no Windows.");
+                    _reports[id] = report;
+                    SaveAndSend(id, report);
+                });
+                await SendDisksAsync();
+                break;
             case "pdf" or "label": await SavePdfAsync(doc.RootElement, id, command == "label"); break;
             case "sound":
                 try

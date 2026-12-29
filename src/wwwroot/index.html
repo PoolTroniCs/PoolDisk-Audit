@@ -41,6 +41,7 @@
       <button id="label" class="ghost">Etiqueta</button>
       <button id="write" class="ghost">Testar gravação</button>
       <button id="capacity" class="ghost">É falso?</button>
+      <button id="erase" class="ghost danger">Zerar disco</button>
       <button id="wrong" class="ghost">Veredito errado</button>
     </div>
     <section class="stage">
@@ -79,6 +80,16 @@
   <p>Vou encher o espaço livre de <b id="capacityName"></b> com dados de teste e ler tudo de volta. Um disco falso devolve dados errados.</p>
   <ul class="plain"><li>Pode demorar horas em disco grande. Dá pra parar quando quiser.</li><li>Gasta uma gravação completa da vida do SSD.</li><li>Só funciona em disco praticamente vazio, e os arquivos do teste somem no final.</li><li>Se o disco for falso, talvez precise formatar depois.</li></ul>
   <div class="actions"><button id="capacityNo" class="ghost">Cancelar</button><button id="capacityYes" class="primary">Testar</button></div>
+</dialog>
+<dialog id="eraseBox" class="danger" aria-labelledby="eraseTitle">
+  <h3 id="eraseTitle">Apagar tudo deste disco?</h3>
+  <dl id="eraseDisk"></dl>
+  <p><b>Todos os dados e partições somem e não dá pra recuperar.</b> O SMART não muda, e zerar não conserta disco ruim.</p>
+  <ul class="plain"><li>Dá pra parar quando quiser, mas o que já foi apagado não volta.</li><li id="eraseSsd">Em SSD, gasta uma gravação completa da vida útil e pode não alcançar as áreas reservadas.</li><li id="eraseTime"></li></ul>
+  <label><input type="checkbox" id="eraseFull"> Conferência completa: lê o disco inteiro no final. Demora o dobro, mas testa cada pedaço.</label>
+  <label for="eraseWord">Pra confirmar, digite <b>APAGAR</b></label>
+  <input id="eraseWord" type="text" autocomplete="off" spellcheck="false">
+  <div class="actions"><button id="eraseNo" class="ghost">Cancelar</button><button id="eraseYes" class="primary" disabled>Apagar tudo</button></div>
 </dialog>
 <dialog id="feedbackBox" aria-labelledby="feedbackTitle">
   <h3 id="feedbackTitle"></h3>

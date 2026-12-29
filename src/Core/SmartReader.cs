@@ -99,7 +99,8 @@ public static partial class SmartReader
             var value = (int)(Num(a, "value") ?? 0);
             var text = Str(a, "raw", "string") ?? "";
             s.Attributes.Add(new(id, name, value, (int)(Num(a, "worst") ?? 0), (int)(Num(a, "thresh") ?? 0), text,
-                Str(a, "when_failed")?.Equals("now", StringComparison.OrdinalIgnoreCase) == true));
+                Str(a, "when_failed")?.Equals("now", StringComparison.OrdinalIgnoreCase) == true,
+                Str(a, "when_failed")?.Equals("past", StringComparison.OrdinalIgnoreCase) == true));
 
             // O valor bruto muda por fabricante; por isso o nome também precisa bater, e não só o número.
             long? raw = long.TryParse(Leading().Match(text).Value, out var v) ? v : null;
@@ -111,6 +112,7 @@ public static partial class SmartReader
                 case 197 when Has("Pending") && !Has("ECC"): s.Pending = raw; break; // nos Crucial, o "ECC" oscila sem ser defeito
                 case 198 when Has("Uncorrect"): s.Uncorrectable = raw; break;
                 case 199 when Has("CRC"): s.CrcErrors = raw; break;
+                case 193 when Has("Load"): s.LoadCycles = raw; break;
                 case 241 when raw is not null:
                     s.WrittenTb = name switch
                     {

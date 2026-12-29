@@ -65,6 +65,42 @@ Directory.Delete(temp2);
 bool Refuses(DiskInfo d) { try { CapacityTester.Check(d); return false; } catch (AppException) { return true; } }
 Check("Capacidade: recusa o disco do Windows e o deste projeto", DiskDetector.List().Where(d => d.IsSystem || d.Letters.Contains(AppContext.BaseDirectory[..1])).All(Refuses));
 
+// Apagamento, em disco de memória
+(EraseResult, MemoryDisk) Wipe(int size, bool full = true, int badAt = -1, int stopAt = -1, bool lies = false)
+{
+    using var stop = new CancellationTokenSource();
+    var d = new MemoryDisk(size, badAt, lies) { OnWrite = n => { if (n == stopAt) stop.Cancel(); } };
+    return (Eraser.Run(d, full, (_, _) => { }, stop.Token), d);
+}
+var odd = (41 << 20) + 512; // tamanho que não fecha em blocos de 4 MB
+var (e1, m1) = Wipe(odd);
+Check("Zerar: disco inteiro fica zerado, até o último setor", e1 is { Passed: true } && e1.Erased == odd && !m1.Data.AsSpan().ContainsAnyExcept((byte)0));
+Check("Zerar: conferência rápida também passa", Wipe(odd, full: false).Item1.Passed);
+var (e2, m2) = Wipe(100 << 20, stopAt: 10);
+Check("Zerar: parar no meio já limpou as duas pontas, e avisa", e2 is { Stopped: true, Passed: false } && !m2.Data.AsSpan(0, 16 << 20).ContainsAnyExcept((byte)0) && !m2.Data.AsSpan(84 << 20).ContainsAnyExcept((byte)0) && m2.Data[50 << 20] != 0);
+Check("Zerar: setor ruim é contado e o resto é apagado", Wipe(64 << 20, badAt: 30 << 20) is ({ Passed: false, WriteErrors: 1 }, { } m3) && m3.Data.AsSpan().IndexOfAnyExcept((byte)0) >= 30 << 20 && !m3.Data.AsSpan(31 << 20).ContainsAnyExcept((byte)0));
+Check("Zerar: disco que finge gravar é pego na conferência", Wipe(64 << 20, lies: true).Item1 is { Passed: false, NotZero: > 0 });
+bool Blocks(DiskInfo d, string? w) { try { Eraser.Check(d, w); return false; } catch (AppException) { return true; } }
+var spare = new DiskInfo("x", 9, "T", "", 1, "SATA", DiskKind.Hdd, false, []);
+Check("Zerar: exige APAGAR certinho", Blocks(spare, null) && Blocks(spare, "apagar") && Blocks(spare, "APAGAR ") && !Blocks(spare, "APAGAR"));
+Check("Zerar: bloqueia o disco do Windows e o do app", DiskDetector.List().Where(d => d.Letters.Contains("C") || d.Letters.Contains(AppContext.BaseDirectory[..1])).ToList() is { Count: > 0 } mine && mine.All(d => Blocks(d, "APAGAR")) && DiskDetector.List().Any(d => d.IsSystem));
+Check("Zerar: falha vira vermelho", VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd, null, new EraseResult { WriteErrors = 2 }).Level == Level.Ruim);
+Check("HD que responde sem ler é avisado", VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), new() { Tested = 400, Instant = 300 }, DiskKind.Hdd).Reasons.Any(r => r.Title.Contains("só em parte")));
+
+// Teste de verdade, só em disco virtual: --vhd <número>
+if (Array.IndexOf(args, "--vhd") is >= 0 and var at)
+{
+    var vhd = DiskDetector.Virtual(int.Parse(args[at + 1])); // recusa qualquer disco que não seja virtual
+    Console.WriteLine($"VHD {vhd.Number}: {vhd.Size >> 20} MB, letras {string.Join(",", vhd.Letters)}");
+    var busy = false;
+    using (File.Create($@"{vhd.Letters[0]}:\aberto.txt"))
+        try { Eraser.RunOnDisk(vhd, "APAGAR", true, (_, _) => { }, default); } catch (AppException e) { busy = e.Message.Contains("programa usando"); }
+    Check("VHD: recusa com arquivo aberto, sem apagar nada", busy && File.Exists($@"{vhd.Letters[0]}:\segredo.txt"));
+    var r = Eraser.RunOnDisk(vhd, "APAGAR", true, (_, _) => { }, default);
+    Check($"VHD: zerou e conferiu ({r.WriteMbps:0} MB/s)", r is { Passed: true } && r.Erased == vhd.Size);
+    Check("VHD: partição e letra sumiram", DiskDetector.Virtual(vhd.Number).Letters.Length == 0);
+}
+
 // Relato: nada pessoal pode sair
 var fb = Rep("3", 1, "SERIAL-XYZ"); fb.Disk = fb.Disk with { Serial = "OUTRO-SERIAL" };
 var (ft, fbody) = Feedback.Build("0.3.0", fb.Disk, fb, null, "Ruim");
@@ -102,4 +138,22 @@ sealed class FakeDisk(long claimed, long real, int mode) : IBlockStore
         if (_data.TryGetValue(mode == 1 ? i % real : i, out var x)) x.CopyTo(d); else d.Clear();
         return 0;
     }
+}
+
+/// <summary>Disco na memória cheio de dados. Pode ter um setor ruim ou fingir que grava.</summary>
+sealed class MemoryDisk : IRawDisk
+{
+    private readonly int _badAt; private readonly bool _lies; private int _writes;
+    public byte[] Data { get; }
+    public Action<int>? OnWrite { get; init; }
+    public long Size => Data.Length;
+    public MemoryDisk(int size, int badAt, bool lies) { Data = new byte[size]; Array.Fill(Data, (byte)0xA5); _badAt = badAt; _lies = lies; }
+    public int WriteZeros(long offset, int count)
+    {
+        OnWrite?.Invoke(++_writes);
+        if (_badAt >= offset && _badAt < offset + count) return 1117;
+        if (!_lies) Array.Clear(Data, (int)offset, count);
+        return 0;
+    }
+    public int Read(long offset, int count, out bool allZero) { allZero = !Data.AsSpan((int)offset, count).ContainsAnyExcept((byte)0); return 0; }
 }
