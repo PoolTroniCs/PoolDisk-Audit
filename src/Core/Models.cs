@@ -122,6 +122,7 @@ public sealed class RescueResult
     /// <summary>Amostras relidas no destino, e quantas não bateram.</summary>
     public int Checked { get; set; }
     public int Wrong { get; set; }
+    public List<long> WrongAt { get; set; } = [];
 }
 
 /// <summary>Resultado do teste de capacidade real (disco falso).</summary>

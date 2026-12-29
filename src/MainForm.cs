@@ -316,7 +316,7 @@ internal sealed class MainForm : Form
                         report.Rescue = rescue;
                         report.Notes.RemoveAll(n => n.StartsWith("Resgate"));
                         report.Notes.Insert(0, $"Resgate pro {rescue.TargetName}: {(rescue.Lost == 0 ? "copiei tudo" : $"copiei {Math.Floor(1e4 * rescue.Copied / rescue.Size) / 100:0.##}%, e {rescue.Lost / 1024:N0} KB não leram e ficaram em zeros")}. "
-                            + (rescue.Wrong > 0 ? $"ATENÇÃO: {rescue.Wrong} de {rescue.Checked} pontos da cópia não bateram. Não confie nesse destino." : "Pra usar a cópia, desligue o PC, tire o disco ruim e deixe só o novo: com os dois ligados, o Windows esconde um deles."));
+                            + (rescue.Wrong > 0 ? $"ATENÇÃO: {rescue.Wrong} de {rescue.Checked} pontos da cópia não bateram. Não confie nesse destino." : "Pra usar a cópia, desligue o PC, tire o disco ruim e deixe só o novo: com os dois ligados, o Windows pode confundir um com o outro."));
                         Judge(report, heat);
                         SaveAndSend(id, report);
                     }

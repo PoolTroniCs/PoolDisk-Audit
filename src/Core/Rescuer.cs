@@ -128,6 +128,16 @@ public static class Rescuer
         Paint(0, state.Next);
         io.Read(0, Tiny, out _); // acorda o disco; não conta
 
+        // Ao continuar, refaz o começo: o Windows pode trocar a identificação da cópia, por ser igual à do disco ruim,
+        // e aí a tabela de partições do começo não combinaria com a do final.
+        if (state.Samples.Count > 0 && state.Samples[0] is { At: 0 } head)
+        {
+            var error = io.Read(0, head.Count, out _);
+            if (ct.IsCancellationRequested) return Finish(true);
+            Source(error);
+            if (error == 0) { state.Samples[0] = head with { Hash = io.Hash(head.Count) }; Target(io.Write(0, head.Count)); }
+        }
+
         // 1ª passada: tudo que lê bem.
         var meter = new Meter(tell, "Copiando", size, 0, 90, 0, state.Next);
         var (jump, fails, sampled) = (0L, 0, state.Samples.Count == 0 ? -1 : (int)(state.Samples[^1].At * (double)Cells / size));
@@ -214,7 +224,7 @@ public static class Rescuer
             if (ct.IsCancellationRequested) return Finish(true);
             var error = io.ReadBack(s.At, s.Count, out var hash);
             if (Native.IsDisconnected(error)) Target(error);
-            if (error != 0 || hash != s.Hash) result.Wrong++;
+            if (error != 0 || hash != s.Hash) { result.Wrong++; if (result.WrongAt.Count < 20) result.WrongAt.Add(s.At); }
             meter.Tick(++result.Checked);
         }
         return Finish(false);

@@ -187,7 +187,9 @@ if (Array.IndexOf(args, "--vhd") is >= 0 and var at)
         var state = System.Text.Json.JsonSerializer.Deserialize<RescueState>(mark!)!;
         Check($"VHD: resgate parou em {state.SavedPct():0.#}% e o destino ficou escondido do Windows", cut.Stopped && state.SavedPct() is > 5 and < 95 && DiskDetector.Virtual(to.Number).Letters.Length == 0);
         var done = Rescuer.RunOnDisks(vhd, DiskDetector.Virtual(to.Number), false, state, _ => { }, (_, _) => { }, default, Keep);
-        Check($"VHD: resgate continuou e terminou, {done.Checked} pontos conferidos, {done.Mbps:0} MB/s", done is { Stopped: false, Lost: 0, Wrong: 0 } && done.Copied == vhd.Size);
+        Check($"VHD: resgate continuou e terminou, {done.Checked} pontos conferidos, {done.Mbps:0} MB/s, copiado {done.Copied == vhd.Size}, perdido {done.Lost}, errados {done.Wrong} em {string.Join(",", done.WrongAt.Select(x => x >> 20))} MB", done is { Stopped: false, Lost: 0, Wrong: 0 } && done.Copied == vhd.Size);
+        var whole3 = Rescuer.RunOnDisks(vhd, DiskDetector.Virtual(to.Number), true, null, _ => { }, (_, _) => { }, default);
+        Check($"VHD: resgate direto, sem parar: errados {whole3.Wrong} em {string.Join(",", whole3.WrongAt.Select(x => x >> 20))} MB", whole3 is { Stopped: false, Lost: 0, Wrong: 0 } && whole3.Copied == vhd.Size);
         return failed;
     }
     if (args[at + 2] == "preparar")
@@ -375,6 +377,10 @@ Check("Apelido: mesma chave da análise", SmartReader.ParseIdentity(Ident("ATA",
         if (!sameEnd) break;
     }
     Check("Resgate: parar em qualquer passada e continuar dá o mesmo resultado", sameEnd);
+    var half = Save(new(100 * mb), null, 10); half.D.Target[600] ^= 1; // o Windows mexeu na tabela da cópia parada
+    var healed = Save(new(100 * mb) { Target = half.D.Target }, System.Text.Json.JsonSerializer.Deserialize<RescueState>(half.D.Saved)!);
+    Check("Resgate: ao continuar, refaz a tabela de partições da cópia", healed.R is { Stopped: false, Wrong: 0 } && Same(healed.D));
+    GC.Collect(); // esses discos de memória são grandes
     var gone = Save(new(100 * mb) { GoneAt = 12 });
     Check("Resgate: disco ruim desconectou, guarda o ponto", gone.Error.StartsWith("RescueLost") && System.Text.Json.JsonSerializer.Deserialize<RescueState>(gone.D.Saved)!.Next > 20 * mb);
     Check("Resgate: erro no destino para na hora", Save(new(100 * mb) { TargetBadAt = 40 * mb }).Error.Contains("destino deu erro"));
