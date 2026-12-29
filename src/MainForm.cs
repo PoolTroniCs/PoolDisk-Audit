@@ -137,7 +137,7 @@ internal sealed class MainForm : Form
                 });
                 break;
             case "erase" when id is not null:
-                var word = doc.RootElement.GetProperty("word").GetString();
+                var confirmed = doc.RootElement.GetProperty("confirmed").GetBoolean();
                 var full = doc.RootElement.GetProperty("full").GetBoolean();
                 var mode = Enum.Parse<EraseMode>(doc.RootElement.GetProperty("mode").GetString()!, true);
                 await RunAsync(id, async ct =>
@@ -153,7 +153,7 @@ internal sealed class MainForm : Form
                         try { _erases.Save(key, s); canResume = true; }
                         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { canResume = false; } // o zeramento segue igual
                     };
-                    var (erase, heat) = await WatchedAsync(id, disk, before, "eraseProgress", tick => Eraser.RunOnDisk(disk, word, full, tick, ct, mode, state, save));
+                    var (erase, heat) = await WatchedAsync(id, disk, before, "eraseProgress", tick => Eraser.RunOnDisk(disk, confirmed, full, tick, ct, mode, state, save));
                     if (erase is { Stopped: true, Quick: true })
                         throw new AppException(mode == EraseMode.Rapido ? "Você parou o modo rápido. A tabela de partições já foi apagada, e isso não volta."
                             : "Você parou no estágio 1. A tabela de partições já foi apagada, e isso não volta. O disco inteiro ainda não foi zerado: comece o completo de novo.");

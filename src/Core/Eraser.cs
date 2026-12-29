@@ -25,29 +25,28 @@ public interface IRawDisk
 /// </summary>
 public static class Eraser
 {
-    public const string Word = "APAGAR";
     private const int Block = RawIo.Size, Piece = Block / 16, MaxErrors = 64;
     private const long Edge = 16L << 20, Margin = 64L << 20;
     private const int SaveEvery = 30;
     private static int _running;
 
     /// <summary>
-    /// Tudo que precisa ser verdade antes de apagar. Continuar não pede a palavra de novo: ela já foi digitada quando
+    /// Tudo que precisa ser verdade antes de apagar. Continuar não pede confirmação de novo: ela já foi dada quando
     /// esse zeramento começou, e o CheckResume recusa se o disco foi usado depois.
     /// </summary>
-    public static void Check(DiskInfo disk, string? word, EraseMode mode = EraseMode.Completo)
+    public static void Check(DiskInfo disk, bool confirmed, EraseMode mode = EraseMode.Completo)
     {
-        if (mode != EraseMode.Continuar && word != Word) throw new AppException($"Pra apagar, digite {Word}.");
+        if (mode != EraseMode.Continuar && !confirmed) throw new AppException("Falta confirmar que quer apagar esse disco.");
         if (disk.IsSystem) throw new AppException("Esse é o disco do Windows. Ele nunca pode ser apagado por aqui.");
         foreach (var folder in new[] { AppContext.BaseDirectory, Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments) })
             if (folder.Length > 1 && folder[1] == ':' && disk.Letters.Contains(folder[..1].ToUpperInvariant()))
                 throw new AppException("O app ou os seus Documentos estão nesse disco. Não vou apagar.");
     }
 
-    public static EraseResult RunOnDisk(DiskInfo disk, string? word, bool fullCheck, Action<Live> report, CancellationToken ct,
+    public static EraseResult RunOnDisk(DiskInfo disk, bool confirmed, bool fullCheck, Action<Live> report, CancellationToken ct,
         EraseMode mode = EraseMode.Completo, EraseState? state = null, Action<EraseState>? save = null)
     {
-        Check(disk, word, mode);
+        Check(disk, confirmed, mode);
         if (mode == EraseMode.Continuar && state is null) throw new AppException("Não achei onde esse disco parou. Comece do zero.");
         if (Interlocked.Exchange(ref _running, 1) == 1) throw new AppException("Já tem um disco sendo apagado. É um por vez.");
         try

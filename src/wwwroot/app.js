@@ -13,6 +13,7 @@ function receive(m) {
     disks = m.disks;
     for (const id of state.keys()) if (!disks.some(d => d.id === id)) state.delete(id);
     if (!disks.some(d => d.id === current)) current = disks[0]?.id ?? null;
+    if (target && !disks.some(d => d.id === target)) { target = null; closeErase(); } // tiraram o disco com a janela aberta
     drawList(); drawView(); return;
   }
   if (m.type === 'history') { past = m.disks; drawPast(); return; }
@@ -370,26 +371,20 @@ $('capacityYes').onclick = () => {
   updateItem(current); drawView(); post({ cmd: 'capacity', id: current });
 };
 $('erase').onclick = () => {
-  const d = disks.find(x => x.id === current), r = of(current).report, hdd = r.disk.kind === 'hdd';
+  target = current;
+  const d = disks.find(x => x.id === target), r = of(target).report;
   const rows = [['Tipo', kindBadge(d)], ['Modelo', r.smart?.model ?? d.model], ['Serial', r.smart?.serial ?? (d.serial || 'não informado')], ['Tamanho', size(d.size)], ['Letras', d.letters.map(l => l + ':').join(' ') || 'nenhuma']];
   $('eraseDisk').replaceChildren(...rows.map(([k, x]) => { const e = el('div'), v = el('dd'); v.append(x); e.append(el('dt', k), v); return e; }));
-  const p = of(current).resume;
+  const p = of(target).resume;
   $('modeResume').hidden = !p; $('eraseNoResume').hidden = !!r.smart?.serial;
   if (p) { $('resumeTitle').textContent = `Continuar de onde parou: ${pctText(p)}`; $('resumeText').textContent = `Parou em ${date(p.when)}, ${p.checking ? 'na conferência' : 'na gravação'}. Antes de seguir, o app confere se o disco não foi usado.`; }
   document.querySelector(`[name=eraseMode][value=${p ? 'continuar' : 'completo'}]`).checked = true;
-  $('eraseWord').value = ''; $('eraseFull').checked = !!p?.fullCheck; eraseTime();
-  $('eraseBox').showModal(); $(p ? 'eraseNo' : 'eraseWord').focus({ preventScroll: true }); $('eraseBox').scrollTop = 0; // modelo e serial à vista
+  $('eraseFull').checked = !!p?.fullCheck; eraseTime();
+  $('eraseBox').showModal(); $('eraseNo').focus({ preventScroll: true }); $('eraseBox').scrollTop = 0; // modelo e serial à vista
 };
 const eraseMode = () => document.querySelector('[name=eraseMode]:checked').value;
-// Pra continuar, a palavra já foi digitada quando o zeramento começou.
-function eraseReady() {
-  const resume = eraseMode() === 'continuar';
-  $('eraseConfirm').hidden = resume;
-  $('eraseYes').disabled = !resume && $('eraseWord').value !== 'APAGAR';
-}
 function eraseTime() {
-  eraseReady();
-  const d = disks.find(x => x.id === current), r = of(current).report, mode = eraseMode(), p = of(current).resume;
+  const d = disks.find(x => x.id === target), r = of(target).report, mode = eraseMode(), p = of(target).resume;
   $('eraseSsd').hidden = r.disk.kind === 'hdd' || mode === 'rapido';
   $('eraseFullBox').hidden = mode === 'rapido' || (mode === 'continuar' && p.checking);
   $('eraseYes').textContent = { continuar: 'Continuar zerando', completo: 'Apagar tudo', rapido: 'Apagar rápido' }[mode];
@@ -400,14 +395,35 @@ function eraseTime() {
 }
 $('eraseFull').onchange = eraseTime;
 for (const x of document.getElementsByName('eraseMode')) x.onchange = eraseTime;
-$('eraseWord').oninput = eraseReady;
 $('eraseNo').onclick = () => $('eraseBox').close();
-$('eraseYes').onclick = () => {
-  const id = current, s = of(id);
-  $('eraseBox').close();
+// Continuar vai direto: a confirmação já foi dada quando o zeramento começou.
+$('eraseYes').onclick = () => { if (eraseMode() === 'continuar') startErase(); else askSure(); };
+let target = null, unlock = 0; // o disco da janela, mesmo se a lista mudar enquanto ela está aberta
+function askSure() {
+  const d = disks.find(x => x.id === target), r = of(target).report, { kind, sure } = kindOf(d);
+  const name = sure ? { hdd: 'HDD', ssd: 'SSD', nvme: 'NVMe' }[kind] ?? 'disco' : 'disco';
+  $('sureTitle').textContent = `Tem certeza que quer apagar este ${name}?`;
+  $('sureKind').replaceChildren(kindBadge(d));
+  $('sureName').textContent = r.smart?.model ?? d.model;
+  $('sureInfo').textContent = [size(d.size), 'serial ' + (r.smart?.serial ?? (d.serial || 'não informado')), d.letters.length ? 'letra ' + d.letters.map(l => l + ':').join(' ') : 'sem letra'].join(' · ');
+  $('sureText').textContent = eraseMode() === 'rapido' ? 'As partições somem e não voltam.' : 'Tudo que está nele será apagado e não volta.';
+  const yes = $('sureYes'); let left = 2;
+  yes.disabled = true; clearInterval(unlock);
+  const tick = () => { yes.textContent = `Sim, apagar ${name}` + (left ? ` (${left})` : ''); if (!left) { yes.disabled = false; clearInterval(unlock); } left--; };
+  tick(); unlock = setInterval(tick, 1000); // um clique duplo sem querer não apaga nada
+  $('sureBox').showModal(); $('sureNo').focus();
+}
+$('sureNo').onclick = () => $('sureBox').close();
+$('sureBox').onclose = () => clearInterval(unlock);
+$('sureYes').onclick = () => startErase();
+function closeErase() { for (const box of ['sureBox', 'eraseBox']) if ($(box).open) $(box).close(); }
+function startErase() {
+  const id = target, s = of(id);
+  closeErase();
+  if (!disks.some(d => d.id === id) || s.busy) return;
   Object.assign(s, { busy: 'erase', heat: null, pct: 0, live: null, stage: 'Preparando o disco', message: '', cells: [], failed: false });
-  updateItem(id); drawView(); post({ cmd: 'erase', id, word: $('eraseWord').value, mode: eraseMode(), full: $('eraseFull').checked });
-};
+  updateItem(id); drawView(); post({ cmd: 'erase', id, confirmed: true, mode: eraseMode(), full: $('eraseFull').checked });
+}
 $('wrong').onclick = () => openFeedback(true);
 $('report1').onclick = $('report2').onclick = () => openFeedback(false);
 $('feedbackNo').onclick = () => $('feedbackBox').close();

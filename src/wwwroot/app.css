@@ -113,7 +113,6 @@ dialog.danger{border-color:var(--bad)}
 dialog.danger .primary{background:var(--bad);border-color:var(--bad)}
 dialog.danger .primary:hover:not(:disabled){box-shadow:0 0 28px #ff476670}
 dialog.danger dl{background:var(--bg);margin:0 0 12px}
-#eraseWord{font:18px Bahnschrift,"Segoe UI",sans-serif;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 12px;width:200px}
 .plain{list-style:disc;padding-left:20px;color:var(--dim)}
 fieldset{border:0;padding:0}fieldset label{display:inline-block;margin-right:18px}
 textarea{width:100%;font:15px "Segoe UI",sans-serif;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 12px;resize:vertical}
@@ -155,3 +154,12 @@ pre{max-height:210px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;b
 #eraseModes input{margin-top:5px}
 #eraseModes b,#eraseModes small{display:block}
 #eraseModes small{color:var(--dim);font-size:13px;line-height:1.4}
+
+/* Tem certeza? O desenho e o nome piscam devagar, sem sumir */
+#sureDisk{display:grid;justify-items:center;gap:10px;text-align:center;padding:22px 16px;margin:4px 0 14px;border:2px solid var(--bad);border-radius:10px;background:var(--bg);animation:hot .7s ease-in-out infinite alternate}
+#sureKind .kind{min-width:150px;padding:16px 18px 12px;font-size:34px;animation:sure .7s ease-in-out infinite alternate}
+#sureKind .kind svg{width:76px;height:76px}
+#sureName{font-size:28px;line-height:1.15;overflow-wrap:anywhere;animation:sure .7s ease-in-out infinite alternate}
+#sureInfo{color:var(--dim);overflow-wrap:anywhere}
+#sureYes{font-variant-numeric:tabular-nums}
+@keyframes sure{from{opacity:1}to{opacity:.35}}

@@ -97,9 +97,13 @@
   <p><b>O que for apagado não volta.</b> O SMART não muda, e apagar não conserta disco ruim.</p>
   <ul class="plain"><li id="eraseNoResume">Sem o serial do SMART, não dá pra continuar depois se parar no meio.</li><li id="eraseSsd">Em SSD, gasta uma gravação completa da vida útil e pode não alcançar as áreas reservadas.</li><li id="eraseTime"></li></ul>
   <label id="eraseFullBox"><input type="checkbox" id="eraseFull"> Conferência completa: lê o disco inteiro no final. Demora o dobro, mas testa cada pedaço.</label>
-  <div id="eraseConfirm"><label for="eraseWord">Pra confirmar, digite <b>APAGAR</b></label>
-  <input id="eraseWord" type="text" autocomplete="off" spellcheck="false"></div>
-  <div class="actions"><button id="eraseNo" class="ghost">Cancelar</button><button id="eraseYes" class="primary" disabled>Apagar tudo</button></div>
+  <div class="actions"><button id="eraseNo" class="ghost">Cancelar</button><button id="eraseYes" class="primary">Apagar tudo</button></div>
+</dialog>
+<dialog id="sureBox" class="danger" aria-labelledby="sureTitle" aria-describedby="sureName sureInfo">
+  <h3 id="sureTitle"></h3>
+  <div id="sureDisk"><div id="sureKind"></div><b id="sureName"></b><span id="sureInfo"></span></div>
+  <p id="sureText"></p>
+  <div class="actions"><button id="sureNo" class="ghost">Não, voltar</button><button id="sureYes" class="primary" disabled></button></div>
 </dialog>
 <dialog id="feedbackBox" aria-labelledby="feedbackTitle">
   <h3 id="feedbackTitle"></h3>

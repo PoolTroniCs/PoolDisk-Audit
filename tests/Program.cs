@@ -133,13 +133,13 @@ var q2 = new MemoryDisk(1 << 30, -1, false) { CanTrim = true };
 Check("Rápido: com TRIM a amostra volta toda zerada", Eraser.RunQuick(q2, _ => { }, default) is { Passed: true, ZeroPercent: 100 });
 Check("Rápido: disco que finge gravar é pego", Eraser.RunQuick(new MemoryDisk(64 << 20, -1, true), _ => { }, default) is { Passed: false });
 
-bool Blocks(DiskInfo d, string? w) { try { Eraser.Check(d, w); return false; } catch (AppException) { return true; } }
+bool Blocks(DiskInfo d, bool w) { try { Eraser.Check(d, w); return false; } catch (AppException) { return true; } }
 var spare = new DiskInfo("x", 9, "T", "", 1, "SATA", DiskKind.Hdd, false, []);
-Check("Zerar: exige APAGAR certinho", Blocks(spare, null) && Blocks(spare, "apagar") && Blocks(spare, "APAGAR ") && !Blocks(spare, "APAGAR"));
-Check("Zerar: só continuar dispensa a palavra, e o disco do Windows segue bloqueado", ((Func<EraseMode, DiskInfo, bool>)((m, d) => { try { Eraser.Check(d, null, m); return false; } catch (AppException) { return true; } })) is var no
+Check("Zerar: exige a confirmação", Blocks(spare, false) && !Blocks(spare, true));
+Check("Zerar: só continuar dispensa a confirmação, e o disco do Windows segue bloqueado", ((Func<EraseMode, DiskInfo, bool>)((m, d) => { try { Eraser.Check(d, false, m); return false; } catch (AppException) { return true; } })) is var no
     && !no(EraseMode.Continuar, spare) && no(EraseMode.Completo, spare) && no(EraseMode.Rapido, spare) && no(EraseMode.Continuar, spare with { IsSystem = true }));
-Check("Zerar: continuar sem ponto salvo é recusado", ((Func<bool>)(() => { try { Eraser.RunOnDisk(spare, null, false, _ => { }, default, EraseMode.Continuar); return false; } catch (AppException e) { return e.Message.Contains("Não achei onde"); } }))());
-Check("Zerar: bloqueia o disco do Windows e o do app", DiskDetector.List().Where(d => d.Letters.Contains("C") || d.Letters.Contains(AppContext.BaseDirectory[..1])).ToList() is { Count: > 0 } mine && mine.All(d => Blocks(d, "APAGAR")) && DiskDetector.List().Any(d => d.IsSystem));
+Check("Zerar: continuar sem ponto salvo é recusado", ((Func<bool>)(() => { try { Eraser.RunOnDisk(spare, false, false, _ => { }, default, EraseMode.Continuar); return false; } catch (AppException e) { return e.Message.Contains("Não achei onde"); } }))());
+Check("Zerar: bloqueia o disco do Windows e o do app", DiskDetector.List().Where(d => d.Letters.Contains("C") || d.Letters.Contains(AppContext.BaseDirectory[..1])).ToList() is { Count: > 0 } mine && mine.All(d => Blocks(d, true)) && DiskDetector.List().Any(d => d.IsSystem));
 Check("Zerar: falha vira vermelho", VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd, null, new EraseResult { WriteErrors = 2 }).Level == Level.Ruim);
 Check("HD que responde sem ler é avisado", VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), new() { Tested = 400, Instant = 300 }, DiskKind.Hdd).Reasons.Any(r => r.Title.Contains("só em parte")));
 
@@ -159,20 +159,20 @@ if (Array.IndexOf(args, "--vhd") is >= 0 and var at)
     {
         var busy = false;
         using (File.Create($@"{vhd.Letters[0]}:\aberto.txt"))
-            try { Eraser.RunOnDisk(vhd, "APAGAR", true, _ => { }, default); } catch (AppException e) { busy = e.Message.Contains("programa usando"); }
+            try { Eraser.RunOnDisk(vhd, true, true, _ => { }, default); } catch (AppException e) { busy = e.Message.Contains("programa usando"); }
         Check("VHD: recusa com arquivo aberto, sem apagar nada", busy && File.Exists($@"{vhd.Letters[0]}:\segredo.txt"));
         var full = Dirty();
         using var halt = new CancellationTokenSource(); EraseState? mark = null;
-        var cut = Eraser.RunOnDisk(vhd, "APAGAR", true, l => { if (l.Phase == 2) halt.Cancel(); }, halt.Token, EraseMode.Completo, null, s => mark = s);
+        var cut = Eraser.RunOnDisk(vhd, true, true, l => { if (l.Phase == 2) halt.Cancel(); }, halt.Token, EraseMode.Completo, null, s => mark = s);
         var left = Dirty();
         Check($"VHD: parou em {mark?.Pct:0.#}%, com dado antes em {full:0}% e depois em {left:0}% do disco", cut.Stopped && mark is { Checking: false, Pct: > 0 and < 50 } && full > 70 && left > 10 && left < full);
-        var r = Eraser.RunOnDisk(vhd, "APAGAR", true, _ => { }, default, EraseMode.Continuar, mark);
+        var r = Eraser.RunOnDisk(vhd, true, true, _ => { }, default, EraseMode.Continuar, mark);
         Check($"VHD: continuou, zerou e conferiu, sobrou {Dirty():0.#}%", r is { Passed: true } && r.Erased == vhd.Size && Dirty() == 0);
     }
     else
     {
         var full = Dirty();
-        var fast = Eraser.RunOnDisk(vhd, "APAGAR", false, _ => { }, default, EraseMode.Rapido);
+        var fast = Eraser.RunOnDisk(vhd, true, false, _ => { }, default, EraseMode.Rapido);
         var left = 100 - Dirty();
         Check($"VHD: rápido passou, tinha dado em {full:0}%, app diz {fast.ZeroPercent:0.#}% zerado e a leitura direta {left:0.#}%", fast is { Passed: true, Quick: true } && full > 70 && Math.Abs(fast.ZeroPercent!.Value - left) < 12);
     }
