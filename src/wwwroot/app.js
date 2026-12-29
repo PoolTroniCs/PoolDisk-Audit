@@ -36,6 +36,7 @@ function receive(m) {
     case 'speed': s.stage = `Lendo a ${nf(m.mbps)} MB/s`; break;
     case 'writeProgress': track(s, m.live); break;
     case 'eraseProgress': {
+      if (s.live && s.live.phase !== m.live.phase) s.cells = [];
       track(s, m.live);
       for (let i = s.cells.length, end = Math.floor(s.total * m.pct / 100); i < end; i++) s.cells[i] = { state: 'wipe', at: performance.now() };
       break;
@@ -108,8 +109,8 @@ function updateItem(id) {
 /* Velocidade ao vivo: guarda um ponto por fatia do trabalho pra desenhar o gráfico */
 const slices = 200;
 function track(s, live) {
-  if (s.live?.stage !== live.stage) { s.graph = []; s.range = null; }
-  s.live = live; s.stage = live.stage;
+  if (s.live?.stage !== live.stage || s.live.phase !== live.phase) { s.graph = []; s.range = null; }
+  s.live = live; s.stage = live.phase ? `Estágio ${live.phase} de 2: ${live.phase === 1 ? 'apagando rápido' : live.stage.toLowerCase()}` : live.stage;
   const i = Math.min(slices - 1, Math.floor(slices * live.done / live.total)), g = s.graph[i] ??= { sum: 0, n: 0 };
   g.sum += live.mbps; g.n++;
   s.range = s.range ? [Math.min(s.range[0], live.mbps), Math.max(s.range[1], live.mbps)] : [live.mbps, live.mbps];
@@ -118,7 +119,7 @@ const span = sec => sec >= 3600 ? `${Math.floor(sec / 3600)} h ${Math.floor(sec 
 const speedText = n => nf(n, n < 10 ? 1 : 0);
 function drawLive(s) {
   const l = s.live;
-  $('stageName').textContent = l.stage;
+  $('stageName').textContent = s.stage;
   $('headline').replaceChildren(speedText(l.mbps), el('small', 'MB/s'));
   $('bar').firstElementChild.style.transform = `scaleX(${s.pct / 100})`;
   $('liveStats').replaceChildren(...[
@@ -347,6 +348,7 @@ function percent(s, tone) { // no meio do desenho: o que está rodando e quanto 
   g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = tone; g.shadowBlur = 18; g.fillStyle = '#ffffff';
   g.font = '700 82px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(Math.floor(s.pct) + '%', 0, 24);
   g.shadowBlur = 0; g.fillStyle = tone; g.font = '600 25px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(name, 0, 62);
+  if (s.live?.phase) { g.fillStyle = '#ffffff'; g.font = '600 19px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(`ESTÁGIO ${s.live.phase}/2`, 0, 88); }
 }
 function pulse(t, tone, w) {
   const beat = [[-1, 0], [-.45, 0], [-.25, -.55], [.05, .6], [.3, -.3], [.42, 0], [1, 0]];
@@ -375,11 +377,18 @@ $('erase').onclick = () => {
   $('modeResume').hidden = !p; $('eraseNoResume').hidden = !!r.smart?.serial;
   if (p) { $('resumeTitle').textContent = `Continuar de onde parou: ${pctText(p)}`; $('resumeText').textContent = `Parou em ${date(p.when)}, ${p.checking ? 'na conferência' : 'na gravação'}. Antes de seguir, o app confere se o disco não foi usado.`; }
   document.querySelector(`[name=eraseMode][value=${p ? 'continuar' : 'completo'}]`).checked = true;
-  $('eraseWord').value = ''; $('eraseFull').checked = !!p?.fullCheck; eraseTime(); $('eraseYes').disabled = true;
-  $('eraseBox').showModal(); $('eraseWord').focus();
+  $('eraseWord').value = ''; $('eraseFull').checked = !!p?.fullCheck; eraseTime();
+  $('eraseBox').showModal(); $(p ? 'eraseNo' : 'eraseWord').focus({ preventScroll: true }); $('eraseBox').scrollTop = 0; // modelo e serial à vista
 };
 const eraseMode = () => document.querySelector('[name=eraseMode]:checked').value;
+// Pra continuar, a palavra já foi digitada quando o zeramento começou.
+function eraseReady() {
+  const resume = eraseMode() === 'continuar';
+  $('eraseConfirm').hidden = resume;
+  $('eraseYes').disabled = !resume && $('eraseWord').value !== 'APAGAR';
+}
 function eraseTime() {
+  eraseReady();
   const d = disks.find(x => x.id === current), r = of(current).report, mode = eraseMode(), p = of(current).resume;
   $('eraseSsd').hidden = r.disk.kind === 'hdd' || mode === 'rapido';
   $('eraseFullBox').hidden = mode === 'rapido' || (mode === 'continuar' && p.checking);
@@ -391,7 +400,7 @@ function eraseTime() {
 }
 $('eraseFull').onchange = eraseTime;
 for (const x of document.getElementsByName('eraseMode')) x.onchange = eraseTime;
-$('eraseWord').oninput = () => { $('eraseYes').disabled = $('eraseWord').value !== 'APAGAR'; };
+$('eraseWord').oninput = eraseReady;
 $('eraseNo').onclick = () => $('eraseBox').close();
 $('eraseYes').onclick = () => {
   const id = current, s = of(id);

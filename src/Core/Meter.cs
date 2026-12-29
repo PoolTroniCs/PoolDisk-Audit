@@ -3,7 +3,11 @@ using System.Diagnostics;
 namespace PoolDiskAudit.Core;
 
 /// <summary>Andamento de um teste longo. Mbps é a velocidade do momento; a média é desde o começo da parte atual.</summary>
-public sealed record Live(string Stage, double Pct, double Mbps, double Average, long Done, long Total, double SecondsLeft);
+public sealed record Live(string Stage, double Pct, double Mbps, double Average, long Done, long Total, double SecondsLeft)
+{
+    /// <summary>No zeramento completo: 1 é o rápido, 2 é o zeramento de fato. Zero quando não tem estágio.</summary>
+    public int Phase { get; init; }
+}
 
 /// <summary>Mede a velocidade dos últimos 2 segundos e estima o que falta pelos últimos 30.</summary>
 public sealed class Meter(Action<Live> report, string stage, long total, double from, double span, long bytesAfter = 0, long startAt = 0)

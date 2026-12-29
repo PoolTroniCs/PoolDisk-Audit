@@ -31,10 +31,13 @@ public static class Eraser
     private const int SaveEvery = 30;
     private static int _running;
 
-    /// <summary>Tudo que precisa ser verdade antes de apagar.</summary>
-    public static void Check(DiskInfo disk, string? word)
+    /// <summary>
+    /// Tudo que precisa ser verdade antes de apagar. Continuar não pede a palavra de novo: ela já foi digitada quando
+    /// esse zeramento começou, e o CheckResume recusa se o disco foi usado depois.
+    /// </summary>
+    public static void Check(DiskInfo disk, string? word, EraseMode mode = EraseMode.Completo)
     {
-        if (word != Word) throw new AppException($"Pra apagar, digite {Word}.");
+        if (mode != EraseMode.Continuar && word != Word) throw new AppException($"Pra apagar, digite {Word}.");
         if (disk.IsSystem) throw new AppException("Esse é o disco do Windows. Ele nunca pode ser apagado por aqui.");
         foreach (var folder in new[] { AppContext.BaseDirectory, Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments) })
             if (folder.Length > 1 && folder[1] == ':' && disk.Letters.Contains(folder[..1].ToUpperInvariant()))
@@ -44,7 +47,7 @@ public static class Eraser
     public static EraseResult RunOnDisk(DiskInfo disk, string? word, bool fullCheck, Action<Live> report, CancellationToken ct,
         EraseMode mode = EraseMode.Completo, EraseState? state = null, Action<EraseState>? save = null)
     {
-        Check(disk, word);
+        Check(disk, word, mode);
         if (mode == EraseMode.Continuar && state is null) throw new AppException("Não achei onde esse disco parou. Comece do zero.");
         if (Interlocked.Exchange(ref _running, 1) == 1) throw new AppException("Já tem um disco sendo apagado. É um por vez.");
         try
@@ -52,7 +55,12 @@ public static class Eraser
             using var raw = new PhysicalDisk(disk);
             if (mode == EraseMode.Continuar) CheckResume(raw, state!); // antes de mexer em qualquer coisa
             raw.Prepare(disk);
-            return mode == EraseMode.Rapido ? RunQuick(raw, report, ct) : Run(raw, fullCheck, report, ct, mode == EraseMode.Continuar ? state : null, save);
+            return mode switch
+            {
+                EraseMode.Rapido => RunQuick(raw, report, ct),
+                EraseMode.Continuar => Run(raw, fullCheck, l => report(l with { Phase = 2 }), ct, state, save), // o estágio 1 já foi
+                _ => RunStages(raw, fullCheck, report, ct, save)
+            };
         }
         catch (Win32Exception e) when (e.NativeErrorCode == Native.ErrorAccessDenied)
         {
@@ -101,6 +109,16 @@ public static class Eraser
         var edge = Math.Min(Edge, disk.Size);
         for (long at = 0; at < edge && !ct.IsCancellationRequested; at += Block) Wipe(disk, result, at, (int)Math.Min(Block, edge - at), ct);
         for (var at = disk.Size - edge; at < disk.Size && !ct.IsCancellationRequested; at += Block) Wipe(disk, result, at, (int)Math.Min(Block, disk.Size - at), ct);
+    }
+
+    /// <summary>
+    /// Completo em 2 estágios: o rápido primeiro, pra partições e pontos espalhados sumirem logo, e depois zeros no disco inteiro.
+    /// Um erro no estágio 1 não encerra: quem dá o resultado é o estágio 2, que passa por tudo de novo.
+    /// </summary>
+    public static EraseResult RunStages(IRawDisk disk, bool fullCheck, Action<Live> report, CancellationToken ct, Action<EraseState>? save = null)
+    {
+        var first = RunQuick(disk, l => report(l with { Phase = 1 }), ct);
+        return first.Stopped ? first : Run(disk, fullCheck, l => report(l with { Phase = 2 }), ct, null, save);
     }
 
     public static EraseResult Run(IRawDisk disk, bool fullCheck, Action<Live> report, CancellationToken ct, EraseState? state = null, Action<EraseState>? save = null)

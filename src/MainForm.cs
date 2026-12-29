@@ -155,7 +155,8 @@ internal sealed class MainForm : Form
                     };
                     var (erase, heat) = await WatchedAsync(id, disk, before, "eraseProgress", tick => Eraser.RunOnDisk(disk, word, full, tick, ct, mode, state, save));
                     if (erase is { Stopped: true, Quick: true })
-                        throw new AppException("Você parou o modo rápido. A tabela de partições já foi apagada, e isso não volta.");
+                        throw new AppException(mode == EraseMode.Rapido ? "Você parou o modo rápido. A tabela de partições já foi apagada, e isso não volta."
+                            : "Você parou no estágio 1. A tabela de partições já foi apagada, e isso não volta. O disco inteiro ainda não foi zerado: comece o completo de novo.");
                     if (erase.Stopped)
                         throw new AppException($"Você parou. Já tinham sido zerados {100.0 * erase.Erased / erase.Size:0.#}% do disco e a tabela de partições. " + (canResume ? "Dá pra continuar daqui depois, em Zerar disco." : "O que foi apagado não volta."));
                     if (key is not null) _erases.Delete(key);

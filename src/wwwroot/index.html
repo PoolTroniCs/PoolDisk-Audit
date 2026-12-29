@@ -91,14 +91,14 @@
   <dl id="eraseDisk"></dl>
   <fieldset id="eraseModes"><legend>Como apagar</legend>
     <label id="modeResume"><input type="radio" name="eraseMode" value="continuar"><span><b id="resumeTitle"></b><small id="resumeText"></small></span></label>
-    <label><input type="radio" name="eraseMode" value="completo"><span><b>Completo</b><small>Grava zeros no disco inteiro. Leva horas em disco grande, e dá pra parar e continuar depois.</small></span></label>
+    <label><input type="radio" name="eraseMode" value="completo"><span><b>Completo</b><small>Em 2 estágios: 1) o rápido, que some com as partições; 2) zeros no disco inteiro. Leva horas em disco grande, e dá pra parar e continuar depois.</small></span></label>
     <label><input type="radio" name="eraseMode" value="rapido"><span><b>Rápido</b><small>Leva segundos. Some com as partições, mas em HD quase todos os dados continuam lá e podem ser recuperados. Pra PS4 e PS5, use o completo.</small></span></label>
   </fieldset>
   <p><b>O que for apagado não volta.</b> O SMART não muda, e apagar não conserta disco ruim.</p>
   <ul class="plain"><li id="eraseNoResume">Sem o serial do SMART, não dá pra continuar depois se parar no meio.</li><li id="eraseSsd">Em SSD, gasta uma gravação completa da vida útil e pode não alcançar as áreas reservadas.</li><li id="eraseTime"></li></ul>
   <label id="eraseFullBox"><input type="checkbox" id="eraseFull"> Conferência completa: lê o disco inteiro no final. Demora o dobro, mas testa cada pedaço.</label>
-  <label for="eraseWord">Pra confirmar, digite <b>APAGAR</b></label>
-  <input id="eraseWord" type="text" autocomplete="off" spellcheck="false">
+  <div id="eraseConfirm"><label for="eraseWord">Pra confirmar, digite <b>APAGAR</b></label>
+  <input id="eraseWord" type="text" autocomplete="off" spellcheck="false"></div>
   <div class="actions"><button id="eraseNo" class="ghost">Cancelar</button><button id="eraseYes" class="primary" disabled>Apagar tudo</button></div>
 </dialog>
 <dialog id="feedbackBox" aria-labelledby="feedbackTitle">
