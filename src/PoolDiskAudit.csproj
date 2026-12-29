@@ -11,7 +11,7 @@
     <RootNamespace>PoolDiskAudit</RootNamespace>
     <Product>PoolDisk Audit</Product>
     <Company>PoolTroniCs</Company>
-    <Version>0.4.0</Version>
+    <Version>0.4.1</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <SatelliteResourceLanguages>pt-BR</SatelliteResourceLanguages>

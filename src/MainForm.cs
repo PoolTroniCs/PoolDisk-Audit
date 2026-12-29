@@ -117,7 +117,7 @@ internal sealed class MainForm : Form
                     if (report.Verdict.Level == Level.Ruim) throw new AppException("Não vou gravar num disco em vermelho: isso pode terminar de matar ele.");
                     var disk = DiskDetector.Require(id);
                     var mbps = await Task.Factory.StartNew(() => DiskTester.WriteSpeed(disk,
-                        p => Send(new { type = "writeProgress", id, pct = p * 100 }), ct), ct, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                        live => Send(new { type = "writeProgress", id, live.Pct, live }), ct), ct, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                     report.WriteMbps = mbps;
                     SaveAndSend(id, report);
                 });
@@ -130,7 +130,7 @@ internal sealed class MainForm : Form
                     if (report.Verdict.Level == Level.Ruim) throw new AppException("Não vou gravar num disco em vermelho: isso pode terminar de matar ele.");
                     var disk = DiskDetector.Require(id);
                     report.Capacity = await Task.Factory.StartNew(() => CapacityTester.RunOnDisk(disk,
-                        (stage, pct) => Send(new { type = "writeProgress", id, stage, pct }), ct), ct, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                        live => Send(new { type = "writeProgress", id, live.Pct, live }), ct), ct, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                     report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity);
                     SaveAndSend(id, report);
                 });
@@ -143,7 +143,7 @@ internal sealed class MainForm : Form
                     if (!_reports.ContainsKey(id)) throw new AppException("Analise o disco antes de apagar, pra gente comparar o antes e depois.");
                     var disk = DiskDetector.Require(id);
                     var erase = await Task.Factory.StartNew(() => Eraser.RunOnDisk(disk, word, full,
-                        (stage, pct) => Send(new { type = "eraseProgress", id, stage, pct }), ct), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                        live => Send(new { type = "eraseProgress", id, live.Pct, live }), ct), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                     if (erase.Stopped)
                         throw new AppException($"Você parou. Já tinham sido zerados {100.0 * erase.Erased / erase.Size:0.#}% do disco e a tabela de partições. O que foi apagado não volta.");
                     var report = await Analyzer.RunAsync(id, Send, ct);

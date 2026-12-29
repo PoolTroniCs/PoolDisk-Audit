@@ -77,6 +77,10 @@ public sealed class EraseResult
     public int NotZero { get; set; }
     public long Checked { get; set; }
     public double WriteMbps { get; set; }
+    public double WriteMin { get; set; }
+    public double WriteMax { get; set; }
+    /// <summary>Só na conferência completa, que lê o disco inteiro.</summary>
+    public double? ReadMbps { get; set; }
 }
 
 public sealed record SpeedPoint(int Position, double Mbps);

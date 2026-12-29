@@ -48,6 +48,13 @@ main{overflow-y:auto;padding:26px 34px 40px}
 #advice{font-size:17px;max-width:44ch}
 .bar{height:6px;border-radius:3px;background:var(--line);margin:20px 0;overflow:hidden}
 .bar i{display:block;height:100%;background:linear-gradient(90deg,var(--cyan),var(--violet));transform-origin:left;transform:scaleX(0);transition:transform .25s}
+.verdict.live h3{font-size:clamp(64px,8.6vw,116px);line-height:.95;font-variant-numeric:tabular-nums;white-space:nowrap}
+.verdict.live h3 small{font-size:.32em;font-weight:400;color:var(--text);margin-left:.25em;text-shadow:none}
+.verdict.live #stageName{font-size:18px;color:var(--text)}
+.verdict.live .legend{display:none}
+#live dl{grid-template-columns:repeat(3,minmax(0,1fr));margin:0 0 14px}
+#live dl div{padding:10px 14px}
+#graph{width:100%;height:auto;display:block}
 .scores{display:flex;gap:40px;margin:20px 0 6px}
 .scores b{display:block;font-size:44px;line-height:1.1;font-weight:600;font-variant-numeric:tabular-nums}
 .scores span{color:var(--dim);font-size:14px}

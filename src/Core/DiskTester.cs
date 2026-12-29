@@ -63,7 +63,7 @@ public static class DiskTester
     }
 
     /// <summary>Grava um arquivo temporário no espaço livre, que some sozinho ao fechar.</summary>
-    public static double WriteSpeed(DiskInfo disk, Action<double> progress, CancellationToken ct)
+    public static double WriteSpeed(DiskInfo disk, Action<Live> report, CancellationToken ct)
     {
         const long max = 2048L * Mb;
         var drive = disk.Letters.Select(l => new DriveInfo(l)).Where(d => d.IsReady)
@@ -82,13 +82,14 @@ public static class DiskTester
         using var file = handle;
         using var io = new RawIo(ct);
         Random.Shared.NextBytes(io.Data);
-        return Measure(io, handle, 0, max, 8, ct, write: true, progress) ?? throw new AppException("O disco deu erro ao gravar.");
+        return Measure(io, handle, 0, max, 8, ct, write: true, report) ?? throw new AppException("O disco deu erro ao gravar.");
     }
 
-    private static double? Measure(RawIo io, SafeFileHandle handle, long start, long end, double seconds, CancellationToken ct, bool write = false, Action<double>? progress = null)
+    private static double? Measure(RawIo io, SafeFileHandle handle, long start, long end, double seconds, CancellationToken ct, bool write = false, Action<Live>? report = null)
     {
         var clock = Stopwatch.StartNew();
         long done = 0;
+        var meter = report is null ? null : new Meter(report, "Testando a gravação", end - start, 0, 100);
         for (var at = start; at + Block <= end && clock.Elapsed.TotalSeconds < seconds; at += Block)
         {
             ct.ThrowIfCancellationRequested();
@@ -97,7 +98,7 @@ public static class DiskTester
             if (Native.IsDisconnected(error)) throw new AppException("O disco desconectou no meio do teste. Confira o cabo ou o adaptador.");
             if (error != 0) return null;
             done += Block;
-            progress?.Invoke(Math.Max((double)done / (end - start), clock.Elapsed.TotalSeconds / seconds));
+            meter?.Tick(done);
         }
         return done == 0 ? null : done / 1e6 / clock.Elapsed.TotalSeconds;
     }

@@ -24,6 +24,8 @@ function metricItems(r) {
 const reasonItems = list => list.map(x => { const e = el('li', null, tones[x.level]); e.append(el('strong', x.title), el('span', x.text)); return e; });
 function speedItems(r) {
   const bars = r.speed.map(p => [p.position === 0 ? 'Início' : p.position === 100 ? 'Final' : p.position + '% do disco', p.mbps, '']);
+  if (r.erase?.writeMbps) bars.push(['Zerando', r.erase.writeMbps, ' w']);
+  if (r.erase?.readMbps) bars.push(['Conferindo', r.erase.readMbps, '']);
   if (r.writeMbps) bars.push(['Gravação', r.writeMbps, ' w']);
   const max = Math.max(...bars.map(b => b[1]), 1);
   return bars.length ? bars.map(([k, x, c]) => {

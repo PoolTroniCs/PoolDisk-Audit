@@ -1,0 +1,42 @@
+using System.Diagnostics;
+
+namespace PoolDiskAudit.Core;
+
+/// <summary>Andamento de um teste longo. Mbps é a velocidade do momento; a média é desde o começo da parte atual.</summary>
+public sealed record Live(string Stage, double Pct, double Mbps, double Average, long Done, long Total, double SecondsLeft);
+
+/// <summary>Mede a velocidade dos últimos 2 segundos e estima o que falta pelos últimos 30.</summary>
+public sealed class Meter(Action<Live> report, string stage, long total, double from, double span, long bytesAfter = 0)
+{
+    private readonly long _start = Stopwatch.GetTimestamp();
+    private readonly List<(double Time, long Bytes)> _points = [(0, 0)];
+
+    public double Average { get; private set; }
+    public double Min { get; private set; }
+    public double Max { get; private set; }
+
+    public void Tick(long done) => Tick(done, Stopwatch.GetElapsedTime(_start).TotalSeconds);
+
+    /// <summary>bytesAfter é o que ainda vem depois desta parte, pra estimativa contar o trabalho todo.</summary>
+    public void Tick(long done, double now)
+    {
+        Average = done / 1e6 / Math.Max(.001, now);
+        if (now - _points[^1].Time < .3) return;
+        _points.Add((now, done));
+        while (_points.Count > 2 && now - _points[1].Time >= 30) _points.RemoveAt(0);
+
+        double Speed(double seconds)
+        {
+            var p = _points.FindLast(p => now - p.Time >= seconds);
+            if (p == default) p = _points[0];
+            return (done - p.Bytes) / 1e6 / Math.Max(.001, now - p.Time);
+        }
+        var current = Speed(2);
+        if (now >= 3) // o começo oscila por causa do cache
+        {
+            Min = Min == 0 ? current : Math.Min(Min, current);
+            Max = Math.Max(Max, current);
+        }
+        report(new(stage, from + span * done / total, current, Average, done, total, (total - done + bytesAfter) / 1e6 / Math.Max(.1, Speed(30))));
+    }
+}

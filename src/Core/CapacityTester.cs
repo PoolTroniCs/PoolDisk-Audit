@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
@@ -23,7 +22,7 @@ public static class CapacityTester
 {
     private const int DiskFull = 112, MaxErrors = 5;
 
-    public static CapacityResult Run(IBlockStore store, Action<string, double> report, CancellationToken ct, int checkEvery = 256)
+    public static CapacityResult Run(IBlockStore store, Action<Live> report, CancellationToken ct, int checkEvery = 256)
     {
         var pattern = new byte[store.BlockSize];
         var read = new byte[store.BlockSize];
@@ -48,18 +47,8 @@ public static class CapacityTester
             return read.AsSpan().SequenceEqual(pattern);
         }
 
-        var clock = Stopwatch.StartNew();
-        var said = -1.0;
-        void Tell(string what, long done, long all, double from)
-        {
-            if (clock.Elapsed.TotalSeconds - said < .4) return;
-            said = clock.Elapsed.TotalSeconds;
-            var speed = done / Math.Max(.001, said);
-            var left = TimeSpan.FromSeconds((all - done) / speed);
-            var time = left.TotalHours >= 1 ? $"{(int)left.TotalHours} h {left.Minutes} min" : left.TotalMinutes >= 1 ? $"{(int)left.TotalMinutes} min" : "menos de 1 min";
-            report($"{what} a {speed * store.BlockSize / 1e6:0} MB/s, falta {time} nesta parte", from + 50.0 * done / all);
-        }
-
+        var bytes = total * store.BlockSize;
+        var writing = new Meter(report, "Gravando", bytes, 0, 50, bytes);
         while (written < total && result.Errors < MaxErrors)
         {
             ct.ThrowIfCancellationRequested();
@@ -70,7 +59,7 @@ public static class CapacityTester
             if (Native.IsDisconnected(error)) throw new AppException("O disco desconectou no meio do teste. Confira o cabo ou o adaptador.");
             if (error != 0) result.Errors++;
             written++;
-            Tell("Gravando", written, total, 0);
+            writing.Tick(written * store.BlockSize);
 
             // Confere uma amostra no caminho: num disco falso, não precisa esperar encher tudo.
             if (written % checkEvery == 0)
@@ -79,16 +68,15 @@ public static class CapacityTester
                 if (sample.Any(i => Matches(i) == false)) { result.StoppedEarly = true; break; }
             }
         }
-        result.WriteMbps = written * (double)store.BlockSize / 1e6 / Math.Max(.001, clock.Elapsed.TotalSeconds);
+        result.WriteMbps = writing.Average;
 
-        clock.Restart();
-        said = -1;
-        long good = 0, checkedBlocks = 0;
-        for (long i = 0; i < written && result.Errors < MaxErrors; i++, checkedBlocks++)
+        var reading = new Meter(report, "Conferindo", Math.Max(1, written * store.BlockSize), 50, 50);
+        long good = 0;
+        for (long i = 0; i < written && result.Errors < MaxErrors; i++)
         {
             ct.ThrowIfCancellationRequested();
             switch (Matches(i)) { case true: good++; break; case false: result.Wrong++; break; default: result.Errors++; break; }
-            Tell("Conferindo", i + 1, written, 50);
+            reading.Tick((i + 1) * store.BlockSize);
         }
         result.TestedBytes = written * store.BlockSize;
         result.GoodBytes = good * store.BlockSize;
@@ -109,7 +97,7 @@ public static class CapacityTester
         return drive;
     }
 
-    public static CapacityResult RunOnDisk(DiskInfo disk, Action<string, double> report, CancellationToken ct)
+    public static CapacityResult RunOnDisk(DiskInfo disk, Action<Live> report, CancellationToken ct)
     {
         var drive = Check(disk);
         using var store = new FileStore(drive.Name, drive.AvailableFreeSpace - (64L << 20), ct);

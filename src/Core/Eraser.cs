@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Diagnostics;
 using Microsoft.Win32.SafeHandles;
 
 namespace PoolDiskAudit.Core;
@@ -34,7 +33,7 @@ public static class Eraser
                 throw new AppException("O app ou os seus Documentos estão nesse disco. Não vou apagar.");
     }
 
-    public static EraseResult RunOnDisk(DiskInfo disk, string? word, bool fullCheck, Action<string, double> report, CancellationToken ct)
+    public static EraseResult RunOnDisk(DiskInfo disk, string? word, bool fullCheck, Action<Live> report, CancellationToken ct)
     {
         Check(disk, word);
         if (Interlocked.Exchange(ref _running, 1) == 1) throw new AppException("Já tem um disco sendo apagado. É um por vez.");
@@ -51,20 +50,9 @@ public static class Eraser
         finally { Interlocked.Exchange(ref _running, 0); }
     }
 
-    public static EraseResult Run(IRawDisk disk, bool fullCheck, Action<string, double> report, CancellationToken ct)
+    public static EraseResult Run(IRawDisk disk, bool fullCheck, Action<Live> report, CancellationToken ct)
     {
         var result = new EraseResult { Size = disk.Size, FullCheck = fullCheck };
-        var clock = Stopwatch.StartNew();
-        var said = -1.0;
-        void Tell(string what, long done, long all, double from, double span)
-        {
-            if (clock.Elapsed.TotalSeconds - said < .3) return;
-            said = clock.Elapsed.TotalSeconds;
-            var speed = done / Math.Max(.001, said);
-            var left = TimeSpan.FromSeconds((all - done) / Math.Max(1, speed));
-            var time = left.TotalHours >= 1 ? $"{(int)left.TotalHours} h {left.Minutes} min" : left.TotalMinutes >= 1 ? $"{(int)left.TotalMinutes} min" : "menos de 1 min";
-            report($"{what} a {speed / 1e6:0} MB/s, falta {time} nesta parte", from + span * done / all);
-        }
         void Alive(int error)
         {
             if (Native.IsDisconnected(error)) throw new AppException("O disco desconectou no meio do apagamento. Ele ficou apagado só em parte.");
@@ -89,21 +77,21 @@ public static class Eraser
         for (var at = disk.Size - edge; at < disk.Size && !ct.IsCancellationRequested; at += Block) Wipe(at, (int)Math.Min(Block, disk.Size - at));
 
         var share = fullCheck ? 50 : 95;
+        var writing = new Meter(report, "Zerando", disk.Size, 0, share, fullCheck ? disk.Size : 0);
         for (long at = 0; at < disk.Size && !ct.IsCancellationRequested && result.WriteErrors < MaxErrors; at += Block)
         {
             var count = (int)Math.Min(Block, disk.Size - at);
             Wipe(at, count);
             if (ct.IsCancellationRequested) break;
             result.Erased = at + count;
-            Tell("Zerando", result.Erased, disk.Size, 0, share);
+            writing.Tick(result.Erased);
         }
-        result.WriteMbps = result.Erased / 1e6 / Math.Max(.001, clock.Elapsed.TotalSeconds);
+        (result.WriteMbps, result.WriteMin, result.WriteMax) = (writing.Average, writing.Min, writing.Max);
         if (ct.IsCancellationRequested) { result.Stopped = true; return result; }
 
-        clock.Restart();
-        said = -1;
         var blocks = (disk.Size + Block - 1) / Block;
         var samples = fullCheck ? blocks : Math.Min(blocks, 1000);
+        var reading = new Meter(report, "Conferindo", samples * Block, share, 100 - share);
         for (long i = 0; i < samples && result.ReadErrors < MaxErrors; i++)
         {
             // Na conferência rápida, um ponto sorteado por fatia, sempre incluindo as duas pontas.
@@ -114,8 +102,9 @@ public static class Eraser
             Alive(error);
             if (error != 0) result.ReadErrors++; else if (!zero) result.NotZero++;
             result.Checked++;
-            Tell("Conferindo", i + 1, samples, share, 100 - share);
+            reading.Tick((i + 1) * Block);
         }
+        if (fullCheck) result.ReadMbps = reading.Average;
         result.Passed = result is { WriteErrors: 0, ReadErrors: 0, NotZero: 0 } && result.Erased == disk.Size;
         return result;
     }

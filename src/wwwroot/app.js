@@ -31,12 +31,12 @@ function receive(m) {
   const s = of(m.id);
   if (m.pct != null) s.pct = m.pct;
   switch (m.type) {
-    case 'progress': s.stage = m.stage; break;
+    case 'progress': s.stage = m.stage; s.live = null; if (m.id === current) drawView(); break;
     case 'surface': if (m.index === 0) s.cells = []; s.total = m.total; s.cells[m.index] = { state: m.state, at: performance.now() }; break;
     case 'speed': s.stage = `Lendo a ${nf(m.mbps)} MB/s`; break;
-    case 'writeProgress': s.stage = m.stage ?? 'Testando a gravação'; break;
+    case 'writeProgress': track(s, m.live); break;
     case 'eraseProgress': {
-      s.stage = m.stage;
+      track(s, m.live);
       for (let i = s.cells.length, end = Math.floor(s.total * m.pct / 100); i < end; i++) s.cells[i] = { state: 'wipe', at: performance.now() };
       break;
     }
@@ -53,7 +53,7 @@ function receive(m) {
 function analyze(id) {
   const s = of(id);
   if (s.busy) return;
-  Object.assign(s, { busy: 'analyze', pct: 0, stage: 'Preparando', cells: [], report: null, message: '' });
+  Object.assign(s, { busy: 'analyze', pct: 0, live: null, stage: 'Preparando', cells: [], report: null, message: '' });
   updateItem(id); if (id === current) drawView();
   post({ cmd: 'analyze', id });
 }
@@ -78,7 +78,44 @@ function updateItem(id) {
   b.lastChild.style.transform = `scaleX(${s.busy ? s.pct / 100 : 0})`;
 }
 
+/* Velocidade ao vivo: guarda um ponto por fatia do trabalho pra desenhar o gráfico */
+const slices = 200;
+function track(s, live) {
+  if (s.live?.stage !== live.stage) { s.graph = []; s.range = null; }
+  s.live = live; s.stage = live.stage;
+  const i = Math.min(slices - 1, Math.floor(slices * live.done / live.total)), g = s.graph[i] ??= { sum: 0, n: 0 };
+  g.sum += live.mbps; g.n++;
+  s.range = s.range ? [Math.min(s.range[0], live.mbps), Math.max(s.range[1], live.mbps)] : [live.mbps, live.mbps];
+}
+const span = sec => sec >= 3600 ? `${Math.floor(sec / 3600)} h ${Math.floor(sec % 3600 / 60)} min` : sec >= 60 ? `${Math.round(sec / 60)} min` : 'menos de 1 min';
+const speedText = n => nf(n, n < 10 ? 1 : 0);
+function drawLive(s) {
+  const l = s.live;
+  $('stageName').textContent = l.stage;
+  $('headline').replaceChildren(speedText(l.mbps), el('small', 'MB/s'));
+  $('bar').firstElementChild.style.transform = `scaleX(${s.pct / 100})`;
+  $('liveStats').replaceChildren(...[
+    ['Progresso', nf(Math.floor(s.pct * 10) / 10, 1) + '%'], ['Média', speedText(l.average) + ' MB/s'], ['Falta', span(l.secondsLeft)],
+    ['Mais lenta', speedText(s.range[0]) + ' MB/s'], ['Mais rápida', speedText(s.range[1]) + ' MB/s'], ['Feito', `${size(l.done)} de ${size(l.total)}`]
+  ].map(([k, x]) => { const e = el('div'); e.append(el('dt', k), el('dd', x)); return e; }));
+  const c = $('graph').getContext('2d'), W = 1000, H = 260, base = 226, top = 22;
+  const points = s.graph.map((p, i) => p && [i * W / (slices - 1), p.sum / p.n]).filter(Boolean);
+  const max = Math.max(...points.map(p => p[1]), 1) * 1.1, y = v => base - (base - top) * v / max;
+  c.clearRect(0, 0, W, H); c.strokeStyle = '#1f2945'; c.lineWidth = 2; c.fillStyle = '#93a1c4'; c.font = '22px "Segoe UI"';
+  for (const v of [0, max / 2, max]) { c.beginPath(); c.moveTo(0, y(v)); c.lineTo(W, y(v)); c.stroke(); if (v) { c.textAlign = 'right'; c.fillText(speedText(v), W - 4, y(v) + 24); } }
+  c.textAlign = 'left'; c.fillText('Início do disco', 0, H - 6); c.textAlign = 'right'; c.fillText('Final', W, H - 6);
+  if (!points.length) return;
+  c.beginPath(); points.forEach(([x, v], i) => c[i ? 'lineTo' : 'moveTo'](x, y(v)));
+  c.strokeStyle = '#19e3ff'; c.lineWidth = 5; c.lineJoin = 'round'; c.shadowColor = '#19e3ff'; c.shadowBlur = 14; c.stroke(); c.shadowBlur = 0;
+  const [x, v] = points.at(-1);
+  c.lineTo(x, base); c.lineTo(points[0][0], base); c.closePath(); c.fillStyle = '#19e3ff1f'; c.fill();
+  c.beginPath(); c.arc(Math.min(W - 9, Math.max(9, x)), y(v), 9, 0, 7); c.fillStyle = '#eef4ff'; c.fill();
+}
+
 function drawProgress(s) {
+  const live = !!s.live;
+  $('live').hidden = !live; $('verdict').classList.toggle('live', live);
+  if (live) { drawLive(s); return; }
   $('stageName').textContent = s.stage;
   $('headline').textContent = Math.round(s.pct) + '%';
   $('bar').firstElementChild.style.transform = `scaleX(${s.pct / 100})`;
@@ -108,6 +145,7 @@ function drawView() {
 
   const box = $('verdict');
   box.className = 'verdict ' + (v && !s.busy ? tones[v.level] : '');
+  $('live').hidden = true;
   $('bar').hidden = !s.busy; $('scores').hidden = $('lifeText').hidden = !v || !!s.busy;
   $('advice').textContent = '';
   if (s.busy) drawProgress(s);
@@ -271,7 +309,7 @@ function pulse(t, tone, w, busy) {
 }
 
 $('go').onclick = () => of(current).busy ? post({ cmd: 'cancel', id: current }) : analyze(current);
-$('write').onclick = () => { const s = of(current); Object.assign(s, { busy: 'write', pct: 0, stage: 'Testando a gravação', message: '' }); updateItem(current); drawView(); post({ cmd: 'write', id: current }); };
+$('write').onclick = () => { const s = of(current); Object.assign(s, { busy: 'write', pct: 0, live: null, stage: 'Testando a gravação', message: '' }); updateItem(current); drawView(); post({ cmd: 'write', id: current }); };
 $('all').onclick = () => disks.forEach(d => analyze(d.id));
 $('pdf').onclick = () => savePdf({ id: current });
 $('label').onclick = () => savePdf({ id: current }, 'label');
@@ -279,7 +317,7 @@ $('capacity').onclick = () => { $('capacityName').textContent = $('name').textCo
 $('capacityNo').onclick = () => $('capacityBox').close();
 $('capacityYes').onclick = () => {
   $('capacityBox').close();
-  Object.assign(of(current), { busy: 'capacity', pct: 0, stage: 'Preparando o teste de capacidade', message: '' });
+  Object.assign(of(current), { busy: 'capacity', pct: 0, live: null, stage: 'Preparando o teste de capacidade', message: '' });
   updateItem(current); drawView(); post({ cmd: 'capacity', id: current });
 };
 $('erase').onclick = () => {
@@ -301,7 +339,7 @@ $('eraseNo').onclick = () => $('eraseBox').close();
 $('eraseYes').onclick = () => {
   const id = current, s = of(id);
   $('eraseBox').close();
-  Object.assign(s, { busy: 'erase', pct: 0, stage: 'Preparando o disco', message: '', cells: [], failed: false });
+  Object.assign(s, { busy: 'erase', pct: 0, live: null, stage: 'Preparando o disco', message: '', cells: [], failed: false });
   updateItem(id); drawView(); post({ cmd: 'erase', id, word: $('eraseWord').value, full: $('eraseFull').checked });
 };
 $('wrong').onclick = () => openFeedback(true);

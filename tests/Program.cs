@@ -50,7 +50,7 @@ Check("Arquivo danificado é guardado, não apagado", store.Load(key).Count == 0
 Directory.Delete(temp, true);
 
 // Capacidade: disco honesto, falso que dá a volta, falso que descarta e com erro
-CapacityResult Cap(FakeDisk d) => CapacityTester.Run(d, (_, _) => { }, default, 16);
+CapacityResult Cap(FakeDisk d) => CapacityTester.Run(d, _ => { }, default, 16);
 Check("Capacidade: disco honesto passa", Cap(new(200, 200, 0)) is { Passed: true, Wrong: 0 });
 var wrap = Cap(new(200, 64, 1));
 Check("Capacidade: falso que dá a volta é pego cedo", wrap is { Passed: false, Wrong: > 0, StoppedEarly: true } && wrap.TestedBytes < 200 * 4096);
@@ -59,7 +59,7 @@ Check("Capacidade: erro de gravação reprova sem travar", Cap(new(200, 64, 3)) 
 Check("Capacidade falsa vira vermelho, mesmo sem SMART", VerdictEngine.Evaluate(null, ok, DiskKind.Ssd, wrap).Level == Level.Ruim);
 var temp2 = Directory.CreateTempSubdirectory("PoolDiskCap-").FullName;
 using (var files = new CapacityTester.FileStore(temp2, 64L << 20, default))
-    Check("Capacidade: arquivos de verdade conferem", CapacityTester.Run(files, (_, _) => { }, default, 4) is { Passed: true, TestedBytes: 64L << 20 });
+    Check("Capacidade: arquivos de verdade conferem", CapacityTester.Run(files, _ => { }, default, 4) is { Passed: true, TestedBytes: 64L << 20 });
 Check("Capacidade: arquivos do teste somem", Directory.GetFiles(temp2).Length == 0);
 Directory.Delete(temp2);
 bool Refuses(DiskInfo d) { try { CapacityTester.Check(d); return false; } catch (AppException) { return true; } }
@@ -70,7 +70,7 @@ Check("Capacidade: recusa o disco do Windows e o deste projeto", DiskDetector.Li
 {
     using var stop = new CancellationTokenSource();
     var d = new MemoryDisk(size, badAt, lies) { OnWrite = n => { if (n == stopAt) stop.Cancel(); } };
-    return (Eraser.Run(d, full, (_, _) => { }, stop.Token), d);
+    return (Eraser.Run(d, full, _ => { }, stop.Token), d);
 }
 var odd = (41 << 20) + 512; // tamanho que não fecha em blocos de 4 MB
 var (e1, m1) = Wipe(odd);
@@ -94,12 +94,18 @@ if (Array.IndexOf(args, "--vhd") is >= 0 and var at)
     Console.WriteLine($"VHD {vhd.Number}: {vhd.Size >> 20} MB, letras {string.Join(",", vhd.Letters)}");
     var busy = false;
     using (File.Create($@"{vhd.Letters[0]}:\aberto.txt"))
-        try { Eraser.RunOnDisk(vhd, "APAGAR", true, (_, _) => { }, default); } catch (AppException e) { busy = e.Message.Contains("programa usando"); }
+        try { Eraser.RunOnDisk(vhd, "APAGAR", true, _ => { }, default); } catch (AppException e) { busy = e.Message.Contains("programa usando"); }
     Check("VHD: recusa com arquivo aberto, sem apagar nada", busy && File.Exists($@"{vhd.Letters[0]}:\segredo.txt"));
-    var r = Eraser.RunOnDisk(vhd, "APAGAR", true, (_, _) => { }, default);
+    var r = Eraser.RunOnDisk(vhd, "APAGAR", true, _ => { }, default);
     Check($"VHD: zerou e conferiu ({r.WriteMbps:0} MB/s)", r is { Passed: true } && r.Erased == vhd.Size);
     Check("VHD: partição e letra sumiram", DiskDetector.Virtual(vhd.Number).Letters.Length == 0);
 }
+
+// Velocidade ao vivo: 100 MB/s por 60 s e depois 50 MB/s, com o mesmo tanto ainda por conferir
+Live last = null!; var meter = new Meter(l => last = l, "Zerando", 10_000_000_000, 0, 50, 10_000_000_000);
+long sent = 0; for (var sec = 1; sec <= 100; sec++) { sent += sec <= 60 ? 100_000_000 : 50_000_000; meter.Tick(sent, sec); }
+Check("Velocidade: mostra a do momento, a média e os extremos", last is { Mbps: 50, Average: 80, Pct: 40 } && meter is { Min: 50, Max: 100 });
+Check("Velocidade: tempo que falta conta a conferência", Math.Abs(last.SecondsLeft - 240) < .01);
 
 // Relato: nada pessoal pode sair
 var fb = Rep("3", 1, "SERIAL-XYZ"); fb.Disk = fb.Disk with { Serial = "OUTRO-SERIAL" };
