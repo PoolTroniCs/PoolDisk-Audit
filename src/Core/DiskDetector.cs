@@ -39,6 +39,9 @@ public static class DiskDetector
         return disks;
     }
 
+    /// <summary>Em quais discos físicos essa letra está. Vazio se for rede ou não der pra saber.</summary>
+    public static int[] DisksOfLetter(char letter) => DisksOf($@"\\.\{letter}:");
+
     private static int[] DisksOf(string volume)
     {
         try

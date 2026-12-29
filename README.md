@@ -21,6 +21,7 @@ By **PoolTroniCs**
 - Teste de estabilidade: lê pontos aleatórios por alguns minutos pra achar cabo, porta ou adaptador com mau contato.
 - Autoteste: manda o próprio disco se testar por dentro, no modo rápido ou completo, e acompanha até o resultado.
 - Resgate de disco ruim: copia tudo que der pra outro disco. Primeiro o que lê bem, pulando os defeitos, e depois volta insistindo neles. O disco ruim só é lido, o destino é apagado com confirmação, e dá pra parar e continuar depois.
+- Recupera arquivos de disco em RAW, só lendo ele: diz o que aconteceu, abre NTFS e exFAT com nome e pasta e, se a lista sumiu, busca fotos, vídeos, músicas e documentos pelo conteúdo. Salva sempre em outro disco.
 - Prepara o disco pra uso: cria a partição e formata em NTFS ou exFAT. Só aceita disco limpo, então nunca formata por engano um disco de console ou com partição.
 - Testa a gravação só quando você pede, com um arquivo temporário apagado no final.
 - Analisa vários discos ao mesmo tempo e percebe quando um é ligado ou retirado.

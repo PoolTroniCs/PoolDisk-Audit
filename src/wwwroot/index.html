@@ -46,6 +46,7 @@
       <button id="write" class="ghost">Testar gravação</button>
       <button id="capacity" class="ghost">É falso?</button>
       <button id="rescue" class="ghost">Resgatar</button>
+      <button id="recover" class="ghost">Recuperar arquivos</button>
       <button id="erase" class="ghost danger">Zerar disco</button>
       <button id="prepare" class="ghost">Preparar disco</button>
       <button id="wrong" class="ghost">Veredito errado</button>
@@ -166,6 +167,22 @@
   <p id="rescueWarn" class="warn">O disco de destino vai ser apagado por inteiro.</p>
   <ul class="plain"><li id="rescueNoResume">Sem o serial desse disco, não dá pra continuar depois se parar no meio.</li><li>Dá pra parar e continuar depois. Num disco muito ruim, pode levar dias.</li><li>Se ele faz barulho de estalo e tem algo insubstituível, desligue e procure uma empresa de recuperação: insistir pode piorar.</li></ul>
   <div class="actions"><button id="rescueNo" class="ghost">Cancelar</button><button id="rescueYes" class="primary">Resgatar</button></div>
+</dialog>
+<dialog id="recoverBox" aria-labelledby="recoverTitle">
+  <h3 id="recoverTitle">Recuperar arquivos</h3>
+  <p id="recoverDisk"></p>
+  <ul id="recoverDiag" class="reasons"></ul>
+  <div id="recoverFind">
+    <nav id="recoverPath" aria-label="Pasta aberta"></nav>
+    <input id="recoverSearch" type="search" placeholder="Buscar pelo nome" aria-label="Buscar pelo nome">
+  </div>
+  <div id="recoverList"></div>
+  <label id="recoverGoneBox"><input type="checkbox" id="recoverDeleted"> Mostrar também os que tinham sido apagados. Podem vir com o conteúdo errado</label>
+  <p id="recoverCount" role="status"></p>
+  <p id="recoverWhere">Vão ser salvos em: <b id="recoverFolder">escolha uma pasta em outro disco</b> <button id="recoverPick" class="link">Escolher pasta</button></p>
+  <p id="recoverError" class="warn" role="alert" hidden></p>
+  <p class="small">No disco com problema eu só leio. Se o Windows pedir pra formatar, clique em Cancelar.</p>
+  <div class="actions"><button id="recoverNo" class="ghost">Fechar</button><button id="recoverScan" class="ghost">Busca por tipo</button><button id="recoverYes" class="primary">Salvar</button></div>
 </dialog>
 <dialog id="readBox" aria-labelledby="readTitle">
   <h3 id="readTitle">Teste completo de leitura</h3>

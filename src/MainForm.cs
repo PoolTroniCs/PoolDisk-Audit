@@ -32,6 +32,8 @@ internal sealed class MainForm : Form
     private readonly ConcurrentDictionary<string, string> _keys = new(); // disco conectado -> serial do SMART, vazio se não deu pra ler
     private readonly ConcurrentDictionary<string, HeatPause> _rests = new();
     private readonly SemaphoreSlim _identifying = new(1, 1);
+    private readonly ConcurrentDictionary<string, Recovery> _found = new();
+    private string? _saveTo;
     private CoreWebView2Environment? _env;
     private string? _lastPdf, _lastError;
 
@@ -185,6 +187,7 @@ internal sealed class MainForm : Form
                     if (!_reports.TryGetValue(id, out var report)) throw new AppException("Analise o disco antes de preparar.");
                     if (report.Verdict.Level == Level.Ruim) throw new AppException("Esse disco está em vermelho. Não vou preparar pra uso um disco que pode perder seus arquivos.");
                     var disk = DiskDetector.Require(id);
+                    _found.TryRemove(id, out Recovery? old);
                     var letter = await Preparer.RunAsync(disk, system, mbr, label);
                     _rescues.DeleteTo(RescueState.TargetOf(disk));
                     if (HistoryStore.KeyOf(report) is { } key) _erases.Delete(key); // com partição nova, não dá mais pra continuar o zeramento
@@ -217,6 +220,7 @@ internal sealed class MainForm : Form
                     var state = key is null || mode != EraseMode.Continuar ? null : _erases.Load(key);
                     var canResume = state is not null;
                     Eraser.Check(disk, confirmed, mode);
+                    _found.TryRemove(id, out _); // a lista de arquivos deixa de valer
                     _rescues.DeleteTo(RescueState.TargetOf(disk));
                     Action<EraseState>? save = key is null ? null : s =>
                     {
@@ -297,6 +301,7 @@ internal sealed class MainForm : Form
                     Rescuer.Check(source, target, sure, state);
                     using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     if (!_running.TryAdd(targetId, stop)) throw new AppException("O disco de destino está ocupado com outro trabalho. Espere terminar.");
+                    _found.TryRemove(targetId, out _);
                     try
                     {
                         // O que estava no destino vai sumir, então os pontos de parada dele não servem mais.
@@ -326,6 +331,62 @@ internal sealed class MainForm : Form
                 Send(new { type = "rescueEnd", id, target = targetId });
                 if (_reports.TryGetValue(id, out var rescued)) SendResume(id, rescued);
                 await SendDisksAsync();
+                break;
+            case "recoverOpen" when id is not null:
+                await RunAsync(id, ct =>
+                {
+                    if (!_reports.TryGetValue(id, out var report)) throw new AppException("Analise o disco antes de recuperar arquivos.");
+                    using var source = new DiskSource(DiskDetector.Require(id), ct);
+                    var last = -1;
+                    var found = Recoverer.Open(source, report.Smart?.Model ?? report.Disk.Model, report.Verdict.Level == Level.Ruim,
+                        (pct, stage) => { if ((int)pct != last) Send(new { type = "progress", id, pct = last = (int)pct, stage }); }, ct);
+                    _found[id] = found;
+                    Send(new { type = "recovery", id, found.Diagnosis, files = found.Tree.Count - 1 });
+                    return Task.CompletedTask;
+                });
+                break;
+            case "recoverScan" when id is not null:
+                await RunAsync(id, async ct =>
+                {
+                    if (!_reports.TryGetValue(id, out var report) || !_found.TryGetValue(id, out var found)) throw new AppException("Abra a recuperação de novo.");
+                    var disk = DiskDetector.Require(id) with { Kind = report.Disk.Kind };
+                    using var source = new DiskSource(disk, ct);
+                    await WatchedAsync(id, disk, report, "writeProgress", (tick, rest) => Recoverer.Scan(source, found, tick,
+                        (index, state) => Send(new { type = "surface", id, index, total = 400, state, keep = true }), ct, rest), true);
+                    Send(new { type = "recovery", id, found.Diagnosis, files = found.Tree.Count - 1 });
+                });
+                break;
+            case "recoverList" when id is not null && !_running.ContainsKey(id):
+                if (!_found.TryGetValue(id, out var opened)) { Send(new { type = "recoverGone", id }); break; }
+                var q = doc.RootElement;
+                var (inside, text, gone, picked) = (q.GetProperty("folder").GetInt32(), q.GetProperty("search").GetString(), q.GetProperty("deleted").GetBoolean(), Chosen(q));
+                if (inside < 0 || inside >= opened.Tree.Count) inside = 0;
+                var (page, total, chosen) = await Task.Run(() => { var (items, n) = opened.Tree.List(inside, text, gone); return (items, n, opened.Tree.Files(picked, gone)); });
+                Send(new { type = "recoverList", id, folder = inside, total, path = opened.Tree.PathOf(inside).Select(n => new { n.Id, n.Name }),
+                    items = page.Select(n => new { n.Id, n.Name, n.Folder, n.Deleted, n.Size, n.When, n.Blocked, over = opened.Tree.PathOf(n.Parent).Select(p => p.Id), where = string.IsNullOrWhiteSpace(text) ? null : string.Join(" \\ ", opened.Tree.PathOf(n.Parent).Skip(1).Select(p => p.Name)) }),
+                    files = chosen.Count, size = chosen.Where(f => f.Blocked is null).Sum(f => f.Size) });
+                break;
+            case "recoverPick" when id is not null:
+                using (var dialog = new FolderBrowserDialog { Description = "Onde salvar os arquivos recuperados", UseDescriptionForTitle = true, ShowNewFolderButton = true })
+                    if (dialog.ShowDialog(this) == DialogResult.OK)
+                        try { Recoverer.CheckFolder(DiskDetector.Require(id), dialog.SelectedPath); _saveTo = dialog.SelectedPath; Send(new { type = "recoverFolder", id, path = _saveTo }); }
+                        catch (AppException e) { Send(new { type = "recoverFolder", id, error = e.Message }); }
+                break;
+            case "recoverSave" when id is not null:
+                var (wanted, withDeleted) = (Chosen(doc.RootElement), doc.RootElement.GetProperty("deleted").GetBoolean());
+                await RunAsync(id, async ct =>
+                {
+                    if (!_reports.TryGetValue(id, out var report) || !_found.TryGetValue(id, out var found)) throw new AppException("Abra a recuperação de novo.");
+                    if (_saveTo is not { } to) throw new AppException("Escolha a pasta onde salvar.");
+                    var disk = DiskDetector.Require(id) with { Kind = report.Disk.Kind };
+                    Recoverer.CheckFolder(disk, to); // confere de novo: a letra pode ter mudado de disco
+                    using var source = new DiskSource(disk, ct);
+                    var folder = Path.Combine(to, Recoverer.SafeName($"Recuperados {report.Smart?.Model ?? disk.Model} {DateTime.Now:yyyy-MM-dd HH-mm-ss}"));
+                    var (saved, _) = await WatchedAsync(id, disk, report, "writeProgress", (tick, rest) => Recoverer.Save(source, found.Tree, found.Tree.Files(wanted, withDeleted), folder, tick, ct, rest), true);
+                    _lastPdf = saved.Summary;
+                    Send(new { type = "recoverSaved", id, saved });
+                    Send(new { type = "pdf", path = saved.Summary, printed = $"{saved.Saved:N0} arquivos recuperados em {folder}." });
+                });
                 break;
             case "pdf": await SavePdfAsync(doc.RootElement, id); break;
             case "labelSetup":
@@ -357,6 +418,8 @@ internal sealed class MainForm : Form
             case "showPdf" when File.Exists(_lastPdf): ShellOpen.Try("explorer.exe", $"/select,\"{_lastPdf}\""); break;
         }
     }
+
+    private static List<int> Chosen(JsonElement message) => message.GetProperty("chosen").EnumerateArray().Select(x => x.GetInt32()).ToList();
 
     private async Task CheckUpdateAsync(bool asked)
     {
@@ -589,6 +652,7 @@ internal sealed class MainForm : Form
     private async Task SendDisksAsync()
     {
         var disks = await Task.Run(DiskDetector.List);
+        foreach (var gone in _found.Keys.Except(disks.Select(d => d.Id)).ToList()) if (!_running.ContainsKey(gone)) _found.TryRemove(gone, out _);
         foreach (var gone in _keys.Keys.Except(disks.Select(d => d.Id)).ToList()) _keys.TryRemove(gone, out _); // no mesmo adaptador pode entrar outro disco
         Send(new { type = "disks", disks });
         SendNicks();

@@ -15,7 +15,7 @@ function receive(m) {
     for (const id of state.keys()) if (!disks.some(d => d.id === id)) state.delete(id);
     if (!disks.some(d => d.id === current)) current = disks[0]?.id ?? null;
     if (target && !disks.some(d => d.id === target)) { target = null; closeErase(); }
-    if (asking && !disks.some(d => d.id === asking)) { asking = null; for (const x of ['readBox', 'prepareBox', 'stableBox', 'selfBox', 'rescueBox', 'sureBox']) if ($(x).open) $(x).close(); } // tiraram o disco com a janela aberta
+    if (asking && !disks.some(d => d.id === asking)) { asking = null; for (const x of ['readBox', 'prepareBox', 'stableBox', 'selfBox', 'rescueBox', 'recoverBox', 'sureBox']) if ($(x).open) $(x).close(); } // tiraram o disco com a janela aberta
     if (goal && !disks.some(d => d.id === goal)) { goal = null; for (const x of ['sureBox', 'rescueBox']) if ($(x).open) $(x).close(); }
     drawList(); drawView(); return;
   }
@@ -60,6 +60,14 @@ function receive(m) {
     case 'resumeRescue': s.rescue = m.rescue; break;
     case 'result': s.fresh = s.busy !== 'write'; if (s.fresh) chime(m.report.verdict.level); Object.assign(s, { report: m.report, changes: m.changes, rows: m.rows, message: m.warning ?? '', good: false, busy: null });
       if (viewing) post({ cmd: 'history' }); break;
+    case 'recovery': s.busy = null; s.good = true; s.failed = false; s.recovery = m; s.good = !!m.files; s.message = m.files ? 'A recuperação está pronta. Clique em Recuperar arquivos pra escolher.' : 'Ainda não achei nenhum arquivo. Clique em Recuperar arquivos pra ver o motivo.'; chime(m.files ? 'bom' : 'cuidado');
+      if (m.id === current && !viewing && !document.querySelector('dialog[open]')) openRecovery(); break;
+    case 'recoverGone': s.recovery = null; if ($('recoverBox').open) $('recoverBox').close(); if (m.id === asking && !s.busy) startRecovery(m.id); return;
+    case 'recoverList': if ($('recoverBox').open && m.id === asking) drawRecovery(m); return;
+    case 'recoverFolder': if (m.path) saveTo = m.path; $('recoverError').textContent = m.error ?? ''; $('recoverError').hidden = !m.error; readyToSave(); return;
+    case 'recoverSaved': { const r = m.saved; s.busy = null; s.failed = false; s.good = !r.failed && !r.damaged;
+      s.message = `${r.stopped ? 'Você parou. Já salvei' : 'Salvei'} ${nf(r.saved)} arquivos (${bytes(r.bytes)}).` + (r.damaged ? ` ${nf(r.damaged)} vieram com pedaço faltando.` : '') + (r.empty ? ` ${nf(r.empty)} só tinham zeros e não salvei.` : '')
+        + (r.blocked ? ` ${nf(r.blocked)} estão bloqueados.` : '') + (r.failed ? ` ${nf(r.failed)} falharam.` : '') + ' Abra alguns pra conferir. O resumo está na pasta.'; chime(s.good ? 'bom' : 'cuidado'); break; }
     case 'prepared': s.busy = null; s.resume = null; s.good = true; s.failed = false; s.message = `Disco pronto pra usar: letra ${m.letter}:, em ${m.system}.`; chime('bom'); break;
     case 'canceled': s.busy = null; s.failed = s.good = false; s.message = 'Você parou o teste.'; break;
     case 'error': s.busy = null; s.good = false; s.message = m.message; s.failed = !!m.unexpected; break;
@@ -205,6 +213,7 @@ function drawView() {
   $('self').disabled = $('read').disabled || !r?.smart; $('self').title = !admin ? $('read').title : r && !r.smart ? 'O adaptador não deixa falar com o SMART do disco' : 'O disco se testa por dentro, sem apagar nada';
   $('rescue').disabled = $('read').disabled || d.isSystem; $('rescue').textContent = s.rescue && !s.busy ? `Continuar resgate (${pctText(s.rescue)})` : 'Resgatar';
   $('rescue').title = d.isSystem ? 'O disco do Windows está em uso. Ligue ele em outro PC pra resgatar' : !admin ? $('read').title : 'Copia o que der pra outro disco, pulando os defeitos';
+  $('recover').disabled = $('read').disabled; $('recover').title = !admin ? $('read').title : 'Procura arquivos em disco RAW ou estragado, só lendo';
   $('prepare').disabled = !!s.busy || !r || !admin || d.isSystem || !!d.letters.length || v.level === 'ruim';
   $('prepare').title = d.isSystem ? 'O disco do Windows já está em uso' : d.letters.length ? 'Já tem partição e letra. Pra refazer, zere antes' : !admin ? 'Abra o app como administrador'
     : v?.level === 'ruim' ? 'Bloqueado: disco em vermelho pode perder seus arquivos' : 'Cria a partição e formata, só em disco limpo';
@@ -378,7 +387,7 @@ function chip(s, t, now, tone) {
   g.globalAlpha = 1; s.busy ? percent(s, tone) : pulse(t, tone, 70);
 }
 function percent(s, tone) { // no meio do desenho: o que está rodando e quanto já foi
-  const name = s.pause ? 'PAUSADO' : s.live ? { Zerando: 'ZERANDO', Conferindo: 'CONFERINDO', Gravando: 'GRAVANDO', 'Lendo tudo': 'LENDO', Estabilidade: 'ESTABILIDADE', Copiando: 'RESGATANDO', 'Voltando nos pulados': 'VOLTANDO', 'Insistindo nos difíceis': 'INSISTINDO' }[s.live.stage] ?? 'GRAVAÇÃO' : { write: 'GRAVAÇÃO', read: 'PREPARANDO', stable: 'PREPARANDO', rescue: 'PREPARANDO', target: 'RECEBENDO', self: 'AUTOTESTE', prepare: 'FORMATANDO', capacity: 'PREPARANDO', erase: s.pct ? 'ANALISANDO' : 'PREPARANDO' }[s.busy] ?? 'ANALISANDO';
+  const name = s.pause ? 'PAUSADO' : s.live ? { Zerando: 'ZERANDO', Conferindo: 'CONFERINDO', Gravando: 'GRAVANDO', 'Lendo tudo': 'LENDO', Estabilidade: 'ESTABILIDADE', Copiando: 'RESGATANDO', 'Buscando arquivos': 'BUSCANDO', Salvando: 'SALVANDO', 'Voltando nos pulados': 'VOLTANDO', 'Insistindo nos difíceis': 'INSISTINDO' }[s.live.stage] ?? 'GRAVAÇÃO' : { write: 'GRAVAÇÃO', read: 'PREPARANDO', stable: 'PREPARANDO', rescue: 'PREPARANDO', recover: 'PROCURANDO', target: 'RECEBENDO', self: 'AUTOTESTE', prepare: 'FORMATANDO', capacity: 'PREPARANDO', erase: s.pct ? 'ANALISANDO' : 'PREPARANDO' }[s.busy] ?? 'ANALISANDO';
   g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = tone; g.shadowBlur = 18; g.fillStyle = '#ffffff';
   g.font = '700 82px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(Math.floor(s.pct) + '%', 0, 24);
   g.shadowBlur = 0; g.fillStyle = tone; g.font = '600 25px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(name, 0, 62);
@@ -487,6 +496,49 @@ function startRescue() {
   begin(to, 'target', 'Recebendo o resgate'); begin(id, 'rescue', 'Preparando o resgate');
   post({ cmd: 'rescue', id, target: to, confirmed: true, resume });
 }
+
+// Recuperar arquivos: a lista fica no app, e a tela só mostra uma pasta por vez
+let saveTo = null, folderNow = 0, chosen = new Set(), typing = 0;
+function startRecovery(id) { begin(id, 'recover', 'Abrindo o disco'); post({ cmd: 'recoverOpen', id }); }
+$('recover').onclick = () => { asking = current; if (of(asking).recovery) openRecovery(); else startRecovery(asking); };
+function openRecovery() {
+  const m = of(current).recovery; if (asking !== current || m.shown !== true) { chosen = new Set(); folderNow = 0; $('recoverSearch').value = ''; }
+  asking = current; m.shown = true; $('recoverDisk').textContent = about(asking); $('recoverError').hidden = true;
+  $('recoverDiag').replaceChildren(...reasonItems(m.diagnosis));
+  $('recoverFind').hidden = $('recoverList').hidden = $('recoverGoneBox').hidden = $('recoverCount').hidden = $('recoverWhere').hidden = $('recoverYes').hidden = !m.files;
+  $('recoverScan').className = m.files ? 'ghost' : 'primary'; $('recoverFolder').textContent = saveTo ?? 'escolha uma pasta em outro disco';
+  $('recoverYes').disabled = true; $('recoverBox').showModal(); $('recoverNo').focus({ preventScroll: true }); $('recoverBox').scrollTop = 0; askList();
+}
+function askList() { post({ cmd: 'recoverList', id: asking, folder: folderNow, search: $('recoverSearch').value, deleted: $('recoverDeleted').checked, chosen: [...chosen] }); }
+let listed = null;
+function drawRecovery(m) {
+  listed = m; folderNow = m.folder;
+  $('recoverPath').replaceChildren(...m.path.flatMap((p, i) => { const b = el('button', p.name, 'link'); b.onclick = () => { folderNow = p.id; $('recoverSearch').value = ''; askList(); }; return i ? [el('span', '›'), b] : [b]; }));
+  const old = $('recoverList').scrollTop, same = $('recoverList').dataset.key === `${m.folder}|${$('recoverSearch').value}`;
+  $('recoverList').replaceChildren(...m.items.map(n => {
+    const row = el('div', null, 'file' + (n.deleted ? ' gone' : '')), box = el('input'), under = n.over.some(x => chosen.has(x));
+    box.type = 'checkbox'; box.checked = under || chosen.has(n.id); box.disabled = under || !!n.blocked; box.setAttribute('aria-label', 'Escolher ' + n.name);
+    box.onchange = () => { if (box.checked) chosen.add(n.id); else chosen.delete(n.id); askList(); };
+    const name = n.folder ? el('button', '📁 ' + n.name, 'link') : el('span', n.name); if (n.folder) name.onclick = () => { folderNow = n.id; $('recoverSearch').value = ''; askList(); };
+    const text = el('div'); text.append(name); const more = [n.where, n.deleted && 'tinha sido apagado', n.blocked].filter(Boolean).join(' · '); if (more) text.append(el('small', more));
+    row.append(box, text, el('span', n.folder ? '' : bytes(n.size)), el('span', n.when ? new Date(n.when).toLocaleDateString('pt-BR') : '')); return row;
+  }));
+  if (!m.items.length) $('recoverList').append(el('p', $('recoverSearch').value ? 'Nada com esse nome aqui dentro.' : 'Pasta vazia.'));
+  if (m.total > m.items.length) $('recoverList').append(el('p', `Mostrando ${nf(m.items.length)} de ${nf(m.total)}. Use a busca pra achar o resto. Marcar a pasta pega todos.`));
+  $('recoverList').dataset.key = `${m.folder}|${$('recoverSearch').value}`; $('recoverList').scrollTop = same ? old : 0;
+  readyToSave();
+}
+function readyToSave() {
+  $('recoverFolder').textContent = saveTo ?? 'escolha uma pasta em outro disco';
+  $('recoverCount').textContent = listed?.files ? `Escolhidos: ${nf(listed.files)} arquivos, ${bytes(listed.size)}` : 'Marque os arquivos ou pastas que quer salvar.';
+  $('recoverYes').disabled = !listed?.files || !saveTo;
+}
+$('recoverSearch').oninput = () => { clearTimeout(typing); typing = setTimeout(askList, 250); };
+$('recoverDeleted').onchange = askList;
+$('recoverPick').onclick = () => post({ cmd: 'recoverPick', id: asking });
+$('recoverNo').onclick = () => $('recoverBox').close();
+$('recoverScan').onclick = () => { $('recoverBox').close(); if (of(asking).busy) return; Object.assign(of(asking), { cells: [], total: 400 }); begin(asking, 'recover', 'Preparando a busca'); post({ cmd: 'recoverScan', id: asking }); };
+$('recoverYes').onclick = () => { $('recoverBox').close(); if (of(asking).busy) return; begin(asking, 'recover', 'Salvando os arquivos'); post({ cmd: 'recoverSave', id: asking, chosen: [...chosen], deleted: $('recoverDeleted').checked }); };
 $('readNo').onclick = () => $('readBox').close();
 $('readYes').onclick = () => { $('readBox').close(); of(asking).cells = []; begin(asking, 'read', 'Preparando a leitura'); post({ cmd: 'read', id: asking }); };
 $('prepare').onclick = () => {

@@ -3,6 +3,11 @@ using PoolDiskAudit.Core;
 var failed = 0;
 void Check(string name, bool ok) { Console.WriteLine($"{(ok ? "OK   " : "FALHA")} {name}"); if (!ok) failed++; }
 
+if (Array.IndexOf(args, "--imagem") is >= 0 and var img) // --imagem <arquivo .vhd fixo> <pasta de saída> [busca]
+{
+    using var file = File.OpenRead(args[img + 1]);
+    return Recover(new FileSource(file), args[img + 2], args.Length > img + 3);
+}
 static string Ata(int rotation, bool passed, params (int id, string name, int value, string raw)[] attrs) =>
     $$"""{"model_name":"TESTE","rotation_rate":{{rotation}},"smart_status":{"passed":{{(passed ? "true" : "false")}}},"power_on_time":{"hours":9000},"temperature":{"current":35},"ata_smart_attributes":{"table":[{{string.Join(",", attrs.Select(a => $$"""{"id":{{a.id}},"name":"{{a.name}}","value":{{a.value}},"worst":{{a.value}},"thresh":0,"when_failed":"","raw":{"value":999999,"string":"{{a.raw}}"} }"""))}}]} }""";
 static string Nvme(int warning, int used, int spare, int media) =>
@@ -168,6 +173,69 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
     Check($"Estável de verdade em {disk.Kind} {disk.Size / 1e9:0} GB: {r.Reads} leituras em {r.Ran:0} s, falhas {r.Failed}, travadas {r.Hangs}, trocadas {r.Mismatches}, CRC {before?.CrcErrors} -> {after?.CrcErrors}", r.Clean);
 }
 
+// Recuperar arquivos: um disco na memória, com arquivos plantados sem nenhum sistema de arquivos
+{
+    var disk = new byte[24 << 20]; var rnd = new Random(7); var planted = new Dictionary<string, (int At, byte[] Data)>();
+    static byte[] Join(params byte[][] p) => p.SelectMany(x => x).ToArray();
+    static byte[] Be(uint n) { var b = BitConverter.GetBytes(n); Array.Reverse(b); return b; }
+    byte[] Noise(int n) { var b = new byte[n]; rnd.NextBytes(b); for (var i = 0; i < n; i++) if (b[i] == 0xFF) b[i] = 0x7F; return b; }
+    byte[] Box(string type, byte[] body) => Join(Be((uint)body.Length + 8), System.Text.Encoding.ASCII.GetBytes(type), body);
+    byte[] Chunk(string type, byte[] body) => Join(Be((uint)body.Length), System.Text.Encoding.ASCII.GetBytes(type), body, new byte[4]);
+    var thumb = Join([0xFF, 0xD8, 0xFF, 0xC0, 0, 4, 1, 1, 0xFF, 0xDA, 0, 4, 1, 1], Noise(500), [0xFF, 0xD9]);
+    byte[] Jpeg(int n) => Join([0xFF, 0xD8, 0xFF, 0xE1], [(byte)((thumb.Length + 2) >> 8), (byte)(thumb.Length + 2)], thumb, [0xFF, 0xC2, 0, 4, 1, 1, 0xFF, 0xDA, 0, 4, 1, 1], Noise(n), [0xFF, 0, 0xFF, 0xD0], Noise(n), [0xFF, 0xDA, 0, 4, 1, 1], Noise(n), [0xFF, 0xD9]);
+    byte[] Zipped(string inside) { using var m = new MemoryStream(); using (var z = new System.IO.Compression.ZipArchive(m, System.IO.Compression.ZipArchiveMode.Create, true)) foreach (var n in new[] { inside, "outro.bin" }) using (var w = z.CreateEntry(n).Open()) w.Write(Noise(30000)); return m.ToArray(); }
+    void Plant(string ext, int at, byte[] data) { data.CopyTo(disk, at); planted[ext] = (at, data); }
+    Plant("jpg", 1 << 20, Jpeg(200_000));
+    Plant("png", 2 << 20, Join([0x89, 0x50, 0x4E, 0x47, 13, 10, 26, 10], Chunk("IHDR", new byte[13]), Chunk("IDAT", Noise(50000)), Chunk("IEND", [])));
+    Plant("mp4", (4 << 20) - 512, Join(Box("ftyp", Join("isom"u8.ToArray(), new byte[8])), Box("mdat", Noise(5 << 20)), Box("moov", Noise(900)))); // atravessa vários blocos de leitura
+    Plant("pdf", 10 << 20, Join("%PDF-1.4\n"u8.ToArray(), Noise(3000), "\n%%EOF\n12 0 obj"u8.ToArray(), Noise(2000), "\n%%EOF\n"u8.ToArray()));
+    Plant("docx", 11 << 20, Zipped("word/document.xml")); Plant("zip", 12 << 20, Zipped("a.txt"));
+    Plant("wav", 13 << 20, Join("RIFF"u8.ToArray(), BitConverter.GetBytes(20004 + 0), "WAVEfmt "u8.ToArray(), Noise(19996)));
+    var frame = new byte[417]; frame[0] = 0xFF; frame[1] = 0xFB; frame[2] = 0x90;
+    Plant("mp3", 14 << 20, Join([.. "ID3"u8, 3, 0, 0, 0, 0, 0, 10], new byte[10], Enumerable.Repeat(frame, 80).SelectMany(x => x).ToArray()));
+    new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0, 16 }.CopyTo(disk, 15 << 20); // começo de foto sem o resto: não pode entrar
+    Join(Box("ftyp", Join("isom"u8.ToArray(), new byte[8])), Box("mdat", Noise(90000))).CopyTo(disk, 16 << 20); // vídeo sem índice também não
+    var source = new MemorySource(disk); var cells = new List<string>();
+    var carved = Carver.Run(source, _ => { }, (_, c) => cells.Add(c), default);
+    foreach (var (ext, plant) in planted) Check($"Busca por tipo acha {ext} inteiro", carved.Files.Exists(f => f.Ext == ext && f.At == plant.At && f.Size == plant.Data.Length));
+    Check("Busca por tipo não inventa arquivo", carved.Files.Count == planted.Count && carved.BadBytes == 0);
+    source.BadAt = 5 << 20; var hurt = Carver.Run(source, _ => { }, (_, _) => { }, default);
+    Check("Busca por tipo passa por cima de trecho que não lê", hurt.BadBytes > 0 && hurt.Files.Exists(f => f.Ext == "pdf") && hurt.Read == disk.Length);
+    var recovery = Recoverer.Open(source, "SATAFIRM   S11", false, (_, _) => { }, default);
+    Check("Controladora morta é avisada", recovery.Diagnosis.Exists(d => d.Level == Level.Ruim && d.Title.Contains("controladora")));
+    Check("Disco vazio é avisado", Recoverer.Open(new MemorySource(new byte[8 << 20]), "SSD BOM", false, (_, _) => { }, default).Diagnosis.Exists(d => d.Title.Contains("vazio")));
+    Recoverer.Scan(source, recovery, _ => { }, (_, _) => { }, default);
+    var output = Path.Combine(Path.GetTempPath(), "pda-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        var evil = recovery.Tree.Add(0, "..", true); recovery.Tree.Add(evil, "..\\..\\fora.txt", false, 5, null, false, new Found("", "", 1 << 20, 5)); recovery.Tree.Add(evil, "CON", false, 5, null, false, new Found("", "", 1 << 20, 5));
+        recovery.Tree.Add(evil, "zeros.txt", false, 5000, null, false, new Found("", "", 20 << 20, 5000));
+        var all = recovery.Tree.Files([0], true); var saved = Recoverer.Save(source, recovery.Tree, all, output, _ => { }, default);
+        var written = Directory.GetFiles(output, "*", SearchOption.AllDirectories);
+        Check("Salvar: conteúdo igual ao original", planted.Where(p => p.Key != "mp4").All(p => written.Any(w => w.EndsWith("." + p.Key) && File.ReadAllBytes(w).AsSpan().SequenceEqual(p.Value.Data))));
+        Check("Salvar: pedaço que não leu é avisado e o só com zeros fica de fora", saved is { Damaged: 1, Empty: 1, Failed: 0, Stopped: false } && !written.Any(w => w.EndsWith("zeros.txt")) && File.ReadAllText(saved.Summary).Contains("não leram"));
+        Check("Salvar: nome malicioso não sai da pasta", written.Any(w => w.EndsWith(".._.._fora.txt")) && written.Any(w => w.EndsWith("_CON")) && !File.Exists(Path.Combine(output, "..", "fora.txt")));
+        var stop = new CancellationTokenSource(); stop.Cancel();
+        Check("Salvar: parar não deixa arquivo pela metade", Recoverer.Save(source, recovery.Tree, all, output + "\\p", _ => { }, stop.Token) is { Stopped: true, Saved: 0 } && Directory.GetFiles(output + "\\p").Length == 1);
+    }
+    finally { if (Directory.Exists(output)) Directory.Delete(output, true); }
+    var plain = new byte[4096]; var packed = new byte[] { 0x03, 0xB0, 0x02, (byte)'A', 0xFC, 0x0F, 0, 0 }; // "A" repetido
+    Check("NTFS compactado é aberto", Ntfs.Lznt1(packed, plain) && plain.All(b => b == 'A'));
+}
+
+int Recover(RawSource source, string output, bool scan)
+{
+    var clock = System.Diagnostics.Stopwatch.StartNew();
+    var r = Recoverer.Open(source, "TESTE", false, (_, _) => { }, default);
+    if (scan) Recoverer.Scan(source, r, _ => { }, (_, _) => { }, default);
+    foreach (var d in r.Diagnosis) Console.WriteLine($"  [{d.Level}] {d.Title} | {d.Text}");
+    var gone = r.Tree.Files([0], true).Where(f => f.Deleted).ToList();
+    Console.WriteLine($"  apagados: {gone.Count}: {string.Join(", ", gone.Take(5).Select(f => f.Name))}");
+    var saved = Recoverer.Save(source, r.Tree, r.Tree.Files([0], false).Concat(gone.Where(f => f.Name.StartsWith("apagado"))).ToList(), output, _ => { }, default);
+    Console.WriteLine($"  salvos {saved.Saved}, faltando pedaço {saved.Damaged}, zeros {saved.Empty}, bloqueados {saved.Blocked}, falhas {saved.Failed}, em {clock.Elapsed.TotalSeconds:0.0} s");
+    return 0;
+}
+
 if (Array.IndexOf(args, "--vhd") is >= 0 and var at)
 {
     var vhd = DiskDetector.Virtual(int.Parse(args[at + 1])); // recusa qualquer disco que não seja virtual
@@ -178,6 +246,13 @@ if (Array.IndexOf(args, "--vhd") is >= 0 and var at)
         var piece = new byte[1 << 20]; var dirty = 0; var all = (int)(vhd.Size >> 20) / 8;
         for (var i = 0; i < all; i++) { RandomAccess.Read(raw, piece, (long)i << 23); if (piece.AsSpan().ContainsAnyExcept((byte)0)) dirty++; }
         return 100.0 * dirty / all;
+    }
+    if (args[at + 2] == "recuperar") // --vhd <número> recuperar <pasta de saída>
+    {
+        try { Recoverer.CheckFolder(vhd, vhd.Letters.Length > 0 ? vhd.Letters[0] + ":\\x" : args[at + 3]); Console.WriteLine(vhd.Letters.Length > 0 ? "FALHA VHD: deixou salvar no próprio disco" : "  sem letra"); }
+        catch (AppException e) { Console.WriteLine("OK    VHD: recusou salvar no próprio disco: " + e.Message); }
+        Recoverer.CheckFolder(vhd, args[at + 3]);
+        using var raw = new DiskSource(vhd, default); return Recover(raw, args[at + 3], false);
     }
     if (args[at + 2] == "resgatar") // --vhd <origem> resgatar <destino>
     {
@@ -543,4 +618,16 @@ sealed class FakeRescue : IRescue
     public int Flush() => 0;
     public int ReadBack(long at, int count, out ulong hash) { hash = Sum(Target.AsSpan((int)at, count)); return 0; }
     private static ulong Sum(ReadOnlySpan<byte> d) { var h = 17ul; foreach (var x in System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ulong>(d)) h = h * 31 + x; return h; }
+}
+
+sealed class MemorySource(byte[] data) : RawSource
+{
+    public long BadAt = -1;
+    public override long Size => data.Length;
+    protected override int ReadAligned(long at, Span<byte> d) { if (BadAt >= at && BadAt < at + d.Length) return 23; data.AsSpan((int)at, d.Length).CopyTo(d); return 0; }
+}
+sealed class FileSource(FileStream file) : RawSource // o VHD fixo é o disco inteiro mais 512 bytes no final
+{
+    public override long Size => file.Length - 512;
+    protected override int ReadAligned(long at, Span<byte> d) { file.Position = at; file.ReadExactly(d); return 0; }
 }
