@@ -3,7 +3,7 @@
 const $ = id => document.getElementById(id);
 const tones = { bom: 'good', cuidado: 'care', ruim: 'bad', desconhecido: 'unknown' };
 const levelNames = { bom: 'Bom', cuidado: 'Cuidado', ruim: 'Ruim', desconhecido: 'Sem dados' };
-const kindNames = { hdd: 'HD', ssd: 'SSD', nvme: 'SSD NVMe', desconhecido: 'Disco' };
+const kindNames = { hdd: 'HDD', ssd: 'SSD', nvme: 'SSD NVMe', desconhecido: 'Disco' };
 const nf = (n, d = 0) => n.toLocaleString('pt-BR', { maximumFractionDigits: d });
 const size = b => b >= 1e12 ? nf(b / 1e12, 1) + ' TB' : nf(b / 1e9) + ' GB';
 const date = w => new Date(w).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });

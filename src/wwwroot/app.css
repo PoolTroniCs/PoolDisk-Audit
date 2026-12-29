@@ -22,16 +22,25 @@ aside{background:var(--panel);border-right:1px solid var(--line);padding:22px 16
 .rail-head{display:flex;justify-content:space-between;align-items:center}
 .rail-head h2{font-size:15px;color:var(--dim);font-weight:400}
 #disks{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:3px}
-.disk{position:relative;text-align:left;padding:12px 14px 12px 34px;white-space:normal;overflow:hidden;--tone:#4a587f;flex-shrink:0}
-.disk::before{content:"";position:absolute;left:14px;top:20px;width:9px;height:9px;border-radius:50%;background:var(--tone);box-shadow:0 0 10px var(--tone)}
+.disk{position:relative;display:grid;grid-template-columns:62px minmax(0,1fr);gap:12px;align-items:center;text-align:left;padding:10px 26px 12px 10px;white-space:normal;overflow:hidden;--tone:#4a587f;flex-shrink:0}
+.disk::before{content:"";position:absolute;right:11px;top:12px;width:9px;height:9px;border-radius:50%;background:var(--tone);box-shadow:0 0 10px var(--tone)}
 .disk strong{display:block;font-weight:600;font-size:14px;line-height:1.3;overflow-wrap:anywhere}
-.disk span{color:var(--dim);font:13px "Segoe UI",sans-serif}
+.disk .info{color:var(--dim);font:13px "Segoe UI",sans-serif}
 .disk[aria-current=true]{border-color:var(--cyan);background:#19e3ff12}
 .disk:hover{border-color:var(--cyan)}
 .disk i{position:absolute;left:0;bottom:0;height:3px;width:100%;background:linear-gradient(90deg,var(--cyan),var(--violet));transform-origin:left;transform:scaleX(0);transition:transform .3s}
 .disk.busy::before{animation:blink 1s infinite alternate}
 .warn{color:var(--care);font-size:14px}
 
+/* Tipo do disco: cor, desenho e texto diferentes, pra não confundir */
+.kind{display:grid;justify-items:center;gap:3px;padding:7px 4px 5px;border-radius:7px;border:2px solid var(--k);color:var(--k);background:color-mix(in srgb,var(--k) 14%,transparent);font:700 15px/1 Bahnschrift,"Segoe UI",sans-serif;--k:var(--dim)}
+.kind svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.kind.hdd{--k:#ff9d5c}.kind.ssd{--k:#c08bff}.kind.nvme{--k:#4fd8ff}
+.kind.unsure{border-style:dashed}
+.who{display:flex;gap:16px;align-items:center}
+#kind .kind{min-width:84px;padding:9px 10px 7px;font-size:20px}
+#kind .kind svg{width:34px;height:34px}
+#eraseDisk .kind{display:inline-grid;grid-auto-flow:column;align-items:center;gap:8px;padding:5px 10px;margin-top:3px;font-size:18px}
 main{overflow-y:auto;padding:26px 34px 40px}
 #empty{height:100%;display:grid;place-content:center;text-align:center;color:var(--dim)}
 #empty h2{color:var(--text);font-size:28px}

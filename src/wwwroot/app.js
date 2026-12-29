@@ -58,11 +58,30 @@ function analyze(id) {
   post({ cmd: 'analyze', id });
 }
 
+/* Por USB, o adaptador pode mentir o tipo. Até o SMART confirmar, a etiqueta fica tracejada e com "?" */
+const kindArt = {
+  hdd: '<rect x="3" y="2" width="18" height="20" rx="2"/><circle cx="12" cy="10" r="5.5"/><circle cx="12" cy="10" r="1"/><path d="M17 19l-4-6"/>',
+  ssd: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h4v4H7zM13 8h4v4h-4zM7 16h10"/>',
+  nvme: '<rect x="1" y="8" width="22" height="8" rx="1"/><path d="M5 11h4v2H5zM12 11h4v2h-4zM20 8v8"/>',
+  desconhecido: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.7.400-1 .8-1 1.700M12 17v.01"/>'
+};
+function kindOf(d) {
+  const r = of(d.id).report, kind = r?.disk.kind ?? d.kind;
+  return { kind, sure: kind !== 'desconhecido' && (d.bus !== 'USB' || (r?.smart && r.smart.kind !== 'desconhecido')) };
+}
+function kindBadge(d) {
+  const { kind, sure } = kindOf(d), e = el('span', null, `kind ${kind}${sure ? '' : ' unsure'}`);
+  e.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${kindArt[kind]}</svg>`; // desenho fixo, nada vem do disco
+  e.append(el('span', { hdd: 'HDD', ssd: 'SSD', nvme: 'NVMe', desconhecido: '' }[kind] + (sure ? '' : '?')));
+  if (!sure) e.title = 'Tipo ainda não confirmado: o adaptador USB pode informar errado. Analise o disco pra confirmar.';
+  return e;
+}
+
 function drawList() {
   $('disks').replaceChildren(...disks.map(d => {
     const b = el('button', null, 'disk'); b.dataset.id = d.id;
     const info = [size(d.size), d.bus, d.letters.map(l => l + ':').join(' '), d.isSystem ? 'Windows' : ''].filter(Boolean).join(' · ');
-    b.append(el('strong', d.model), el('span', info), el('i'));
+    const text = el('div'); text.append(el('strong', d.model), el('span', info, 'info')); b.append(kindBadge(d), text, el('i'));
     b.onclick = () => { current = d.id; showPast(false); for (const x of disks) updateItem(x.id); drawView(); };
     return b;
   }));
@@ -73,6 +92,7 @@ function drawList() {
 function updateItem(id) {
   const b = [...$('disks').children].find(x => x.dataset.id === id); if (!b) return;
   const s = of(id);
+  const d = disks.find(x => x.id === id); if (b.firstChild.className !== kindBadge(d).className) b.firstChild.replaceWith(kindBadge(d));
   b.className = 'disk ' + (s.busy ? 'busy' : s.report ? tones[s.report.verdict.level] : '');
   b.setAttribute('aria-current', id === current && !viewing);
   b.lastChild.style.transform = `scaleX(${s.busy ? s.pct / 100 : 0})`;
@@ -127,9 +147,9 @@ function drawView() {
   $('past').hidden = !viewing; $('empty').hidden = !!d || viewing; $('view').hidden = !d || viewing;
   if (!d || viewing) return;
   const s = of(d.id), r = s.report, v = r?.verdict;
-  const kind = kindNames[r?.disk.kind ?? d.kind];
+  $('kind').replaceChildren(kindBadge(d));
   $('name').textContent = r?.smart?.model ?? d.model;
-  $('meta').textContent = [kind, size(d.size), d.bus, 'serial ' + (r?.smart?.serial ?? (d.serial || 'não informado'))].join(' · ');
+  $('meta').textContent = [size(d.size), d.bus, 'serial ' + (r?.smart?.serial ?? (d.serial || 'não informado'))].join(' · ');
   $('go').textContent = s.busy ? 'Parar' : r ? 'Analisar de novo' : 'Analisar';
   $('go').classList.toggle('stop', !!s.busy);
   $('pdf').disabled = !!s.busy || !r;
@@ -274,9 +294,9 @@ function platter(s, t, now, tone) {
   g.restore(); g.globalAlpha = 1;
   g.lineWidth = 5; g.strokeStyle = tone; g.shadowColor = tone; g.shadowBlur = 26;
   g.beginPath(); g.arc(0, 0, 392, 0, 7); g.stroke();
-  g.beginPath(); g.arc(0, 0, 84, 0, 7); g.fillStyle = '#0e1220'; g.fill(); g.stroke(); pulse(t, tone, 58, s.busy);
+  g.beginPath(); g.arc(0, 0, 112, 0, 7); g.fillStyle = '#0e1220'; g.fill(); g.stroke(); s.busy ? percent(s, tone) : pulse(t, tone, 74);
   if (s.busy) { // braço de leitura acompanha a posição do teste
-    const r = 360 - (s.pct / 100) * 230;
+    const r = 415 - (s.pct / 100) * 245;
     g.strokeStyle = '#eef4ff'; g.lineWidth = 9; g.lineCap = 'round'; g.shadowColor = '#19e3ff';
     g.beginPath(); g.moveTo(385, 385); g.lineTo(r * .72, r * .5); g.stroke();
     g.beginPath(); g.arc(r * .72, r * .5, 13, 0, 7); g.fillStyle = '#19e3ff'; g.fill();
@@ -299,12 +319,18 @@ function chip(s, t, now, tone) {
     paint(s.cells[i++], now, '#18213a');
     g.fillRect(-314 + x * 21, -314 + y * 21, 17, 17);
   }
-  g.globalAlpha = 1; pulse(t, tone, 70, s.busy);
+  g.globalAlpha = 1; s.busy ? percent(s, tone) : pulse(t, tone, 70);
 }
-function pulse(t, tone, w, busy) {
+function percent(s, tone) { // no meio do desenho: o que está rodando e quanto já foi
+  const name = s.live ? { Zerando: 'ZERANDO', Conferindo: 'CONFERINDO', Gravando: 'GRAVANDO' }[s.live.stage] ?? 'GRAVAÇÃO' : { write: 'GRAVAÇÃO', capacity: 'PREPARANDO', erase: s.pct ? 'ANALISANDO' : 'PREPARANDO' }[s.busy] ?? 'ANALISANDO';
+  g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = tone; g.shadowBlur = 18; g.fillStyle = '#ffffff';
+  g.font = '700 82px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(Math.floor(s.pct) + '%', 0, 24);
+  g.shadowBlur = 0; g.fillStyle = tone; g.font = '600 25px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(name, 0, 62);
+}
+function pulse(t, tone, w) {
   const beat = [[-1, 0], [-.45, 0], [-.25, -.55], [.05, .6], [.3, -.3], [.42, 0], [1, 0]];
   g.strokeStyle = tone; g.lineWidth = 7; g.lineCap = g.lineJoin = 'round'; g.shadowColor = tone; g.shadowBlur = 20;
-  const k = busy ? 1 + .18 * Math.sin(t * 9) : 1 + .06 * Math.sin(t * 2);
+  const k = 1 + .06 * Math.sin(t * 2);
   g.beginPath(); beat.forEach(([x, y], n) => g[n ? 'lineTo' : 'moveTo'](x * w, y * w * k)); g.stroke(); g.shadowBlur = 0;
 }
 
@@ -322,8 +348,8 @@ $('capacityYes').onclick = () => {
 };
 $('erase').onclick = () => {
   const d = disks.find(x => x.id === current), r = of(current).report, hdd = r.disk.kind === 'hdd';
-  const rows = [['Modelo', r.smart?.model ?? d.model], ['Serial', r.smart?.serial ?? (d.serial || 'não informado')], ['Tamanho', size(d.size)], ['Letras', d.letters.map(l => l + ':').join(' ') || 'nenhuma']];
-  $('eraseDisk').replaceChildren(...rows.map(([k, x]) => { const e = el('div'); e.append(el('dt', k), el('dd', x)); return e; }));
+  const rows = [['Tipo', kindBadge(d)], ['Modelo', r.smart?.model ?? d.model], ['Serial', r.smart?.serial ?? (d.serial || 'não informado')], ['Tamanho', size(d.size)], ['Letras', d.letters.map(l => l + ':').join(' ') || 'nenhuma']];
+  $('eraseDisk').replaceChildren(...rows.map(([k, x]) => { const e = el('div'), v = el('dd'); v.append(x); e.append(el('dt', k), v); return e; }));
   $('eraseSsd').hidden = hdd; $('eraseWord').value = ''; $('eraseFull').checked = false; eraseTime(); $('eraseYes').disabled = true;
   $('eraseBox').showModal(); $('eraseWord').focus();
 };
