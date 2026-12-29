@@ -105,6 +105,16 @@ public sealed partial class HistoryStore(string folder)
         return changes.OrderByDescending(c => c.Level).ToList();
     }
 
+    /// <summary>
+    /// Quando foi o último zeramento completo que passou. Deixa de valer se apareceu defeito novo depois dele.
+    /// O modo rápido não conta, porque não grava o disco todo.
+    /// </summary>
+    public static DateTime? Proven(IEnumerable<Report> list, Report now)
+    {
+        var full = list.Append(now).Where(r => r.When <= now.When && r.Erase is { Passed: true, Quick: false, Stopped: false } e && e.Erased == e.Size && e.Size == now.Disk.Size).MaxBy(r => r.When);
+        return full is null || Compare(full, now).Any(c => c.Level == Level.Ruim) ? null : full.When;
+    }
+
     private string PathOf(string key) => Path.Combine(folder, Clean(key) + ".json");
 
     [GeneratedRegex(@"[^A-Za-z0-9_-]+")] private static partial Regex Unsafe();

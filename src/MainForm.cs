@@ -106,6 +106,7 @@ internal sealed class MainForm : Form
                 await RunAsync(id, async ct =>
                 {
                     var report = await Analyzer.RunAsync(id, Send, ct);
+                    Judge(report, null);
                     _reports[id] = report;
                     if (HistoryStore.KeyOf(report) is null) report.Notes.Add("Sem o serial do SMART, essa análise não entra no histórico. O PDF funciona normal.");
                     SaveAndSend(id, report);
@@ -209,10 +210,13 @@ internal sealed class MainForm : Form
     }
 
     /// <summary>Refaz o veredito com tudo que já foi testado. Se teve mais de um trabalho, vale o mais quente.</summary>
-    private static void Judge(Report report, ThermalResult? heat)
+    private void Judge(Report report, ThermalResult? heat)
     {
         if (heat is not null && (report.Thermal is null || heat.Max >= report.Thermal.Max)) report.Thermal = heat;
-        report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity, report.Erase, report.Thermal);
+        DateTime? proven = null;
+        try { proven = HistoryStore.Proven(HistoryStore.KeyOf(report) is { } key ? _history.Load(key) : [], report); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // sem histórico, só não tem a prova
+        report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity, report.Erase, report.Thermal, proven, report.When);
     }
 
     /// <summary>Roda um trabalho longo acompanhando a temperatura. Se a leitura falhar, o trabalho segue igual.</summary>

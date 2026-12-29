@@ -25,6 +25,7 @@ By **PoolTroniCs**
 - Zera o disco inteiro, um por vez: some com dados, partições e a cópia da tabela no final do disco, e depois lê de volta pra conferir. Dá pra parar a qualquer momento e **continuar depois**, mesmo se faltar luz. O disco do Windows é sempre bloqueado, e é preciso digitar `APAGAR`.
 - Tem também um modo rápido, de segundos, que some com as partições e mede por amostra quanto dado antigo ainda ficou no disco.
 - Mostra velocidade e temperatura ao vivo nos trabalhos longos, com gráfico e alerta quando o disco esquenta demais. A temperatura também conta na nota.
+- Lembra do último zeramento completo: por 7 dias ele vale como teste da superfície, mesmo que o HD responda áreas vazias sem ler o prato.
 - Avisa com som quando a análise termina.
 
 ## Relatar um erro ou um veredito errado

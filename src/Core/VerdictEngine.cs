@@ -6,7 +6,13 @@ public static class VerdictEngine
     /// <summary>A partir daqui é quente demais. O NVMe informa o próprio limite.</summary>
     public static int HeatLimit(DiskKind kind, SmartData? s) => kind == DiskKind.Hdd ? 55 : s?.TemperatureLimit is >= 50 and <= 100 and var own ? own : 70;
 
-    public static Verdict Evaluate(SmartData? s, SurfaceResult? surface, DiskKind kind, CapacityResult? capacity = null, EraseResult? erase = null, ThermalResult? thermal = null)
+    /// <summary>Por quanto tempo um zeramento completo vale como teste da superfície.</summary>
+    public const int ProofDays = 7;
+
+    /// <param name="proven">Último zeramento completo que passou, se ainda serve de prova.</param>
+    /// <param name="when">Data da análise. Sem ela, vale agora.</param>
+    public static Verdict Evaluate(SmartData? s, SurfaceResult? surface, DiskKind kind, CapacityResult? capacity = null, EraseResult? erase = null, ThermalResult? thermal = null,
+        DateTime? proven = null, DateTime? when = null)
     {
         var reasons = new List<Reason>();
         var score = 100;
@@ -66,8 +72,17 @@ public static class VerdictEngine
         if (surface is { StoppedEarly: true, Bad: < 2 })
             Add(Level.Cuidado, 31, "Teste de superfície incompleto", "O disco respondeu devagar demais e o tempo acabou.");
 
-        if (surface is { Instant: > 0 } && surface.Instant * 10 > surface.Tested && erase is not { Passed: true, FullCheck: true })
-            Add(Level.Bom, 5, "Superfície testada só em parte", $"Em {surface.Instant} de {surface.Tested} pontos o HD respondeu sem ler o prato, porque a área está vazia. Pra testar de verdade, zere o disco com conferência completa.");
+        if (surface is { Instant: > 0 } && surface.Instant * 10 > surface.Tested)
+        {
+            var skipped = $"Em {surface.Instant} de {surface.Tested} pontos o HD respondeu sem ler o prato, porque a área está vazia.";
+            var age = (when ?? DateTime.Now) - proven;
+            if (age >= TimeSpan.Zero && age < TimeSpan.FromDays(ProofDays))
+                Add(Level.Bom, 0, "Superfície já provada no zeramento completo", $"{skipped} Não descontei nada, porque o completo de {proven:dd/MM/yyyy HH:mm} gravou o disco inteiro sem erro. Vale até {proven!.Value.AddDays(ProofDays):dd/MM/yyyy HH:mm}.");
+            else if (age >= TimeSpan.Zero)
+                Add(Level.Bom, 5, "Teste completo já ficou velho", $"{skipped} O último zeramento completo foi em {proven:dd/MM/yyyy}, há {(int)age.Value.TotalDays} dias. Pra recuperar os 5 pontos, faça outro completo.");
+            else
+                Add(Level.Bom, 5, "Superfície testada só em parte", $"{skipped} Pra testar de verdade, faça um zeramento completo.");
+        }
         if (thermal is not null && thermal.Max >= thermal.Limit)
         {
             var time = thermal.SecondsOver >= 60 ? $"uns {thermal.SecondsOver / 60:0} min" : "menos de 1 min";

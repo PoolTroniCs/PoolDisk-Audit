@@ -158,6 +158,30 @@ if (Array.IndexOf(args, "--vhd") is >= 0 and var at)
     Check("VHD: partição e letra sumiram", DiskDetector.Virtual(vhd.Number).Letters.Length == 0);
 }
 
+// Memória do zeramento completo
+Report Wiped(int day, bool quick, string raw = "0", bool passed = true)
+{
+    var r = Rep(raw, day); r.Surface = new() { Planned = 400, Tested = 400, Instant = quick ? 392 : 0 };
+    r.Erase = new() { Size = 1000, Erased = quick ? 10 : 1000, Quick = quick, Passed = passed }; return r;
+}
+Verdict Judged(Report r, params Report[] past) => VerdictEngine.Evaluate(r.Smart, r.Surface, DiskKind.Hdd, null, r.Erase, null, HistoryStore.Proven(past, r), r.When);
+var whole = Wiped(1, false);
+Check("Prova: rápido logo depois do completo não perde ponto", Judged(Wiped(2, true), whole) is { Score: 100 } v1 && v1.Reasons.Any(r => r.Title.Contains("já provada")));
+Check("Prova: vale até o 7º dia e depois volta o desconto", Judged(Wiped(7, true), whole).Score == 100 && Judged(Wiped(8, true), whole) is { Score: 95 } v2 && v2.Reasons.Any(r => r.Title.Contains("velho")));
+Check("Prova: sem completo, só rápido ou completo que falhou, desconta", Judged(Wiped(2, true)).Score == 95 && Judged(Wiped(3, true), Wiped(2, true)).Score == 95 && Judged(Wiped(2, true), Wiped(1, false, passed: false)).Score == 95);
+Check("Prova: outro completo renova o prazo", Judged(Wiped(12, true), whole, Wiped(9, false)).Score == 100);
+Check("Prova: defeito novo depois do completo cancela", HistoryStore.Proven([whole], Wiped(2, true, "3")) is null);
+Check("Prova: completo feito depois não vale pra análise antiga", HistoryStore.Proven([Wiped(5, false)], Wiped(2, true)) is null);
+if (Array.IndexOf(args, "--historico") is >= 0 and var from) // cópia do histórico de verdade
+{
+    var real = new HistoryStore(args[from + 1]);
+    foreach (var d in real.All()) { var list = real.Load(d.Key); foreach (var r in list) foreach (var later in new[] { 0, 1, 8 })
+    {
+        var shifted = r.When.AddDays(later); var p = HistoryStore.Proven(list.Where(x => x.When <= r.When), r);
+        Console.WriteLine($"REAL {r.When:dd/MM HH:mm} +{later}d: salvo {r.Verdict.Score}, agora {VerdictEngine.Evaluate(r.Smart, r.Surface, r.Disk.Kind, r.Capacity, r.Erase, r.Thermal, p, shifted).Score}");
+    } }
+}
+
 // Velocidade ao vivo: 100 MB/s por 60 s e depois 50 MB/s, com o mesmo tanto ainda por conferir
 Live last = null!; var meter = new Meter(l => last = l, "Zerando", 10_000_000_000, 0, 50, 10_000_000_000);
 long sent = 0; for (var sec = 1; sec <= 100; sec++) { sent += sec <= 60 ? 100_000_000 : 50_000_000; meter.Tick(sent, sec); }
