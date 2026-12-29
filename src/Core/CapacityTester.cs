@@ -22,7 +22,7 @@ public static class CapacityTester
 {
     private const int DiskFull = 112, MaxErrors = 5;
 
-    public static CapacityResult Run(IBlockStore store, Action<Live> report, CancellationToken ct, int checkEvery = 256)
+    public static CapacityResult Run(IBlockStore store, Action<Live> report, CancellationToken ct, int checkEvery = 256, HeatPause? rest = null)
     {
         var pattern = new byte[store.BlockSize];
         var read = new byte[store.BlockSize];
@@ -51,6 +51,7 @@ public static class CapacityTester
         var writing = new Meter(report, "Gravando", bytes, 0, 50, bytes);
         while (written < total && result.Errors < MaxErrors)
         {
+            if (rest is not null) writing.Skip(rest.Wait(ct));
             ct.ThrowIfCancellationRequested();
             Stamp(written);
             var error = store.Write(written, pattern);
@@ -74,6 +75,7 @@ public static class CapacityTester
         long good = 0;
         for (long i = 0; i < written && result.Errors < MaxErrors; i++)
         {
+            if (rest is not null) reading.Skip(rest.Wait(ct));
             ct.ThrowIfCancellationRequested();
             switch (Matches(i)) { case true: good++; break; case false: result.Wrong++; break; default: result.Errors++; break; }
             reading.Tick((i + 1) * store.BlockSize);
@@ -97,11 +99,11 @@ public static class CapacityTester
         return drive;
     }
 
-    public static CapacityResult RunOnDisk(DiskInfo disk, Action<Live> report, CancellationToken ct)
+    public static CapacityResult RunOnDisk(DiskInfo disk, Action<Live> report, CancellationToken ct, HeatPause? rest = null)
     {
         var drive = Check(disk);
         using var store = new FileStore(drive.Name, drive.AvailableFreeSpace - (64L << 20), ct);
-        return Run(store, report, ct);
+        return Run(store, report, ct, rest: rest);
     }
 
     /// <summary>Arquivos temporários de 1 GB que somem sozinhos ao fechar, mesmo se o app cair.</summary>

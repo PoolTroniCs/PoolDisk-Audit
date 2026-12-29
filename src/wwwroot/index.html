@@ -25,13 +25,13 @@
 <main>
   <p id="saved" role="status" hidden><span id="savedText"></span> <button id="openPdf" class="link">Abrir</button> <button id="showPdf" class="link">Mostrar na pasta</button></p>
   <section id="past" hidden>
-    <header class="top"><div><h2>Histórico</h2><p>Todos os discos já analisados neste PC</p></div><input id="search" type="search" placeholder="Buscar modelo ou serial" aria-label="Buscar modelo ou serial"></header>
+    <header class="top"><div><h2>Histórico</h2><p>Todos os discos já analisados neste PC</p></div><input id="search" type="search" placeholder="Buscar apelido, modelo ou serial" aria-label="Buscar apelido, modelo ou serial"></header>
     <div id="pastList"></div>
   </section>
   <section id="empty"><h2>Nenhum disco encontrado</h2><p>Ligue um HD ou SSD por SATA, M.2 ou USB. Ele aparece aqui sozinho.</p></section>
   <div id="view" hidden>
     <header class="top">
-      <div class="who"><span id="kind"></span><div><h2 id="name"></h2><p id="meta"></p></div></div>
+      <div class="who"><span id="kind"></span><div><h2 id="name"></h2><p id="meta"></p><button id="nick" class="link">Dar apelido</button></div></div>
       <div class="actions">
         <button id="go" class="primary">Analisar</button>
       </div>
@@ -53,6 +53,7 @@
         <p id="advice"></p>
         <div class="bar" id="bar"><i></i></div>
         <div id="live" hidden>
+          <div id="pause" role="alert" hidden><strong>PAUSADO: DISCO QUENTE DEMAIS</strong><span id="pauseText"></span><button id="pauseGo" class="ghost">Continuar agora</button></div>
           <div id="heat" hidden><b id="heatNow"></b><div><strong id="heatTitle"></strong><span id="heatText"></span></div><div id="heatGraph"></div></div>
           <dl id="liveStats"></dl>
           <canvas id="graph" width="1000" height="260" role="img" aria-label="Velocidade ao longo do disco"></canvas>
@@ -116,6 +117,14 @@
   <pre id="preview" tabindex="0"></pre>
   <p id="feedbackNote" class="warn" hidden></p>
   <div class="actions"><button id="feedbackNo" class="ghost">Cancelar</button><button id="feedbackCopy" class="ghost">Copiar texto</button><button id="feedbackYes" class="primary">Abrir no GitHub</button></div>
+</dialog>
+<dialog id="nickBox" aria-labelledby="nickTitle">
+  <h3 id="nickTitle">Apelido do disco</h3>
+  <p id="nickDisk"></p>
+  <label for="nickName">Como você quer chamar esse disco?</label>
+  <input id="nickName" type="text" maxlength="40" autocomplete="off" spellcheck="false" placeholder="Ex.: PS4 do João">
+  <p>Fica preso ao serial do disco: quando você conectar de novo, o nome aparece. Pra tirar, deixe em branco.</p>
+  <div class="actions"><button id="nickNo" class="ghost">Cancelar</button><button id="nickYes" class="primary">Salvar</button></div>
 </dialog>
 <dialog id="updateBox" aria-labelledby="updateTitle">
   <h3 id="updateTitle"></h3>

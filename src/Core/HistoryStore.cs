@@ -22,7 +22,8 @@ public sealed partial class HistoryStore(string folder)
     private readonly Lock _lock = new();
 
     /// <summary>Só vale o serial lido pelo SMART: sem SMART, o serial pode ser do adaptador e misturaria discos diferentes.</summary>
-    public static string? KeyOf(Report r) => string.IsNullOrWhiteSpace(r.Smart?.Serial) ? null : Clean($"{r.Smart.Model}_{r.Smart.Serial}");
+    public static string? KeyOf(Report r) => KeyOf(r.Smart?.Model, r.Smart?.Serial);
+    public static string? KeyOf(string? model, string? serial) => string.IsNullOrWhiteSpace(serial) ? null : Clean($"{model}_{serial}");
 
     public static string Clean(string text) => Unsafe().Replace(text.Trim(), "_");
 

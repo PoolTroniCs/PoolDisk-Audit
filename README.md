@@ -26,6 +26,8 @@ By **PoolTroniCs**
 - Tem também um modo rápido, de segundos, que some com as partições e mede por amostra quanto dado antigo ainda ficou no disco.
 - Mostra velocidade e temperatura ao vivo nos trabalhos longos, com gráfico e alerta quando o disco esquenta demais. A temperatura também conta na nota.
 - Lembra do último zeramento completo: por 7 dias ele vale como teste da superfície, mesmo que o HD responda áreas vazias sem ler o prato.
+- Pausa sozinho se o disco chegar numa temperatura perigosa ao zerar ou no teste de capacidade, espera esfriar e continua.
+- Guarda um apelido por disco, preso ao serial dele, e mostra de novo quando você conecta.
 - Avisa com som quando a análise termina.
 - Avisa quando sai versão nova e atualiza com um clique. Confere o arquivo antes de trocar e volta pra versão anterior se a nova não abrir.
 

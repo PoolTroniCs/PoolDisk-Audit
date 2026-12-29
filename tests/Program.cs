@@ -203,6 +203,35 @@ if (Array.IndexOf(args, "--historico") is >= 0 and var from) // cópia do histó
     } }
 }
 
+// Pausa por calor
+var turns = new List<bool>(); var rest = new HeatPause(55, turns.Add);
+rest.See(59); var early = rest.Wait(default); rest.See(60);
+var held = Task.Run(() => rest.Wait(default)); await Task.Delay(120); rest.See(55); rest.See(51); rest.See(null); await Task.Delay(120); var stillHeld = !held.IsCompleted; rest.See(50);
+Check("Pausa: para em 60, ignora 51 e leitura perdida, volta em 50", early == 0 && stillHeld && await held >= .2 && rest is { Pauses: 1, Seconds: >= .2 } && turns is [true, false]);
+rest.See(61); rest.Force(); rest.See(62); var forced = rest.Wait(default) == 0; rest.See(49); rest.See(60);
+Check("Pausa: mandar continuar vale até esfriar, depois protege de novo", forced && rest.Pauses == 3);
+using (var quit = new CancellationTokenSource(80)) Check("Pausa: Parar funciona durante a pausa", rest.Wait(quit.Token) is > 0 and < 2);
+{
+    var hotDisk = new MemoryDisk(400 << 20, -1, false); HeatPause? mid = null; EraseState? kept = null; var savedAt = 0L; int[] seq = [61, 58, 50]; var step = 0;
+    mid = new HeatPause(55, on => { });
+    hotDisk = new MemoryDisk(400 << 20, -1, false) { OnWrite = n => { if (n == 40) { mid.See(seq[0]); _ = Task.Run(async () => { await Task.Delay(400); savedAt = kept?.Done ?? 0; step = hotDiskWrites(); mid.See(seq[1]); await Task.Delay(100); if (hotDiskWrites() == step) step = -1; mid.See(seq[2]); }); } } };
+    int hotDiskWrites() => hotDisk.Writes;
+    var cooled = Eraser.Run(hotDisk, true, _ => { }, default, null, s => kept = s, mid);
+    Check("Pausa: zeramento para, guarda o ponto, não grava quente e termina certo", cooled is { Passed: true } && step == -1 && savedAt == 32L * (4 << 20) && mid.Pauses == 1 && !hotDisk.Data.AsSpan().ContainsAnyExcept((byte)0));
+    Check("Pausa: tempo parado não derruba a velocidade média", cooled.WriteMbps > 400 / Math.Max(.001, mid.Seconds) * 1.05);
+}
+Check("Pausa: o motivo aparece no resultado", VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd, null, null, new ThermalResult { Min = 35, Max = 61, Limit = 55, Pauses = 2 }).Reasons.Any(r => r.Text.Contains("pausou 2 vezes")));
+
+// Apelido
+var nickFile = Path.Combine(Path.GetTempPath(), "PoolDiskApelido-" + Guid.NewGuid().ToString("N"), "apelidos.json"); var nicks = new NickStore(nickFile);
+nicks.Set("A", "  PS4  do\nJoão  "); nicks.Set("B", new string('x', 99)); nicks.Set("C", "sai"); nicks.Set("C", " ");
+Check("Apelido: salva limpo, corta, apaga e volta depois de reabrir", new NickStore(nickFile).All() is { Count: 2 } saved2 && saved2["A"] == "PS4 do João" && saved2["B"].Length == 40);
+File.WriteAllText(nickFile, "{quebrado"); var broken2 = new NickStore(nickFile);
+Check("Apelido: arquivo danificado é guardado, não apagado", broken2.All().Count == 0 && Directory.GetFiles(Path.GetDirectoryName(nickFile)!, "*.danificado").Length == 1); Directory.Delete(Path.GetDirectoryName(nickFile)!, true);
+string Ident(string protocol, string serial) => $$"""{"device":{"protocol":"{{protocol}}"},"model_name":"WD 10","serial_number":"{{serial}}"}""";
+Check("Apelido: não confia no serial do adaptador USB", SmartReader.ParseIdentity(Ident("SCSI", "123")) is null && SmartReader.ParseIdentity(Ident("ATA", "")) is null && SmartReader.ParseIdentity("x") is null);
+Check("Apelido: mesma chave da análise", SmartReader.ParseIdentity(Ident("ATA", "S-1")) == HistoryStore.KeyOf(new Report { Disk = r1.Disk, Verdict = r1.Verdict, Smart = new() { Model = "WD 10", Serial = "S-1" } }));
+
 // Atualização
 string Rel(string tag, string? digest = null, string? url = null, string? file = null) => $$"""{"tag_name":"{{tag}}","body":"novidade","assets":[{"name":"{{file ?? $"PoolDiskAudit-{tag.TrimStart('v')}.zip"}}","size":10,"digest":"{{digest ?? "sha256:" + new string('a', 64)}}","browser_download_url":"{{url ?? Updater.Downloads + "v/x.zip"}}"}]}""";
 var v070 = new Version(0, 7, 0);

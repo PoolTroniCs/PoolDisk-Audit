@@ -27,6 +27,10 @@ internal sealed class MainForm : Form
     private readonly ConcurrentDictionary<string, Report> _reports = new();
     private readonly HistoryStore _history = new(Path.Combine(DataFolder, "Historico"));
     private readonly EraseStore _erases = new(Path.Combine(DataFolder, "Zeramentos"));
+    private readonly NickStore _nicks = new(Path.Combine(DataFolder, "apelidos.json"));
+    private readonly ConcurrentDictionary<string, string> _keys = new(); // disco conectado -> serial do SMART, vazio se não deu pra ler
+    private readonly ConcurrentDictionary<string, HeatPause> _rests = new();
+    private readonly SemaphoreSlim _identifying = new(1, 1);
     private CoreWebView2Environment? _env;
     private string? _lastPdf, _lastError;
 
@@ -119,6 +123,19 @@ internal sealed class MainForm : Form
             case "checkUpdate": await CheckUpdateAsync(true); break;
             case "update": await UpdateAsync(); break;
             case "refresh": await SendDisksAsync(); break;
+            case "heatGo" when id is not null: if (_rests.TryGetValue(id, out var rest)) rest.Force(); break;
+            case "nick":
+                try
+                {
+                    var nickKey = id is null ? doc.RootElement.GetProperty("key").GetString() : KeyOf(id);
+                    if (string.IsNullOrEmpty(nickKey)) throw new AppException("Não consegui ler o serial desse disco, então não tenho como lembrar o apelido dele.");
+                    _nicks.Set(nickKey, doc.RootElement.GetProperty("name").GetString());
+                    SendNicks();
+                    if (id is null) await SendHistoryAsync();
+                }
+                catch (AppException e) { Send(new { type = "error", message = e.Message }); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Send(new { type = "error", message = "Não consegui salvar o apelido: " + e.Message }); }
+                break;
             case "cancel" when id is not null: if (_running.TryGetValue(id, out var c)) c.Cancel(); break;
             case "analyze" when id is not null:
                 await RunAsync(id, async ct =>
@@ -126,6 +143,8 @@ internal sealed class MainForm : Form
                     var report = await Analyzer.RunAsync(id, Send, ct);
                     Judge(report, null);
                     _reports[id] = report;
+                    _keys[id] = HistoryStore.KeyOf(report) ?? "";
+                    SendNicks();
                     if (HistoryStore.KeyOf(report) is null) report.Notes.Add("Sem o serial do SMART, essa análise não entra no histórico. O PDF funciona normal.");
                     SaveAndSend(id, report);
                     SendResume(id, report);
@@ -137,19 +156,19 @@ internal sealed class MainForm : Form
                     if (!_reports.TryGetValue(id, out var report)) throw new AppException("Analise o disco antes de testar a gravação.");
                     if (report.Verdict.Level == Level.Ruim) throw new AppException("Não vou gravar num disco em vermelho: isso pode terminar de matar ele.");
                     var disk = DiskDetector.Require(id);
-                    (report.WriteMbps, var heat) = await WatchedAsync(id, disk, report, "writeProgress", tick => DiskTester.WriteSpeed(disk, tick, ct));
+                    (report.WriteMbps, var heat) = await WatchedAsync(id, disk, report, "writeProgress", (tick, _) => DiskTester.WriteSpeed(disk, tick, ct), false);
                     Judge(report, heat);
                     SaveAndSend(id, report);
                 });
                 break;
-            case "history": Send(new { type = "history", disks = await Task.Run(_history.All) }); break;
+            case "history": await SendHistoryAsync(); break;
             case "capacity" when id is not null:
                 await RunAsync(id, async ct =>
                 {
                     if (!_reports.TryGetValue(id, out var report)) throw new AppException("Analise o disco antes de testar a capacidade.");
                     if (report.Verdict.Level == Level.Ruim) throw new AppException("Não vou gravar num disco em vermelho: isso pode terminar de matar ele.");
                     var disk = DiskDetector.Require(id);
-                    (report.Capacity, var heat) = await WatchedAsync(id, disk, report, "writeProgress", tick => CapacityTester.RunOnDisk(disk, tick, ct));
+                    (report.Capacity, var heat) = await WatchedAsync(id, disk, report, "writeProgress", (tick, rest) => CapacityTester.RunOnDisk(disk, tick, ct, rest), true);
                     Judge(report, heat);
                     SaveAndSend(id, report);
                 });
@@ -171,7 +190,7 @@ internal sealed class MainForm : Form
                         try { _erases.Save(key, s); canResume = true; }
                         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { canResume = false; } // o zeramento segue igual
                     };
-                    var (erase, heat) = await WatchedAsync(id, disk, before, "eraseProgress", tick => Eraser.RunOnDisk(disk, confirmed, full, tick, ct, mode, state, save));
+                    var (erase, heat) = await WatchedAsync(id, disk, before, "eraseProgress", (tick, rest) => Eraser.RunOnDisk(disk, confirmed, full, tick, ct, mode, state, save, rest), mode != EraseMode.Rapido);
                     if (erase is { Stopped: true, Quick: true })
                         throw new AppException(mode == EraseMode.Rapido ? "Você parou o modo rápido. A tabela de partições já foi apagada, e isso não volta."
                             : "Você parou no estágio 1. A tabela de partições já foi apagada, e isso não volta. O disco inteiro ainda não foi zerado: comece o completo de novo.");
@@ -314,9 +333,13 @@ internal sealed class MainForm : Form
     }
 
     /// <summary>Roda um trabalho longo acompanhando a temperatura. Se a leitura falhar, o trabalho segue igual.</summary>
-    private async Task<(T, ThermalResult?)> WatchedAsync<T>(string id, DiskInfo disk, Report last, string type, Func<Action<Live>, T> work)
+    private async Task<(T, ThermalResult?)> WatchedAsync<T>(string id, DiskInfo disk, Report last, string type, Func<Action<Live>, HeatPause?, T> work, bool canPause)
     {
-        var watch = new ThermalWatch(VerdictEngine.HeatLimit(last.Disk.Kind, last.Smart), heat => Send(new { type = "temp", id, heat }));
+        var limit = VerdictEngine.HeatLimit(last.Disk.Kind, last.Smart);
+        HeatPause? rest = null;
+        rest = canPause ? new HeatPause(limit, on => Send(new { type = "pause", id, on, pauseAt = rest!.PauseAt, resumeAt = rest.ResumeAt })) : null;
+        if (rest is not null) _rests[id] = rest;
+        var watch = new ThermalWatch(limit, heat => { Send(new { type = "temp", id, heat }); rest?.See(heat.C); });
         var readable = last.Smart?.Temperature is not null;
         if (!readable) Send(new { type = "temp", id, heat = new Heat(null, 0, 0, HeatLevel.Normal, false, []) });
         try
@@ -326,10 +349,12 @@ internal sealed class MainForm : Form
                 // Só começa depois que o disco já está trabalhando, pra não atrapalhar o preparo.
                 if (readable) watch.Start(ct => SmartReader.TemperatureAsync(disk.Number, last.Smart!.Adapter, ct), TimeSpan.FromSeconds(30));
                 Send(new { type, id, live.Pct, live });
-            }), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-            return (result, await watch.StopAsync());
+            }, rest), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            var heated = await watch.StopAsync();
+            if (heated is not null && rest is not null) (heated.Pauses, heated.PausedSeconds) = (rest.Pauses, rest.Seconds);
+            return (result, heated);
         }
-        finally { await watch.StopAsync(); }
+        finally { _rests.TryRemove(id, out _); await watch.StopAsync(); }
     }
 
     /// <summary>Guarda no histórico e manda pra tela já com a comparação. Se não der pra salvar, o resultado aparece do mesmo jeito.</summary>
@@ -364,7 +389,8 @@ internal sealed class MainForm : Form
             }
             if (report is null || _env is null) throw new AppException("Não achei essa análise pra gerar o PDF.");
             var (changes, rows) = Past(report);
-            _lastPdf = await PdfReport.SaveAsync(_env, Handle, Host, WebFolder, Path.Combine(DataFolder, "Relatorios"), report, changes, rows, Application.ProductVersion, label);
+            _lastPdf = await PdfReport.SaveAsync(_env, Handle, Host, WebFolder, Path.Combine(DataFolder, "Relatorios"), report, changes, rows, Application.ProductVersion, label,
+                HistoryStore.KeyOf(report) is { } nickOf ? _nicks.All().GetValueOrDefault(nickOf) : null);
             Send(new { type = "pdf", path = _lastPdf });
         }
         catch (AppException e) { Send(new { type = "pdf", error = e.Message }); }
@@ -396,7 +422,47 @@ internal sealed class MainForm : Form
         Send(new { type = "error", id, unexpected = true, message = "Deu um erro inesperado: " + e.Message });
     }
 
-    private async Task SendDisksAsync() => Send(new { type = "disks", disks = await Task.Run(DiskDetector.List) });
+    private async Task SendDisksAsync()
+    {
+        var disks = await Task.Run(DiskDetector.List);
+        foreach (var gone in _keys.Keys.Except(disks.Select(d => d.Id)).ToList()) _keys.TryRemove(gone, out _); // no mesmo adaptador pode entrar outro disco
+        Send(new { type = "disks", disks });
+        SendNicks();
+        _ = Task.Run(() => IdentifyAsync(disks));
+    }
+
+    private string? KeyOf(string id) => _keys.TryGetValue(id, out var key) ? key : _reports.TryGetValue(id, out var r) ? HistoryStore.KeyOf(r) : null;
+
+    private void SendNicks()
+    {
+        try
+        {
+            var all = _nicks.All();
+            Send(new { type = "nicks", nicks = _keys.Where(k => all.ContainsKey(k.Value)).ToDictionary(k => k.Key, k => all[k.Value]) });
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // sem apelido, o app segue igual
+    }
+
+    private async Task SendHistoryAsync() => Send(new { type = "history", disks = await Task.Run(_history.All), nicks = _nicks.All() });
+
+    /// <summary>Reconhece os discos com apelido assim que são ligados. Sem nenhum apelido salvo, nem consulta os discos.</summary>
+    private async Task IdentifyAsync(List<DiskInfo> disks)
+    {
+        await _identifying.WaitAsync();
+        try
+        {
+            if (_nicks.All().Count == 0) return;
+            foreach (var disk in disks)
+            {
+                if (_keys.ContainsKey(disk.Id) || _running.ContainsKey(disk.Id)) continue;
+                var key = await SmartReader.IdentityAsync(disk, CancellationToken.None) ?? "";
+                if (DiskDetector.List().Any(d => d.Id == disk.Id)) _keys.TryAdd(disk.Id, key); // pode ter saído no meio
+            }
+            SendNicks();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception or AppException) { }
+        finally { _identifying.Release(); }
+    }
 
     private void Send(object message)
     {

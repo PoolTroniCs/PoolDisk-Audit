@@ -2,7 +2,7 @@
 const host = window.chrome?.webview;
 const post = m => host ? host.postMessage(m) : window.demo?.(m);
 const state = new Map(); // id do disco -> situação na tela
-let disks = [], current = null, admin = true, viewing = false, past = [];
+let disks = [], current = null, admin = true, viewing = false, past = [], pastNicks = {};
 
 const colors = { ok: '#19e3ff', slow: '#ffc02e', bad: '#ff4766', wipe: '#8a5cff' };
 const of = id => { if (!state.has(id)) state.set(id, { busy: null, pct: 0, stage: '', cells: [], total: 400, report: null, changes: [], rows: [], message: '' }); return state.get(id); };
@@ -17,7 +17,8 @@ function receive(m) {
     if (target && !disks.some(d => d.id === target)) { target = null; closeErase(); } // tiraram o disco com a janela aberta
     drawList(); drawView(); return;
   }
-  if (m.type === 'history') { past = m.disks; drawPast(); return; }
+  if (m.type === 'history') { past = m.disks; pastNicks = m.nicks ?? {}; drawPast(); return; }
+  if (m.type === 'nicks') { for (const d of disks) of(d.id).nick = m.nicks[d.id] ?? ''; drawList(); drawView(); return; }
   if (m.type === 'pdf') {
     $('saved').className = m.error ? 'fail' : ''; $('savedText').textContent = m.error ?? 'PDF salvo em ' + m.path;
     $('openPdf').hidden = $('showPdf').hidden = !!m.error; return;
@@ -46,13 +47,18 @@ function receive(m) {
     case 'temp':
       if (!s.busy) return;
       s.heat = m.heat; if (m.heat.alarm) chime('calor');
-      updateItem(m.id); if (m.id === current && s.live) drawHeat(s); return;
+      updateItem(m.id); if (m.id === current && s.live) { drawHeat(s); drawPause(s); } return;
+    case 'pause':
+      if (!s.busy) return;
+      s.pause = m.on ? m : null; if (!m.on) chime('desconhecido');
+      updateItem(m.id); if (m.id === current && s.live) { drawLive(s); drawHeat(s); } return;
     case 'resume': s.resume = m.resume; break;
     case 'result': s.fresh = s.busy !== 'write'; if (s.fresh) chime(m.report.verdict.level); Object.assign(s, { report: m.report, changes: m.changes, rows: m.rows, message: m.warning ?? '', busy: null });
       if (viewing) post({ cmd: 'history' }); break;
     case 'canceled': s.busy = null; s.failed = false; s.message = 'Você parou o teste.'; break;
     case 'error': s.busy = null; s.message = m.message; s.failed = !!m.unexpected; break;
   }
+  if (!s.busy || m.type === 'progress') s.pause = null;
   updateItem(m.id);
   if (m.id !== current) return;
   if (m.type === 'surface' || m.type === 'writeProgress' || m.type === 'eraseProgress') drawProgress(s); else drawView();
@@ -61,7 +67,7 @@ function receive(m) {
 function analyze(id) {
   const s = of(id);
   if (s.busy) return;
-  Object.assign(s, { busy: 'analyze', heat: null, pct: 0, live: null, stage: 'Preparando', cells: [], report: null, message: '' });
+  Object.assign(s, { busy: 'analyze', heat: null, pause: null, pct: 0, live: null, stage: 'Preparando', cells: [], report: null, message: '' });
   updateItem(id); if (id === current) drawView();
   post({ cmd: 'analyze', id });
 }
@@ -89,7 +95,7 @@ function drawList() {
   $('disks').replaceChildren(...disks.map(d => {
     const b = el('button', null, 'disk'); b.dataset.id = d.id;
     const info = [size(d.size), d.bus, d.letters.map(l => l + ':').join(' '), d.isSystem ? 'Windows' : ''].filter(Boolean).join(' · ');
-    const text = el('div'); text.append(el('strong', d.model), el('span', info, 'info')); b.append(kindBadge(d), text, el('i'));
+    const text = el('div'); text.append(el('strong', of(d.id).nick || d.model), el('span', (of(d.id).nick ? d.model + ' · ' : '') + info, 'info')); b.append(kindBadge(d), text, el('i'));
     b.onclick = () => { current = d.id; showPast(false); for (const x of disks) updateItem(x.id); drawView(); };
     return b;
   }));
@@ -104,7 +110,7 @@ function updateItem(id) {
   b.className = 'disk ' + (s.busy ? 'busy' : s.report ? tones[s.report.verdict.level] : '');
   b.setAttribute('aria-current', id === current && !viewing);
   const info = b.querySelector('.info'); info.querySelector('b')?.remove(); // temperatura na lista, mesmo olhando outro disco
-  if (s.busy && s.heat?.c) info.append(el('b', ` · ${s.heat.c} °C`, s.heat.level));
+  if (s.busy && s.heat?.c) info.append(el('b', ` · ${s.pause ? 'pausado, ' : ''}${s.heat.c}\u00a0°C`, s.heat.level));
   b.lastChild.style.transform = `scaleX(${s.busy ? s.pct / 100 : 0})`;
 }
 
@@ -122,7 +128,8 @@ const speedText = n => nf(n, n < 10 ? 1 : 0);
 function drawLive(s) {
   const l = s.live;
   $('stageName').textContent = s.stage;
-  $('headline').replaceChildren(speedText(l.mbps), el('small', 'MB/s'));
+  drawPause(s);
+  if (s.pause) $('headline').textContent = 'Pausado'; else $('headline').replaceChildren(speedText(l.mbps), el('small', 'MB/s'));
   $('bar').firstElementChild.style.transform = `scaleX(${s.pct / 100})`;
   $('liveStats').replaceChildren(...[
     ['Progresso', nf(Math.floor(s.pct * 10) / 10, 1) + '%'], ['Média', speedText(l.average) + ' MB/s'], ['Falta', span(l.secondsLeft)],
@@ -142,19 +149,25 @@ function drawLive(s) {
   c.beginPath(); c.arc(Math.min(W - 9, Math.max(9, x)), y(v), 9, 0, 7); c.fillStyle = '#eef4ff'; c.fill();
 }
 
+function drawPause(s) {
+  const p = s.pause, c = s.heat?.c; $('pause').hidden = !p; $('verdict').classList.toggle('paused', !!p); if (!p) return;
+  $('pauseText').textContent = c == null ? 'Perdi a leitura da temperatura. Confira se o disco esfriou e clique em continuar.'
+    : `Está com ${c} °C. Quando baixar pra ${p.resumeAt} °C, continuo sozinho de onde parei. Coloque um ventilador soprando no disco.`;
+}
+$('pauseGo').onclick = () => post({ cmd: 'heatGo', id: current });
 function drawHeat(s) {
   const h = s.heat, box = $('heat'); box.hidden = !h; if (!h) return;
   box.className = h.c == null ? 'off' : h.level;
   $('heatNow').textContent = h.c == null ? '– °C' : h.c + ' °C';
   $('heatTitle').textContent = h.c == null ? 'Sem leitura de temperatura' : { normal: 'Temperatura normal', quente: 'Quente demais', critico: 'Perigo: muito quente' }[h.level];
-  $('heatText').textContent = h.c == null ? 'O disco ou o adaptador não está informando.' : { normal: `Máxima até agora: ${h.max} °C`, quente: 'Coloque um ventilador soprando no disco.', critico: 'Ventile agora ou clique em Parar e deixe esfriar.' }[h.level];
+  $('heatText').textContent = s.pause && h.c != null ? 'Parado, esfriando.' : h.c == null ? 'O disco ou o adaptador não está informando.' : { normal: `Máxima até agora: ${h.max} °C`, quente: 'Coloque um ventilador soprando no disco.', critico: 'Ventile agora ou clique em Parar e deixe esfriar.' }[h.level];
   $('heatGraph').replaceChildren(...(h.points.length ? [heatChart(h.points, h.limit, 'Agora')] : []));
 }
 
 function drawProgress(s) {
   const live = !!s.live;
   if (live && $('live').hidden) drawHeat(s);
-  $('live').hidden = !live; $('verdict').classList.toggle('live', live);
+  $('live').hidden = !live; $('verdict').classList.toggle('live', live); if (!live) $('verdict').classList.remove('paused');
   if (live) { drawLive(s); return; }
   $('stageName').textContent = s.stage;
   $('headline').textContent = Math.round(s.pct) + '%';
@@ -170,8 +183,10 @@ function drawView() {
   if (!d || viewing) return;
   const s = of(d.id), r = s.report, v = r?.verdict;
   $('kind').replaceChildren(kindBadge(d));
-  $('name').textContent = r?.smart?.model ?? d.model;
-  $('meta').textContent = [size(d.size), d.bus, 'serial ' + (r?.smart?.serial ?? (d.serial || 'não informado'))].join(' · ');
+  $('name').textContent = s.nick || (r?.smart?.model ?? d.model);
+  $('nick').textContent = s.nick ? 'Trocar apelido' : 'Dar apelido'; $('nick').disabled = !s.nick && !r?.smart?.serial;
+  $('nick').title = !$('nick').disabled ? '' : r ? 'Não consegui ler o serial desse disco, então não dá pra lembrar o apelido' : 'Analise o disco primeiro, pra eu ler o serial dele';
+  $('meta').textContent = [s.nick && (r?.smart?.model ?? d.model), size(d.size), d.bus, 'serial ' + (r?.smart?.serial ?? (d.serial || 'não informado'))].filter(Boolean).join(' · ');
   $('go').textContent = s.busy ? 'Parar' : r ? 'Analisar de novo' : 'Analisar';
   $('go').classList.toggle('stop', !!s.busy);
   $('pdf').disabled = !!s.busy || !r;
@@ -234,10 +249,12 @@ function historyTable(rows, key) {
 
 function drawPast() {
   const q = $('search').value.trim().toLowerCase();
-  const list = past.filter(d => (d.model + ' ' + d.serial).toLowerCase().includes(q));
+  const list = past.filter(d => ((pastNicks[d.key] ?? '') + ' ' + d.model + ' ' + d.serial).toLowerCase().includes(q));
   $('pastList').replaceChildren(...(list.length ? list.map(d => {
-    const e = el('section', null, 'past'); e.append(el('h4', d.model), el('p', `${size(d.size)} · serial ${d.serial}`), historyTable(d.rows, d.key)); return e;
-  }) : [el('p', past.length ? 'Nenhum disco com esse modelo ou serial.' : 'Nada por aqui ainda. Analise um disco e ele entra no histórico.')]));
+    const e = el('section', null, 'past'); const nick = pastNicks[d.key], b = el('button', nick ? 'Trocar apelido' : 'Dar apelido', 'link'), p = el('p', `${nick ? d.model + ' · ' : ''}${size(d.size)} · serial ${d.serial} `);
+    b.onclick = () => openNick({ key: d.key }, nick, `${d.model}, serial ${d.serial}`); p.append(b);
+    e.append(el('h4', nick || d.model), p, historyTable(d.rows, d.key)); return e;
+  }) : [el('p', past.length ? 'Nenhum disco com esse apelido, modelo ou serial.' : 'Nada por aqui ainda. Analise um disco e ele entra no histórico.')]));
 }
 
 /* Relato: a prévia mostra exatamente o texto que vai pro GitHub */
@@ -296,7 +313,7 @@ function frame(now) {
   const d = disks.find(x => x.id === current); if (!d || viewing || document.hidden) return;
   const s = of(d.id), t = still.matches ? 0 : now / 1000, hdd = (s.report?.disk.kind ?? d.kind) === 'hdd';
   const v = s.report && !s.busy ? s.report.verdict.level : null;
-  const tone = { bom: '#2bff9e', cuidado: '#ffc02e', ruim: '#ff4766', desconhecido: '#93a1c4' }[v] ?? '#19e3ff';
+  const tone = { bom: '#2bff9e', cuidado: '#ffc02e', ruim: '#ff4766', desconhecido: '#93a1c4' }[s.busy && s.pause ? 'cuidado' : v] ?? '#19e3ff';
   g.clearRect(0, 0, 840, 840); g.save(); g.translate(420, 420);
   hdd ? platter(s, t, now, tone) : chip(s, t, now, tone);
   g.restore();
@@ -309,7 +326,7 @@ function paint(c, now, idle) {
 }
 function platter(s, t, now, tone) {
   const rings = 8, per = Math.ceil(s.total / rings), step = Math.PI * 2 / per;
-  g.save(); g.rotate(t * (s.busy ? .9 : .12));
+  g.save(); g.rotate(t * (s.pause ? 0 : s.busy ? .9 : .12));
   for (let i = 0; i < s.total; i++) {
     const r = 372 - Math.floor(i / per) * 31, a = (i % per) * step;
     paint(s.cells[i], now, '#18213a');
@@ -346,7 +363,7 @@ function chip(s, t, now, tone) {
   g.globalAlpha = 1; s.busy ? percent(s, tone) : pulse(t, tone, 70);
 }
 function percent(s, tone) { // no meio do desenho: o que está rodando e quanto já foi
-  const name = s.live ? { Zerando: 'ZERANDO', Conferindo: 'CONFERINDO', Gravando: 'GRAVANDO' }[s.live.stage] ?? 'GRAVAÇÃO' : { write: 'GRAVAÇÃO', capacity: 'PREPARANDO', erase: s.pct ? 'ANALISANDO' : 'PREPARANDO' }[s.busy] ?? 'ANALISANDO';
+  const name = s.pause ? 'PAUSADO' : s.live ? { Zerando: 'ZERANDO', Conferindo: 'CONFERINDO', Gravando: 'GRAVANDO' }[s.live.stage] ?? 'GRAVAÇÃO' : { write: 'GRAVAÇÃO', capacity: 'PREPARANDO', erase: s.pct ? 'ANALISANDO' : 'PREPARANDO' }[s.busy] ?? 'ANALISANDO';
   g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = tone; g.shadowBlur = 18; g.fillStyle = '#ffffff';
   g.font = '700 82px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(Math.floor(s.pct) + '%', 0, 24);
   g.shadowBlur = 0; g.fillStyle = tone; g.font = '600 25px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(name, 0, 62);
@@ -360,7 +377,7 @@ function pulse(t, tone, w) {
 }
 
 $('go').onclick = () => of(current).busy ? post({ cmd: 'cancel', id: current }) : analyze(current);
-$('write').onclick = () => { const s = of(current); Object.assign(s, { busy: 'write', heat: null, pct: 0, live: null, stage: 'Testando a gravação', message: '' }); updateItem(current); drawView(); post({ cmd: 'write', id: current }); };
+$('write').onclick = () => { const s = of(current); Object.assign(s, { busy: 'write', heat: null, pause: null, pct: 0, live: null, stage: 'Testando a gravação', message: '' }); updateItem(current); drawView(); post({ cmd: 'write', id: current }); };
 $('all').onclick = () => disks.forEach(d => analyze(d.id));
 $('pdf').onclick = () => savePdf({ id: current });
 $('label').onclick = () => savePdf({ id: current }, 'label');
@@ -368,13 +385,13 @@ $('capacity').onclick = () => { $('capacityName').textContent = $('name').textCo
 $('capacityNo').onclick = () => $('capacityBox').close();
 $('capacityYes').onclick = () => {
   $('capacityBox').close();
-  Object.assign(of(current), { busy: 'capacity', heat: null, pct: 0, live: null, stage: 'Preparando o teste de capacidade', message: '' });
+  Object.assign(of(current), { busy: 'capacity', heat: null, pause: null, pct: 0, live: null, stage: 'Preparando o teste de capacidade', message: '' });
   updateItem(current); drawView(); post({ cmd: 'capacity', id: current });
 };
 $('erase').onclick = () => {
   target = current;
   const d = disks.find(x => x.id === target), r = of(target).report;
-  const rows = [['Tipo', kindBadge(d)], ['Modelo', r.smart?.model ?? d.model], ['Serial', r.smart?.serial ?? (d.serial || 'não informado')], ['Tamanho', size(d.size)], ['Letras', d.letters.map(l => l + ':').join(' ') || 'nenhuma']];
+  const rows = [['Tipo', kindBadge(d)], ...(of(target).nick ? [['Apelido', of(target).nick]] : []), ['Modelo', r.smart?.model ?? d.model], ['Serial', r.smart?.serial ?? (d.serial || 'não informado')], ['Tamanho', size(d.size)], ['Letras', d.letters.map(l => l + ':').join(' ') || 'nenhuma']];
   $('eraseDisk').replaceChildren(...rows.map(([k, x]) => { const e = el('div'), v = el('dd'); v.append(x); e.append(el('dt', k), v); return e; }));
   const p = of(target).resume;
   $('modeResume').hidden = !p; $('eraseNoResume').hidden = !!r.smart?.serial;
@@ -405,7 +422,7 @@ function askSure() {
   const name = sure ? { hdd: 'HDD', ssd: 'SSD', nvme: 'NVMe' }[kind] ?? 'disco' : 'disco';
   $('sureTitle').textContent = `Tem certeza que quer apagar este ${name}?`;
   $('sureKind').replaceChildren(kindBadge(d));
-  $('sureName').textContent = r.smart?.model ?? d.model;
+  $('sureName').textContent = (of(target).nick ? of(target).nick + ' · ' : '') + (r.smart?.model ?? d.model);
   $('sureInfo').textContent = [size(d.size), 'serial ' + (r.smart?.serial ?? (d.serial || 'não informado')), d.letters.length ? 'letra ' + d.letters.map(l => l + ':').join(' ') : 'sem letra'].join(' · ');
   $('sureText').textContent = eraseMode() === 'rapido' ? 'As partições somem e não voltam.' : 'Tudo que está nele será apagado e não volta.';
   const yes = $('sureYes'); let left = 2;
@@ -422,9 +439,17 @@ function startErase() {
   const id = target, s = of(id);
   closeErase();
   if (!disks.some(d => d.id === id) || s.busy) return;
-  Object.assign(s, { busy: 'erase', heat: null, pct: 0, live: null, stage: 'Preparando o disco', message: '', cells: [], failed: false });
+  Object.assign(s, { busy: 'erase', heat: null, pause: null, pct: 0, live: null, stage: 'Preparando o disco', message: '', cells: [], failed: false });
   updateItem(id); drawView(); post({ cmd: 'erase', id, confirmed: true, mode: eraseMode(), full: $('eraseFull').checked });
 }
+// Apelido
+let nicking = null;
+function openNick(where, name, about) { nicking = where; $('nickName').value = name ?? ''; $('nickDisk').textContent = about; $('nickBox').showModal(); $('nickName').select(); }
+$('nick').onclick = () => { const d = disks.find(x => x.id === current), r = of(current).report; openNick({ id: current }, of(current).nick, `${r?.smart?.model ?? d.model}, serial ${r?.smart?.serial ?? (d.serial || 'não informado')}`); };
+const saveNick = () => { $('nickBox').close(); post({ cmd: 'nick', ...nicking, name: $('nickName').value }); };
+$('nickYes').onclick = saveNick; $('nickNo').onclick = () => $('nickBox').close();
+$('nickName').onkeydown = e => { if (e.key === 'Enter') saveNick(); };
+
 // Atualização do app
 let next = null;
 function onUpdate(m) {

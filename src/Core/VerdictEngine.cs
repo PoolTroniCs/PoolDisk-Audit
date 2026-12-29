@@ -86,9 +86,10 @@ public static class VerdictEngine
         if (thermal is not null && thermal.Max >= thermal.Limit)
         {
             var time = thermal.SecondsOver >= 60 ? $"uns {thermal.SecondsOver / 60:0} min" : "menos de 1 min";
+            var paused = thermal.Pauses > 0 ? $" O app pausou {(thermal.Pauses == 1 ? "1 vez" : thermal.Pauses + " vezes")} pra ele esfriar." : "";
             // Um pico curto não rebaixa o disco: pode ser só falta de ventilação na bancada.
             if (thermal.Max >= thermal.Limit + ThermalWatch.CriticalMargin || thermal.SecondsOver >= 300)
-                Add(Level.Cuidado, 31, $"Esquentou demais trabalhando: {thermal.Max} °C", $"Ficou {time} em {thermal.Limit} °C ou mais. Melhore a ventilação e teste de novo.");
+                Add(Level.Cuidado, 31, $"Esquentou demais trabalhando: {thermal.Max} °C", $"Ficou {time} em {thermal.Limit} °C ou mais. Melhore a ventilação e teste de novo.{paused}");
             else Add(Level.Bom, 5, $"Pico de {thermal.Max} °C trabalhando", $"Ficou {time} em {thermal.Limit} °C ou mais. Fique de olho na ventilação.");
         }
         if (erase is { Stopped: false, Passed: false })

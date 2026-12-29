@@ -10,7 +10,7 @@ internal static class PdfReport
     private static readonly SemaphoreSlim OneAtATime = new(1, 1);
 
     public static async Task<string> SaveAsync(CoreWebView2Environment env, nint window, string site, string wwwroot, string folder,
-        Report report, List<Reason> changes, List<HistoryRow> rows, string version, bool label)
+        Report report, List<Reason> changes, List<HistoryRow> rows, string version, bool label, string? nick)
     {
         await OneAtATime.WaitAsync();
         CoreWebView2Controller? controller = null;
@@ -27,7 +27,7 @@ internal static class PdfReport
             core.WebMessageReceived += (_, e) =>
             {
                 if (e.TryGetWebMessageAsString() == "loaded")
-                    core.PostWebMessageAsJson(JsonSerializer.Serialize(new { report, changes, rows, version }, AppJson.Options));
+                    core.PostWebMessageAsJson(JsonSerializer.Serialize(new { report, changes, rows, version, nick }, AppJson.Options));
                 else ready.TrySetResult();
             };
             core.Navigate(site + (label ? "label.html" : "report.html"));

@@ -170,3 +170,15 @@ pre{max-height:210px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;b
 #updateNotes{margin-top:10px}
 #updateBar{height:8px;margin-top:14px;border-radius:4px;background:var(--line);overflow:hidden}
 #updateBar i{display:block;height:100%;background:linear-gradient(90deg,var(--cyan),var(--violet));transform-origin:left;transition:transform .2s}
+
+/* Pausa por calor */
+#pause{display:grid;gap:8px;justify-items:start;margin-bottom:14px;padding:16px;border:2px solid var(--care);border-radius:8px;background:#ffc02e1c;animation:paused 1s infinite alternate}
+#pause strong{font:700 20px/1.2 Bahnschrift,"Segoe UI",sans-serif;color:var(--care)}
+.verdict.live.paused h3{font-size:clamp(44px,6vw,76px);color:var(--care);text-shadow:none}
+@keyframes paused{to{box-shadow:0 0 26px #ffc02e70}}
+
+/* Apelido */
+#nick{padding:2px 0}
+#nick:disabled{display:none}
+#name{overflow-wrap:anywhere}
+#nickName{width:100%;font:18px "Segoe UI",sans-serif;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px 12px}

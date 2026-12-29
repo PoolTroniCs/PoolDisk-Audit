@@ -18,6 +18,9 @@ public sealed class ThermalResult
     /// <summary>Tempo com a temperatura no limite ou acima.</summary>
     public double SecondsOver { get; set; }
     public int[] Points { get; set; } = [];
+    /// <summary>Quantas vezes o app pausou pra esfriar, e por quanto tempo no total.</summary>
+    public int Pauses { get; set; }
+    public double PausedSeconds { get; set; }
 }
 
 /// <summary>Acompanha a temperatura enquanto o disco trabalha. Só consulta o SMART, de tempos em tempos.</summary>

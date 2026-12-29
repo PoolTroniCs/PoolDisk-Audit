@@ -44,7 +44,7 @@ public static class Eraser
     }
 
     public static EraseResult RunOnDisk(DiskInfo disk, bool confirmed, bool fullCheck, Action<Live> report, CancellationToken ct,
-        EraseMode mode = EraseMode.Completo, EraseState? state = null, Action<EraseState>? save = null)
+        EraseMode mode = EraseMode.Completo, EraseState? state = null, Action<EraseState>? save = null, HeatPause? rest = null)
     {
         Check(disk, confirmed, mode);
         if (mode == EraseMode.Continuar && state is null) throw new AppException("Não achei onde esse disco parou. Comece do zero.");
@@ -57,8 +57,8 @@ public static class Eraser
             return mode switch
             {
                 EraseMode.Rapido => RunQuick(raw, report, ct),
-                EraseMode.Continuar => Run(raw, fullCheck, l => report(l with { Phase = 2 }), ct, state, save), // o estágio 1 já foi
-                _ => RunStages(raw, fullCheck, report, ct, save)
+                EraseMode.Continuar => Run(raw, fullCheck, l => report(l with { Phase = 2 }), ct, state, save, rest), // o estágio 1 já foi
+                _ => RunStages(raw, fullCheck, report, ct, save, rest)
             };
         }
         catch (Win32Exception e) when (e.NativeErrorCode == Native.ErrorAccessDenied)
@@ -114,13 +114,13 @@ public static class Eraser
     /// Completo em 2 estágios: o rápido primeiro, pra partições e pontos espalhados sumirem logo, e depois zeros no disco inteiro.
     /// Um erro no estágio 1 não encerra: quem dá o resultado é o estágio 2, que passa por tudo de novo.
     /// </summary>
-    public static EraseResult RunStages(IRawDisk disk, bool fullCheck, Action<Live> report, CancellationToken ct, Action<EraseState>? save = null)
+    public static EraseResult RunStages(IRawDisk disk, bool fullCheck, Action<Live> report, CancellationToken ct, Action<EraseState>? save = null, HeatPause? rest = null)
     {
         var first = RunQuick(disk, l => report(l with { Phase = 1 }), ct);
-        return first.Stopped ? first : Run(disk, fullCheck, l => report(l with { Phase = 2 }), ct, null, save);
+        return first.Stopped ? first : Run(disk, fullCheck, l => report(l with { Phase = 2 }), ct, null, save, rest);
     }
 
-    public static EraseResult Run(IRawDisk disk, bool fullCheck, Action<Live> report, CancellationToken ct, EraseState? state = null, Action<EraseState>? save = null)
+    public static EraseResult Run(IRawDisk disk, bool fullCheck, Action<Live> report, CancellationToken ct, EraseState? state = null, Action<EraseState>? save = null, HeatPause? rest = null)
     {
         state ??= new EraseState { Size = disk.Size };
         fullCheck |= state.Checking;
@@ -159,6 +159,9 @@ public static class Eraser
             }
             for (var at = from; at < disk.Size && !ct.IsCancellationRequested && result.WriteErrors < MaxErrors; at += Block)
             {
+                // Pausa por calor: guarda o ponto antes, pra não perder nada se desligarem o PC no meio.
+                if (rest is not null) writing.Skip(rest.Wait(ct, () => { if (save is not null && result.Erased > 0) { disk.Flush(); Measure(); Save(result.Erased); } }));
+                if (ct.IsCancellationRequested) break;
                 var count = (int)Math.Min(Block, disk.Size - at);
                 Wipe(disk, result, at, count, ct);
                 if (ct.IsCancellationRequested) break;
@@ -182,6 +185,7 @@ public static class Eraser
         var reading = new Meter(report, "Conferindo", samples * Block, share, 100 - share, 0, first * Block);
         for (var i = first; i < samples && result.ReadErrors < MaxErrors; i++)
         {
+            if (rest is not null) { var place = Math.Min(i * Block, disk.Size); reading.Skip(rest.Wait(ct, () => { if (state.Checking) Save(place); })); }
             // Na conferência rápida, um ponto sorteado por fatia, sempre incluindo as duas pontas.
             var block = fullCheck || i == 0 ? i : i == samples - 1 ? blocks - 1 : (long)((i + Random.Shared.NextDouble()) * blocks / samples);
             var offset = block * Block;

@@ -26,6 +26,25 @@ public static partial class SmartReader
         return null;
     }
 
+    /// <summary>Descobre de quem é o disco sem analisar. Só aceita o serial do próprio disco: o do adaptador USB serviria pra vários.</summary>
+    public static async Task<string?> IdentityAsync(DiskInfo disk, CancellationToken ct)
+    {
+        foreach (var type in disk.Bus == "USB" ? new string?[] { null, "sat" } : [null])
+            if (await RunAsync(disk.Number, type, ["-i"], ct) is { } json && ParseIdentity(json) is { } key) return key;
+        return null;
+    }
+
+    public static string? ParseIdentity(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var r = doc.RootElement;
+            return Str(r, "device", "protocol") is "ATA" or "NVMe" ? HistoryStore.KeyOf(Str(r, "model_name"), Str(r, "serial_number")) : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
     /// <summary>Consulta leve, pra usar durante um trabalho longo.</summary>
     public static async Task<int?> TemperatureAsync(int number, string? adapter, CancellationToken ct) =>
         await RunAsync(number, adapter, ["-A"], ct) is { } json ? Parse(json)?.Temperature : null;

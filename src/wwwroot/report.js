@@ -1,9 +1,9 @@
 'use strict';
 const host = window.chrome.webview;
 host.addEventListener('message', async e => {
-  const { report: r, changes, rows, version } = e.data, v = r.verdict;
+  const { report: r, changes, rows, version, nick } = e.data, v = r.verdict;
   $('when').textContent = date(r.when);
-  $('name').textContent = r.smart?.model ?? r.disk.model;
+  $('name').textContent = (nick ? nick + ' · ' : '') + (r.smart?.model ?? r.disk.model);
   $('meta').textContent = [kindNames[r.disk.kind], size(r.disk.size), r.disk.bus, 'serial ' + (r.smart?.serial ?? 'não lido'), r.smart?.firmware && 'firmware ' + r.smart.firmware].filter(Boolean).join(' · ');
   $('verdict').className = tones[v.level];
   $('headline').textContent = v.headline; $('advice').textContent = v.advice; $('lifeText').textContent = v.lifeText ?? '';
