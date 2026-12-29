@@ -184,3 +184,11 @@ pre{max-height:210px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;b
 #nickName,#prepareName{width:100%;font:18px "Segoe UI",sans-serif;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px 12px}
 .legend .skip{background:#3d4f80}
 #message.good{color:var(--good)}
+
+/* Etiquetas */
+#labelTop{display:flex;justify-content:space-between;align-items:center;margin:6px 0}
+#labelList{max-height:min(270px,34vh);overflow:auto;border:1px solid var(--line);border-radius:8px}
+#labelList label{display:flex;gap:12px;align-items:center;margin:0;padding:9px 12px;cursor:pointer}#labelList label+label{border-top:1px solid var(--line)}
+#labelList label>span:nth-child(2){flex:1;min-width:0;overflow-wrap:anywhere}#labelList b,#labelList small{display:block}#labelList small{color:var(--dim);font-size:13px}
+.grid2{display:grid;grid-template-columns:1fr 2fr;gap:4px 14px}.grid2 .wide{grid-column:1/-1}
+.grid2 input,.grid2 select{display:block;width:100%;margin-top:5px;font:16px "Segoe UI",sans-serif;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 11px}

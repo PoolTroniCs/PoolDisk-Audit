@@ -18,11 +18,12 @@ By **PoolTroniCs**
 - Lê o SMART e mostra nota de saúde, motivos e, em SSD, a vida restante.
 - Testa a superfície por amostragem e a velocidade de leitura.
 - Tem um teste completo de leitura, opcional, que lê o disco inteiro sem apagar nada e mostra no mapa onde estão os defeitos.
+- Teste de estabilidade: lê pontos aleatórios por alguns minutos pra achar cabo, porta ou adaptador com mau contato.
 - Prepara o disco pra uso: cria a partição e formata em NTFS ou exFAT. Só aceita disco limpo, então nunca formata por engano um disco de console ou com partição.
 - Testa a gravação só quando você pede, com um arquivo temporário apagado no final.
 - Analisa vários discos ao mesmo tempo e percebe quando um é ligado ou retirado.
 - Guarda o histórico por serial e avisa o que piorou.
-- Gera relatório em PDF e etiqueta de 60 x 40 mm pra colar no disco.
+- Gera relatório em PDF e etiqueta de 60 x 40 mm com QR code, que abre no celular o resumo do disco sem internet. Imprime uma ou várias, em rolo ou em folha A4.
 - Descobre disco com capacidade falsa, enchendo o espaço livre e lendo tudo de volta. Só roda em disco praticamente vazio e com confirmação.
 - Zera o disco inteiro, um por vez: some com dados, partições e a cópia da tabela no final do disco, e depois lê de volta pra conferir. Roda em 2 estágios: primeiro o rápido, depois zeros no disco inteiro. Dá pra parar a qualquer momento e **continuar depois**, mesmo se faltar luz. O disco do Windows é sempre bloqueado, e o app mostra o desenho, o nome e o serial do disco e pede confirmação antes de começar.
 - Tem também um modo rápido, de segundos, que some com as partições e mede por amostra quanto dado antigo ainda ficou no disco.
@@ -80,3 +81,5 @@ A leitura do SMART usa o `smartctl` 7.5, do projeto [smartmontools](https://www.
 - Código-fonte: [smartmontools 7.5](https://github.com/smartmontools/smartmontools/releases/tag/RELEASE_7_5)
 
 A tela usa o Microsoft Edge WebView2: [licença](src/tools/WebView2-LICENSE.txt).
+
+O QR code usa o [QRCoder](https://github.com/Shane32/QRCoder), sob licença MIT: [licença](src/tools/QRCoder-LICENSE.txt).

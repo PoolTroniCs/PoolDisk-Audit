@@ -25,7 +25,7 @@
 <main>
   <p id="saved" role="status" hidden><span id="savedText"></span> <button id="openPdf" class="link">Abrir</button> <button id="showPdf" class="link">Mostrar na pasta</button></p>
   <section id="past" hidden>
-    <header class="top"><div><h2>Histórico</h2><p>Todos os discos já analisados neste PC</p></div><input id="search" type="search" placeholder="Buscar apelido, modelo ou serial" aria-label="Buscar apelido, modelo ou serial"></header>
+    <header class="top"><div><h2>Histórico</h2><p>Todos os discos já analisados neste PC</p><button id="labelMany" class="link">Imprimir etiquetas</button></div><input id="search" type="search" placeholder="Buscar apelido, modelo ou serial" aria-label="Buscar apelido, modelo ou serial"></header>
     <div id="pastList"></div>
   </section>
   <section id="empty"><h2>Nenhum disco encontrado</h2><p>Ligue um HD ou SSD por SATA, M.2 ou USB. Ele aparece aqui sozinho.</p></section>
@@ -40,6 +40,7 @@
     <div class="tools" id="tools">
       <button id="pdf" class="ghost">Salvar PDF</button>
       <button id="label" class="ghost">Etiqueta</button>
+      <button id="stable" class="ghost">Estabilidade</button>
       <button id="read" class="ghost">Teste completo</button>
       <button id="write" class="ghost">Testar gravação</button>
       <button id="capacity" class="ghost">É falso?</button>
@@ -119,6 +120,30 @@
   <pre id="preview" tabindex="0"></pre>
   <p id="feedbackNote" class="warn" hidden></p>
   <div class="actions"><button id="feedbackNo" class="ghost">Cancelar</button><button id="feedbackCopy" class="ghost">Copiar texto</button><button id="feedbackYes" class="primary">Abrir no GitHub</button></div>
+</dialog>
+<dialog id="labelBox" aria-labelledby="labelTitle">
+  <h3 id="labelTitle">Etiquetas com QR code</h3>
+  <p>O QR code abre no celular o resumo do disco, sem internet.</p>
+  <div id="labelTop"><span id="labelCount" role="status"></span><button id="labelAll" class="link">Marcar todos</button></div>
+  <div id="labelList"></div>
+  <div class="grid2">
+    <label>Cópias de cada<input id="labelCopies" type="number" min="1" max="50" value="1"></label>
+    <label>Papel<select id="labelPaper"><option value="rolo">Etiqueta 60 x 40 mm</option><option value="a4">Folha A4, 21 por folha</option></select></label>
+    <label class="wide">Impressora<select id="labelPrinter"></select></label>
+  </div>
+  <div class="actions"><button id="labelNo" class="ghost">Cancelar</button><button id="labelYes" class="primary">Salvar PDF</button></div>
+</dialog>
+<dialog id="stableBox" aria-labelledby="stableTitle">
+  <h3 id="stableTitle">Teste de estabilidade</h3>
+  <p id="stableDisk"></p>
+  <p>Lê pontos aleatórios sem parar pra pegar cabo, porta ou adaptador com mau contato. <b>Não apaga nem grava nada.</b></p>
+  <fieldset class="options"><legend>Duração</legend>
+    <label><input type="radio" name="stableTime" value="2"><span><b>2 minutos</b><small>Uma olhada rápida.</small></span></label>
+    <label><input type="radio" name="stableTime" value="5" checked><span><b>5 minutos</b><small>Bom pra maioria dos casos.</small></span></label>
+    <label><input type="radio" name="stableTime" value="15"><span><b>15 minutos</b><small>Pra defeito que aparece só de vez em quando.</small></span></label>
+  </fieldset>
+  <p>Dica: se o disco não tiver nada importante, mexa de leve no cabo de dados durante o teste. Se der erro ou desconectar, achou o problema.</p>
+  <div class="actions"><button id="stableNo" class="ghost">Cancelar</button><button id="stableYes" class="primary">Começar</button></div>
 </dialog>
 <dialog id="readBox" aria-labelledby="readTitle">
   <h3 id="readTitle">Teste completo de leitura</h3>

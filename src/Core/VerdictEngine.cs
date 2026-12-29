@@ -12,7 +12,7 @@ public static class VerdictEngine
     /// <param name="proven">Último teste do disco inteiro que passou, se ainda serve de prova.</param>
     /// <param name="when">Data da análise. Sem ela, vale agora.</param>
     public static Verdict Evaluate(SmartData? s, SurfaceResult? surface, DiskKind kind, CapacityResult? capacity = null, EraseResult? erase = null, ThermalResult? thermal = null,
-        DateTime? proven = null, DateTime? when = null, ReadResult? fullRead = null)
+        DateTime? proven = null, DateTime? when = null, ReadResult? fullRead = null, StabilityResult? stability = null)
     {
         var reasons = new List<Reason>();
         var score = 100;
@@ -82,6 +82,17 @@ public static class VerdictEngine
         }
         if (fullRead is { Slow: > 0 } && fullRead.Slow * 200L > fullRead.Read / RawIo.Size)
             Add(Level.Cuidado, 31, $"{fullRead.Slow} trechos lentos na leitura completa", "Demoraram bem mais que o normal. Se outro programa estava usando o disco, repita o teste.");
+        if (stability is { } st)
+        {
+            const string swap = "Troque o cabo, a porta ou o adaptador e repita: pode não ser culpa do disco.";
+            var time = $"{st.Ran / 60:0.#} min";
+            if (st.Disconnected) Add(Level.Cuidado, 31, $"Desconectou no teste de estabilidade, em {time}", swap);
+            if (st.Mismatches > 0) Add(Level.Cuidado, 31, $"{st.Mismatches} leituras voltaram trocadas", "O mesmo lugar do disco devolveu dados diferentes. " + swap);
+            if (st.CrcAdded > 0) Add(Level.Cuidado, 31, $"+{st.CrcAdded} erros de comunicação durante o teste", "O próprio disco registrou. É quase sempre cabo ou adaptador. " + swap);
+            if (st.Failed > 0) Add(Level.Cuidado, 45, $"{st.Failed} leituras falharam no teste de estabilidade", swap + " Se continuar, rode o Teste completo pra ver se são setores ruins.");
+            if (st.Hangs > 0) Add(st.Hangs >= 3 ? Level.Cuidado : Level.Bom, st.Hangs >= 3 ? 31 : 3, $"Travou {st.Hangs} {(st.Hangs == 1 ? "vez" : "vezes")} no teste de estabilidade", $"A pior demorou {st.WorstMs / 1000:0.#} s pra responder. " + swap);
+            if (st.Clean) Add(Level.Bom, 0, $"Conexão estável por {time}", $"{st.Reads:N0} leituras aleatórias, sem erro, travada nem queda.");
+        }
         if (surface is { Instant: > 0 } && surface.Instant * 10 > surface.Tested)
         {
             var skipped = $"Em {surface.Instant} de {surface.Tested} pontos o HD respondeu sem ler o prato, porque a área está vazia.";

@@ -15,15 +15,16 @@ function receive(m) {
     for (const id of state.keys()) if (!disks.some(d => d.id === id)) state.delete(id);
     if (!disks.some(d => d.id === current)) current = disks[0]?.id ?? null;
     if (target && !disks.some(d => d.id === target)) { target = null; closeErase(); }
-    if (asking && !disks.some(d => d.id === asking)) { asking = null; for (const x of ['readBox', 'prepareBox']) if ($(x).open) $(x).close(); } // tiraram o disco com a janela aberta
+    if (asking && !disks.some(d => d.id === asking)) { asking = null; for (const x of ['readBox', 'prepareBox', 'stableBox']) if ($(x).open) $(x).close(); } // tiraram o disco com a janela aberta
     drawList(); drawView(); return;
   }
   if (m.type === 'history') { past = m.disks; pastNicks = m.nicks ?? {}; drawPast(); return; }
   if (m.type === 'nicks') { for (const d of disks) of(d.id).nick = m.nicks[d.id] ?? ''; drawList(); drawView(); return; }
   if (m.type === 'pdf') {
-    $('saved').className = m.error ? 'fail' : ''; $('savedText').textContent = m.error ?? 'PDF salvo em ' + m.path;
-    $('openPdf').hidden = $('showPdf').hidden = !!m.error; return;
+    $('saved').className = m.error ? 'fail' : ''; $('savedText').textContent = m.error ?? m.printed ?? 'PDF salvo em ' + m.path;
+    $('openPdf').hidden = $('showPdf').hidden = !m.path; return;
   }
+  if (m.type === 'labelSetup') { openLabels(m); return; }
   if (m.type === 'feedback') { draft = m; drawPreview(); return; }
   if (m.type === 'feedbackSent') {
     if (m.ok) $('feedbackBox').close();
@@ -36,7 +37,7 @@ function receive(m) {
   if (m.pct != null) s.pct = m.pct;
   switch (m.type) {
     case 'progress': s.stage = m.stage; s.live = null; if (m.id === current) drawView(); break;
-    case 'surface': if (m.index === 0) s.cells = []; s.total = m.total; s.cells[m.index] = { state: m.state, at: performance.now() }; break;
+    case 'surface': if (m.index === 0 && !m.keep) s.cells = []; s.total = m.total; s.cells[m.index] = { state: m.state, at: performance.now() }; break;
     case 'speed': s.stage = `Lendo a ${nf(m.mbps)} MB/s`; break;
     case 'writeProgress': track(s, m.live); break;
     case 'eraseProgress': {
@@ -135,14 +136,14 @@ function drawLive(s) {
   $('bar').firstElementChild.style.transform = `scaleX(${s.pct / 100})`;
   $('liveStats').replaceChildren(...[
     ['Progresso', nf(Math.floor(s.pct * 10) / 10, 1) + '%'], ['Média', speedText(l.average) + ' MB/s'], ['Falta', span(l.secondsLeft)],
-    ['Mais lenta', speedText(s.range[0]) + ' MB/s'], ['Mais rápida', speedText(s.range[1]) + ' MB/s'], ['Feito', `${size(l.done)} de ${size(l.total)}`]
+    ['Mais lenta', speedText(s.range[0]) + ' MB/s'], ['Mais rápida', speedText(s.range[1]) + ' MB/s'], l.reads != null ? ['Leituras', nf(l.reads)] : ['Feito', `${size(l.done)} de ${size(l.total)}`]
   ].map(([k, x]) => { const e = el('div'); e.append(el('dt', k), el('dd', x)); return e; }));
   const c = $('graph').getContext('2d'), W = 1000, H = 260, base = 226, top = 22;
   const points = s.graph.map((p, i) => p && [i * W / (slices - 1), p.sum / p.n]).filter(Boolean);
   const max = Math.max(...points.map(p => p[1]), 1) * 1.1, y = v => base - (base - top) * v / max;
   c.clearRect(0, 0, W, H); c.strokeStyle = '#1f2945'; c.lineWidth = 2; c.fillStyle = '#93a1c4'; c.font = '22px "Segoe UI"';
   for (const v of [0, max / 2, max]) { c.beginPath(); c.moveTo(0, y(v)); c.lineTo(W, y(v)); c.stroke(); if (v) { c.textAlign = 'right'; c.fillText(speedText(v), W - 4, y(v) + 24); } }
-  c.textAlign = 'left'; c.fillText('Início do disco', 0, H - 6); c.textAlign = 'right'; c.fillText('Final', W, H - 6);
+  c.textAlign = 'left'; c.fillText(l.reads != null ? 'Começo' : 'Início do disco', 0, H - 6); c.textAlign = 'right'; c.fillText('Final', W, H - 6);
   if (!points.length) return;
   c.beginPath(); points.forEach(([x, v], i) => c[i ? 'lineTo' : 'moveTo'](x, y(v)));
   c.strokeStyle = '#19e3ff'; c.lineWidth = 5; c.lineJoin = 'round'; c.shadowColor = '#19e3ff'; c.shadowBlur = 14; c.stroke(); c.shadowBlur = 0;
@@ -197,6 +198,7 @@ function drawView() {
     : !d.letters.length ? 'O disco não tem partição com letra no Windows' : 'Cria um arquivo temporário de até 2 GB e apaga no final';
   $('read').disabled = !!s.busy || !r || !admin;
   $('read').title = !admin ? 'Abra o app como administrador' : 'Lê o disco inteiro sem apagar nada';
+  $('stable').disabled = $('read').disabled; $('stable').title = !admin ? $('read').title : 'Procura mau contato no cabo ou no adaptador, sem apagar nada';
   $('prepare').disabled = !!s.busy || !r || !admin || d.isSystem || !!d.letters.length || v.level === 'ruim';
   $('prepare').title = d.isSystem ? 'O disco do Windows já está em uso' : d.letters.length ? 'Já tem partição e letra. Pra refazer, zere antes' : !admin ? 'Abra o app como administrador'
     : v?.level === 'ruim' ? 'Bloqueado: disco em vermelho pode perder seus arquivos' : 'Cria a partição e formata, só em disco limpo';
@@ -248,7 +250,7 @@ function historyTable(rows, key) {
   if (key) head.append(el('th', 'Relatório'));
   body.append(...rows.map(h => {
     const t = historyRow(h);
-    if (key) { const c = el('td'), b = el('button', 'Salvar PDF', 'link'); b.onclick = () => savePdf({ key, when: h.when }); const e = el('button', 'Etiqueta', 'link'); e.onclick = () => savePdf({ key, when: h.when }, 'label'); c.append(b, ' ', e); t.append(c); }
+    if (key) { const c = el('td'), b = el('button', 'Salvar PDF', 'link'); b.onclick = () => savePdf({ key, when: h.when }); const e = el('button', 'Etiqueta', 'link'); e.onclick = () => askLabels({ key, when: h.when }); c.append(b, ' ', e); t.append(c); }
     return t;
   }));
   top.append(head); table.append(top, body); box.append(table); return box;
@@ -307,7 +309,7 @@ function showPast(on) {
 }
 
 function savePdf(what, cmd = 'pdf') {
-  $('saved').hidden = false; $('saved').className = ''; $('savedText').textContent = cmd === 'label' ? 'Gerando a etiqueta…' : 'Gerando o PDF…';
+  $('saved').hidden = false; $('saved').className = ''; $('savedText').textContent = cmd === 'labels' ? 'Preparando as etiquetas…' : 'Gerando o PDF…';
   $('openPdf').hidden = $('showPdf').hidden = true;
   document.querySelector('main').scrollTop = 0;
   post({ cmd, ...what });
@@ -370,7 +372,7 @@ function chip(s, t, now, tone) {
   g.globalAlpha = 1; s.busy ? percent(s, tone) : pulse(t, tone, 70);
 }
 function percent(s, tone) { // no meio do desenho: o que está rodando e quanto já foi
-  const name = s.pause ? 'PAUSADO' : s.live ? { Zerando: 'ZERANDO', Conferindo: 'CONFERINDO', Gravando: 'GRAVANDO', 'Lendo tudo': 'LENDO' }[s.live.stage] ?? 'GRAVAÇÃO' : { write: 'GRAVAÇÃO', read: 'PREPARANDO', prepare: 'FORMATANDO', capacity: 'PREPARANDO', erase: s.pct ? 'ANALISANDO' : 'PREPARANDO' }[s.busy] ?? 'ANALISANDO';
+  const name = s.pause ? 'PAUSADO' : s.live ? { Zerando: 'ZERANDO', Conferindo: 'CONFERINDO', Gravando: 'GRAVANDO', 'Lendo tudo': 'LENDO', Estabilidade: 'ESTABILIDADE' }[s.live.stage] ?? 'GRAVAÇÃO' : { write: 'GRAVAÇÃO', read: 'PREPARANDO', stable: 'PREPARANDO', prepare: 'FORMATANDO', capacity: 'PREPARANDO', erase: s.pct ? 'ANALISANDO' : 'PREPARANDO' }[s.busy] ?? 'ANALISANDO';
   g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = tone; g.shadowBlur = 18; g.fillStyle = '#ffffff';
   g.font = '700 82px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(Math.floor(s.pct) + '%', 0, 24);
   g.shadowBlur = 0; g.fillStyle = tone; g.font = '600 25px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(name, 0, 62);
@@ -387,7 +389,49 @@ $('go').onclick = () => of(current).busy ? post({ cmd: 'cancel', id: current }) 
 $('write').onclick = () => { const s = of(current); Object.assign(s, { busy: 'write', heat: null, pause: null, pct: 0, live: null, stage: 'Testando a gravação', message: '' }); updateItem(current); drawView(); post({ cmd: 'write', id: current }); };
 $('all').onclick = () => disks.forEach(d => analyze(d.id));
 $('pdf').onclick = () => savePdf({ id: current });
-$('label').onclick = () => savePdf({ id: current }, 'label');
+$('label').onclick = () => askLabels({ id: current });
+$('labelMany').onclick = () => askLabels(null);
+
+// Etiquetas: os discos conectados e a última análise de cada disco do histórico, sem repetir
+let labelWant = null, labelItems = [];
+const askLabels = want => { labelWant = want; post({ cmd: 'labelSetup' }); };
+function openLabels(m) {
+  labelItems = [];
+  const add = (item, name, sub, level, on) => labelItems.push({ item, name, sub, level, on });
+  const seen = new Set();
+  for (const d of disks) {
+    const r = of(d.id).report; if (!r) continue;
+    const model = r.smart?.model ?? d.model, serial = r.smart?.serial;
+    if (serial) seen.add(model + '|' + serial);
+    if (labelWant?.key && past.some(p => p.key === labelWant.key && p.model === model && p.serial === serial)) continue; // pediu uma análise antiga desse disco
+    add({ id: d.id }, of(d.id).nick || model, `${size(d.size)} · ${serial ?? 'sem serial'} · conectado`, r.verdict.level, labelWant?.id === d.id);
+  }
+  for (const p of m.disks) {
+    const asked = labelWant?.key === p.key; if (seen.has(p.model + '|' + p.serial) && !asked) continue;
+    const row = asked ? p.rows.find(x => x.when === labelWant.when) ?? p.rows[0] : p.rows[0];
+    add({ key: p.key, when: row.when }, m.nicks[p.key] || p.model, `${size(p.size)} · ${p.serial} · ${date(row.when)}`, row.level, asked);
+  }
+  labelItems.sort((a, b) => b.on - a.on);
+  $('labelList').replaceChildren(...labelItems.map(x => {
+    const l = el('label'), i = el('input'), t = el('span'); i.type = 'checkbox'; i.checked = x.on; i.onchange = () => { x.on = i.checked; countLabels(); };
+    t.append(el('b', x.name), el('small', x.sub)); l.append(i, t, el('span', levelNames[x.level], 'tag ' + tones[x.level])); return l;
+  }));
+  $('labelCopies').value = 1; $('labelPaper').value = m.paper;
+  $('labelPrinter').replaceChildren(new Option('Salvar em PDF, sem imprimir', ''), ...m.printers.map(p => new Option(p, p)));
+  $('labelPrinter').value = m.printers.includes(m.printer) ? m.printer : '';
+  countLabels(); if (!$('labelBox').open) $('labelBox').showModal();
+}
+function countLabels() {
+  const picked = labelItems.filter(x => x.on).length, copies = Math.floor(+$('labelCopies').value), good = copies >= 1 && copies <= 50, n = picked * copies;
+  $('labelCount').textContent = !labelItems.length ? 'Analise um disco primeiro.' : !good ? 'Escolha de 1 a 50 cópias.' : n > 500 ? `${n} é demais. O máximo é 500 por vez.`
+    : `${n} ${n === 1 ? 'etiqueta' : 'etiquetas'}` + ($('labelPaper').value === 'a4' && n ? ` em ${Math.ceil(n / 21)} ${n > 21 ? 'folhas' : 'folha'}` : '');
+  $('labelAll').textContent = picked && picked === labelItems.length ? 'Desmarcar todos' : 'Marcar todos';
+  $('labelYes').disabled = !good || !n || n > 500; $('labelYes').textContent = $('labelPrinter').value ? 'Imprimir' : 'Salvar PDF';
+}
+$('labelAll').onclick = () => { const on = !labelItems.every(x => x.on); [...$('labelList').querySelectorAll('input')].forEach((i, n) => { i.checked = labelItems[n].on = on; }); countLabels(); };
+$('labelCopies').oninput = $('labelPaper').onchange = $('labelPrinter').onchange = countLabels;
+$('labelNo').onclick = () => $('labelBox').close();
+$('labelYes').onclick = () => { $('labelBox').close(); savePdf({ items: labelItems.filter(x => x.on).map(x => x.item), copies: Math.floor(+$('labelCopies').value), paper: $('labelPaper').value, printer: $('labelPrinter').value }, 'labels'); };
 // Teste completo de leitura e preparo. Guarda o disco escolhido: a lista pode mudar com a janela aberta.
 let asking = null;
 const about = id => { const d = disks.find(x => x.id === id), r = of(id).report; return [of(id).nick, r.smart?.model ?? d.model, size(d.size), 'serial ' + (r.smart?.serial ?? (d.serial || 'não informado'))].filter(Boolean).join(' · '); };
@@ -399,6 +443,9 @@ $('read').onclick = () => {
   $('readTime').textContent = 'Estimativa: ' + (h < 1 ? `uns ${Math.max(1, Math.round(h * 60))} minutos` : `umas ${nf(h, 1)} horas`) + '. Pode variar bastante.';
   $('readBox').showModal();
 };
+$('stable').onclick = () => { asking = current; $('stableDisk').textContent = about(asking); $('stableBox').showModal(); };
+$('stableNo').onclick = () => $('stableBox').close();
+$('stableYes').onclick = () => { $('stableBox').close(); of(asking).cells = []; of(asking).total = 400; begin(asking, 'stable', 'Preparando o teste'); post({ cmd: 'stability', id: asking, minutes: +document.querySelector('[name=stableTime]:checked').value }); };
 $('readNo').onclick = () => $('readBox').close();
 $('readYes').onclick = () => { $('readBox').close(); of(asking).cells = []; begin(asking, 'read', 'Preparando a leitura'); post({ cmd: 'read', id: asking }); };
 $('prepare').onclick = () => {

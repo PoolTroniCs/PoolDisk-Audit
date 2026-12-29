@@ -144,6 +144,16 @@ Check("Zerar: falha vira vermelho", VerdictEngine.Evaluate(SmartReader.Parse(Ata
 Check("HD que responde sem ler é avisado", VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), new() { Tested = 400, Instant = 300 }, DiskKind.Hdd).Reasons.Any(r => r.Title.Contains("só em parte")));
 
 // Teste de verdade, só em disco virtual cheio de dados: --vhd <número> parar|rapido
+// Só leitura, em disco de verdade: --estavel <número> <segundos>
+if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
+{
+    var disk = DiskDetector.List().Single(d => d.Number == int.Parse(args[st0 + 1]));
+    var before = await SmartReader.ReadAsync(disk, default);
+    var r = StabilityTester.RunOnDisk(disk, double.Parse(args[st0 + 2]), _ => { }, (_, _) => { }, default);
+    var after = await SmartReader.ReadAsync(disk, default);
+    Check($"Estável de verdade em {disk.Kind} {disk.Size / 1e9:0} GB: {r.Reads} leituras em {r.Ran:0} s, falhas {r.Failed}, travadas {r.Hangs}, trocadas {r.Mismatches}, CRC {before?.CrcErrors} -> {after?.CrcErrors}", r.Clean);
+}
+
 if (Array.IndexOf(args, "--vhd") is >= 0 and var at)
 {
     var vhd = DiskDetector.Virtual(int.Parse(args[at + 1])); // recusa qualquer disco que não seja virtual
@@ -272,6 +282,28 @@ Check("Apelido: mesma chave da análise", SmartReader.ParseIdentity(Ident("ATA",
     Check("Leitura: 1 defeito é cuidado, 2 é ruim, limpo não tira ponto", With(one).Level == Level.Cuidado && With(gone).Level == Level.Ruim && With(good).Score == 100);
     var read1 = Rep("0", 1); read1.FullRead = good; good.Size = good.Read = read1.Disk.Size;
     Check("Leitura: disco inteiro lido vale como prova por 7 dias", HistoryStore.Proven([read1], Wiped(2, true)) == read1.When);
+}
+
+// Estabilidade
+{
+    const long big = 1L << 40; var t = 0d;
+    StabilityResult Steady(Func<int, long, (int, double, ulong)> read, double secs = 60, CancellationToken stop = default) { t = 0; var n = 0; return StabilityTester.Run(big, DiskKind.Hdd, secs, (at, _) => { t += .02; return read(n++, at); }, _ => { }, (_, _) => { }, () => t, stop); }
+    Check("Estabilidade: conexão boa passa e respeita o tempo", Steady((_, at) => (0, 10, (ulong)at)) is { Clean: true, Reads: > 2000, Ran: 60 });
+    Check("Estabilidade: desconectar vira resultado, não some", Steady((n, at) => n == 500 ? (1167, 1, 0) : (0, 10, (ulong)at)) is { Disconnected: true, Clean: false, Ran: > 5 and < 15 });
+    Check("Estabilidade: cabo ruim para depois de 20 falhas", Steady((n, at) => (n % 3 == 1 ? 1117 : 0, 10, (ulong)at)) is { Failed: 20 });
+    Check("Estabilidade: conta travada", Steady((n, at) => (0, n is 100 or 200 or 300 or 301 ? 5000 : 10, (ulong)at)) is { Hangs: >= 3, WorstMs: 5000 });
+    var lastAt = -1L; var same = 0; StabilityResult Twist(int odd) => Steady((_, at) => { same = at == lastAt ? same + 1 : 0; lastAt = at; return (0, 10, (ulong)(odd == 1 ? same == 1 ? 7 : 5 : same >= 1 ? 7 : 5)); });
+    Check("Estabilidade: dado trocado no caminho é pego, e arquivo gravado por outro programa não", Twist(1).Mismatches > 100 && Twist(2).Mismatches == 0);
+    using var quit3 = new CancellationTokenSource(); Check("Estabilidade: parar funciona", Steady((n, at) => { if (n == 50) quit3.Cancel(); return (0, 10, 1); }, stop: quit3.Token) is { Stopped: true });
+    Verdict St(StabilityResult x) => VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd, stability: x);
+    Check("Estabilidade: problema de conexão é cuidado, nunca vermelho sozinho", St(new() { Reads = 9, Ran = 60, Disconnected = true }).Level == Level.Cuidado && St(new() { Reads = 9, CrcAdded = 4, Failed = 20 }).Level == Level.Cuidado && St(new() { Reads = 9 }).Score == 100);
+}
+
+// QR code
+{
+    var full = Rep("0", 3); full.Smart!.Hours = 25381; var text = LabelQr.Text(full, "PS4 do João");
+    Check("QR: texto curto, sem acento, com apelido, serial e veredito", text.StartsWith("PS4 do Joao\n") && text.Contains("SN " + full.Smart.Serial) && text.Contains(full.Verdict.Headline) && text.All(c => c is '\n' or >= ' ' and <= '~') && text.Length < 190);
+    var m = LabelQr.Matrix(text); Check($"QR: quadrado de {m.Length}, com margem branca", m.All(r => r.Length == m.Length) && m.Length <= 65 && !m[0].Contains('1') && m[4][4] == '1');
 }
 
 // Preparar disco

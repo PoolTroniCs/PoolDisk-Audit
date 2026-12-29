@@ -11,4 +11,7 @@
     <Compile Include="..\src\Core\*.cs" LinkBase="Core" />
     <Content Include="..\src\tools\**" LinkBase="tools" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="QRCoder" Version="1.8.1" />
+  </ItemGroup>
 </Project>

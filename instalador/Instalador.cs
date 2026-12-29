@@ -159,7 +159,7 @@ static class Instalador
         {
             foreach (var dir in new[] { "runtimes", "tools", "wwwroot", "_atualizacao" })
                 if (Directory.Exists(Path.Combine(Folder, dir))) Directory.Delete(Path.Combine(Folder, dir), true);
-            foreach (var mask in new[] { "PoolDiskAudit.*", "Microsoft.Web.WebView2.*", "WebView2Loader.dll" })
+            foreach (var mask in new[] { "PoolDiskAudit.*", "Microsoft.Web.WebView2.*", "*.dll" })
                 foreach (var file in Directory.GetFiles(Folder, mask)) File.Delete(file);
 
             // Um programa aberto não consegue se apagar, mas dá pra tirar da pasta e apagar quando o PC reiniciar.

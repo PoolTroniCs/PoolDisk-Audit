@@ -19,6 +19,7 @@ function metricItems(r) {
     ['Reserva', m.spare != null && m.spare + '%'], ['Conexão', m.linkSpeed],
     ['Apagamento', r.erase && (!r.erase.passed ? 'Com falhas' : r.erase.quick ? 'Rápido' : 'Zerado e conferido')],
     ['Capacidade', r.capacity && (r.capacity.passed ? 'Confere' : 'Não confere')],
+    ['Estabilidade', r.stability && (r.stability.disconnected || r.stability.failed || r.stability.mismatches || r.stability.crcAdded || r.stability.hangs ? 'Com problema' : 'Estável')],
     ['Leitura completa', r.fullRead && (r.fullRead.bad ? nf(r.fullRead.bad) + ' com defeito' : 'Sem defeito')],
     ['Pontos lidos', r.surface && `${r.surface.tested} de ${r.surface.planned}`]
   ].filter(x => x[1]).map(([k, x]) => { const e = el('div'); e.append(el('dt', k), el('dd', x)); return e; });

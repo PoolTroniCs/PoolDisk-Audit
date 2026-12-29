@@ -242,7 +242,32 @@ internal sealed class MainForm : Form
                 if (_reports.TryGetValue(id, out var last)) SendResume(id, last);
                 await SendDisksAsync();
                 break;
-            case "pdf" or "label": await SavePdfAsync(doc.RootElement, id, command == "label"); break;
+            case "stability" when id is not null:
+                var minutes = Math.Clamp(doc.RootElement.GetProperty("minutes").GetInt32(), 1, 60);
+                await RunAsync(id, async ct =>
+                {
+                    if (!_reports.TryGetValue(id, out var report)) throw new AppException("Analise o disco antes do teste de estabilidade.");
+                    var disk = DiskDetector.Require(id) with { Kind = report.Disk.Kind };
+                    var before = report.Smart?.CrcErrors is null ? null : await SmartReader.ReadAsync(disk, ct);
+                    var (test, heat) = await WatchedAsync(id, disk, report, "writeProgress", (tick, rest) => StabilityTester.RunOnDisk(disk, minutes * 60, tick,
+                        (index, state) => Send(new { type = "surface", id, index, total = 400, state, keep = true }), ct, rest), true);
+                    if (before is not null && !test.Disconnected && await SmartReader.ReadAsync(disk, CancellationToken.None) is { } after && after.Serial == before.Serial)
+                        test.CrcAdded = Math.Max(0, after.CrcErrors - before.CrcErrors ?? 0);
+                    if (test.Stopped && test is { Failed: 0, Mismatches: 0, Hangs: 0, CrcAdded: 0 })
+                        throw new AppException($"Você parou com {test.Ran / 60:0.#} min. Até ali, nenhum problema em {test.Reads:N0} leituras.");
+                    report.Stability = test;
+                    Judge(report, heat);
+                    SaveAndSend(id, report);
+                    // O disco sai da lista quando desconecta, então o aviso vai no topo da tela pra não se perder.
+                    if (test.Disconnected) Send(new { type = "error", message = $"{report.Smart?.Model ?? disk.Model} desconectou aos {test.Ran / 60:0.#} min do teste de estabilidade. Troque o cabo, a porta ou o adaptador e repita." });
+                });
+                break;
+            case "pdf": await SavePdfAsync(doc.RootElement, id); break;
+            case "labelSetup":
+                var (paper, lastPrinter) = LoadLabelChoice();
+                Send(new { type = "labelSetup", printers = await Task.Run(Printers), paper, printer = lastPrinter, disks = await Task.Run(_history.All), nicks = _nicks.All() });
+                break;
+            case "labels": await LabelsAsync(doc.RootElement); break;
             case "sound":
                 try
                 {
@@ -359,7 +384,7 @@ internal sealed class MainForm : Form
         DateTime? proven = null;
         try { proven = HistoryStore.Proven(HistoryStore.KeyOf(report) is { } key ? _history.Load(key) : [], report); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // sem histórico, só não tem a prova
-        report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity, report.Erase, report.Thermal, proven, report.When, report.FullRead);
+        report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity, report.Erase, report.Thermal, proven, report.When, report.FullRead, report.Stability);
     }
 
     /// <summary>Roda um trabalho longo acompanhando a temperatura. Se a leitura falhar, o trabalho segue igual.</summary>
@@ -406,20 +431,61 @@ internal sealed class MainForm : Form
         return (before is null ? [] : HistoryStore.Compare(before, report), HistoryStore.Rows(list));
     }
 
-    private async Task SavePdfAsync(JsonElement message, string? id, bool label)
+    private Report? FindReport(JsonElement item)
+    {
+        if (item.TryGetProperty("id", out var id) && id.GetString() is { } connected) return _reports.GetValueOrDefault(connected);
+        var when = item.GetProperty("when").GetDateTime();
+        return item.GetProperty("key").GetString() is { } key ? _history.Load(key).FirstOrDefault(r => r.When == when) : null;
+    }
+
+    private static string[] Printers()
+    {
+        try { return [.. System.Drawing.Printing.PrinterSettings.InstalledPrinters.Cast<string>().Order()]; }
+        catch (Win32Exception) { return []; } // serviço de impressão desligado
+    }
+
+    private static readonly string LabelFile = Path.Combine(DataFolder, "etiqueta.json");
+    private static (string Paper, string Printer) LoadLabelChoice()
+    {
+        try { return JsonSerializer.Deserialize<string[]>(File.ReadAllText(LabelFile)) is [var paper, var printer] ? (paper, printer) : ("rolo", ""); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return ("rolo", ""); }
+    }
+
+    private async Task LabelsAsync(JsonElement message)
     {
         try
         {
-            Report? report = null;
-            if (id is not null) _reports.TryGetValue(id, out report);
-            else if (message.GetProperty("key").GetString() is { } key)
+            if (_env is null) return;
+            var copies = Math.Clamp(message.GetProperty("copies").GetInt32(), 1, 50);
+            var paper = message.GetProperty("paper").GetString() == "a4" ? "a4" : "rolo";
+            var printer = message.GetProperty("printer").GetString() ?? "";
+            var nicks = _nicks.All();
+            var labels = new List<LabelItem>();
+            foreach (var item in message.GetProperty("items").EnumerateArray())
             {
-                var when = message.GetProperty("when").GetDateTime();
-                report = _history.Load(key).FirstOrDefault(r => r.When == when);
+                var report = FindReport(item) ?? throw new AppException("Não achei uma das análises. Abra a janela de etiquetas de novo.");
+                var nick = HistoryStore.KeyOf(report) is { } key ? nicks.GetValueOrDefault(key) : null;
+                labels.AddRange(Enumerable.Repeat(new LabelItem(report, nick, LabelQr.Matrix(LabelQr.Text(report, nick))), copies));
             }
+            if (labels.Count is 0 or > 500) throw new AppException("Escolha de 1 a 500 etiquetas por vez.");
+            try { File.WriteAllText(LabelFile, JsonSerializer.Serialize(new[] { paper, printer })); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // só não lembra a escolha
+            var path = await PdfReport.LabelsAsync(_env, Handle, Host, WebFolder, Path.Combine(DataFolder, "Relatorios"), labels, paper == "a4", printer.Length == 0 ? null : printer);
+            if (path is not null) _lastPdf = path;
+            Send(new { type = "pdf", path, printed = path is null ? $"{(labels.Count == 1 ? "1 etiqueta enviada" : labels.Count + " etiquetas enviadas")} pra {printer}." : null });
+        }
+        catch (AppException e) { Send(new { type = "pdf", error = e.Message }); }
+        catch (Exception e) { _lastError = e.ToString(); Send(new { type = "pdf", error = "Não consegui fazer as etiquetas: " + e.Message }); }
+    }
+
+    private async Task SavePdfAsync(JsonElement message, string? id)
+    {
+        try
+        {
+            var report = FindReport(message);
             if (report is null || _env is null) throw new AppException("Não achei essa análise pra gerar o PDF.");
             var (changes, rows) = Past(report);
-            _lastPdf = await PdfReport.SaveAsync(_env, Handle, Host, WebFolder, Path.Combine(DataFolder, "Relatorios"), report, changes, rows, Application.ProductVersion, label,
+            _lastPdf = await PdfReport.SaveAsync(_env, Handle, Host, WebFolder, Path.Combine(DataFolder, "Relatorios"), report, changes, rows, Application.ProductVersion,
                 HistoryStore.KeyOf(report) is { } nickOf ? _nicks.All().GetValueOrDefault(nickOf) : null);
             Send(new { type = "pdf", path = _lastPdf });
         }

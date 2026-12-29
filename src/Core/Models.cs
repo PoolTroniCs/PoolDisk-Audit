@@ -78,6 +78,25 @@ public sealed class ReadResult
     [JsonIgnore] public bool Clean => Bad == 0 && Size > 0 && Read == Size && SkippedBytes * 10 <= Size;
 }
 
+/// <summary>Resultado do teste de estabilidade: leituras aleatórias por alguns minutos.</summary>
+public sealed class StabilityResult
+{
+    public double Seconds { get; set; }
+    public double Ran { get; set; }
+    public long Reads { get; set; }
+    public int Failed { get; set; }
+    /// <summary>Vezes que o disco ficou travado antes de responder.</summary>
+    public int Hangs { get; set; }
+    public double WorstMs { get; set; }
+    /// <summary>Leituras que voltaram com conteúdo trocado.</summary>
+    public int Mismatches { get; set; }
+    public bool Disconnected { get; set; }
+    public bool Stopped { get; set; }
+    /// <summary>Quanto subiram os erros de comunicação do SMART durante o teste.</summary>
+    public long CrcAdded { get; set; }
+    [JsonIgnore] public bool Clean => Reads > 0 && Failed == 0 && Hangs == 0 && Mismatches == 0 && CrcAdded == 0 && !Disconnected;
+}
+
 /// <summary>Resultado do teste de capacidade real (disco falso).</summary>
 public sealed class CapacityResult
 {
@@ -127,6 +146,7 @@ public sealed class Report
     public List<SpeedPoint> Speed { get; set; } = [];
     public double? WriteMbps { get; set; }
     public ReadResult? FullRead { get; set; }
+    public StabilityResult? Stability { get; set; }
     public CapacityResult? Capacity { get; set; }
     public EraseResult? Erase { get; set; }
     public ThermalResult? Thermal { get; set; }
