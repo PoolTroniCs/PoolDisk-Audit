@@ -3,7 +3,10 @@ namespace PoolDiskAudit.Core;
 /// <summary>Transforma os números no veredito verde, amarelo ou vermelho. Os limites ficam todos aqui.</summary>
 public static class VerdictEngine
 {
-    public static Verdict Evaluate(SmartData? s, SurfaceResult? surface, DiskKind kind, CapacityResult? capacity = null, EraseResult? erase = null)
+    /// <summary>A partir daqui é quente demais. O NVMe informa o próprio limite.</summary>
+    public static int HeatLimit(DiskKind kind, SmartData? s) => kind == DiskKind.Hdd ? 55 : s?.TemperatureLimit is >= 50 and <= 100 and var own ? own : 70;
+
+    public static Verdict Evaluate(SmartData? s, SurfaceResult? surface, DiskKind kind, CapacityResult? capacity = null, EraseResult? erase = null, ThermalResult? thermal = null)
     {
         var reasons = new List<Reason>();
         var score = 100;
@@ -44,10 +47,9 @@ public static class VerdictEngine
                 else if (wear >= 80) Add(Level.Cuidado, 40, $"SSD bem gasto: {wear}% usado", "Está chegando no fim do desgaste previsto.");
                 else score -= wear / 4;
             }
-            if (s.Temperature is { } t)
+            if (s.Temperature is { } t && (thermal is null || thermal.Max < thermal.Limit)) // senão, a regra de baixo já conta
             {
-                var limit = hdd ? 55 : s.TemperatureLimit ?? 70;
-                if (t >= limit) Add(Level.Cuidado, 31, $"Quente demais: {t} °C", "Melhore a ventilação e analise de novo.");
+                if (t >= HeatLimit(kind, s)) Add(Level.Cuidado, 31, $"Quente demais: {t} °C", "Melhore a ventilação e analise de novo.");
             }
             if (s.CrcErrors is > 0) Add(Level.Bom, 2, $"{s.CrcErrors:N0} erros de comunicação", "Costuma ser cabo ou adaptador, não o disco. Se o número subir, troque o cabo.");
             foreach (var a in s.Attributes.Where(a => a.FailedBefore))
@@ -66,6 +68,14 @@ public static class VerdictEngine
 
         if (surface is { Instant: > 0 } && surface.Instant * 10 > surface.Tested && erase is not { Passed: true, FullCheck: true })
             Add(Level.Bom, 5, "Superfície testada só em parte", $"Em {surface.Instant} de {surface.Tested} pontos o HD respondeu sem ler o prato, porque a área está vazia. Pra testar de verdade, zere o disco com conferência completa.");
+        if (thermal is not null && thermal.Max >= thermal.Limit)
+        {
+            var time = thermal.SecondsOver >= 60 ? $"uns {thermal.SecondsOver / 60:0} min" : "menos de 1 min";
+            // Um pico curto não rebaixa o disco: pode ser só falta de ventilação na bancada.
+            if (thermal.Max >= thermal.Limit + ThermalWatch.CriticalMargin || thermal.SecondsOver >= 300)
+                Add(Level.Cuidado, 31, $"Esquentou demais trabalhando: {thermal.Max} °C", $"Ficou {time} em {thermal.Limit} °C ou mais. Melhore a ventilação e teste de novo.");
+            else Add(Level.Bom, 5, $"Pico de {thermal.Max} °C trabalhando", $"Ficou {time} em {thermal.Limit} °C ou mais. Fique de olho na ventilação.");
+        }
         if (erase is { Stopped: false, Passed: false })
             Add(Level.Ruim, 80, "Falhou ao zerar o disco", $"{erase.WriteErrors} trechos não gravaram, {erase.ReadErrors} não leram e {erase.NotZero} não ficaram zerados. Pode ter sobrado dado antigo.");
         if (capacity is { Wrong: > 0 })

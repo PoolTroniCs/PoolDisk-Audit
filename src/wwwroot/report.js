@@ -9,6 +9,7 @@ host.addEventListener('message', async e => {
   $('headline').textContent = v.headline; $('advice').textContent = v.advice; $('lifeText').textContent = v.lifeText ?? '';
   $('score').textContent = v.score ?? '–'; $('lifeBox').hidden = v.lifePercent == null; $('life').textContent = v.lifePercent + '%';
   $('metrics').append(...metricItems(r)); $('reasons').append(...reasonItems(v.reasons)); $('speed').append(...speedItems(r));
+  $('heatBox').hidden = !r.thermal; $('heatDone').append(...heatItems(r));
   const map = r.surface?.map ?? '';
   $('mapBox').hidden = !map;
   if (map) $('map').append(...Array.from({ length: r.surface.planned }, (_, i) => el('i', null, { o: 'ok', l: 'slow', x: 'fail' }[map[i]] ?? '')));

@@ -23,6 +23,7 @@ public static partial class Feedback
             if (says is not null) text.AppendLine($"Pra mim é: **{says}**  ");
             foreach (var r in v.Reasons) text.AppendLine($"- {r.Title}");
             if (report.Surface is { } s) text.AppendLine($"- Superfície: {s.Tested}/{s.Planned} pontos, {s.Bad} falhas, {s.Slow} lentos");
+            if (report.Thermal is { } h) text.AppendLine($"- Temperatura trabalhando: {h.Min} a {h.Max} °C, limite {h.Limit} °C");
             if (report.Capacity is { } c) text.AppendLine($"- Capacidade: {c.GoodBytes / 1e9:0} de {c.TestedBytes / 1e9:0} GB conferidos");
             if (says is not null && report.Smart is { Attributes.Count: > 0 } smart)
             {

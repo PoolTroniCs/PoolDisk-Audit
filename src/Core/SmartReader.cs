@@ -20,10 +20,15 @@ public static partial class SmartReader
             if (Parse(json) is not { } data) continue;
             // Os registros extras vêm separados: alguns adaptadores travam neles.
             if (await RunAsync(disk.Number, type, ["-l", "selftest", "-l", "devstat"], ct) is { } logs) AddLogs(data, logs);
+            data.Adapter = type;
             return data;
         }
         return null;
     }
+
+    /// <summary>Consulta leve, pra usar durante um trabalho longo.</summary>
+    public static async Task<int?> TemperatureAsync(int number, string? adapter, CancellationToken ct) =>
+        await RunAsync(number, adapter, ["-A"], ct) is { } json ? Parse(json)?.Temperature : null;
 
     private static async Task<string?> RunAsync(int number, string? type, string[] options, CancellationToken ct)
     {

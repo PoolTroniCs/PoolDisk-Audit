@@ -107,6 +107,24 @@ long sent = 0; for (var sec = 1; sec <= 100; sec++) { sent += sec <= 60 ? 100_00
 Check("Velocidade: mostra a do momento, a média e os extremos", last is { Mbps: 50, Average: 80, Pct: 40 } && meter is { Min: 50, Max: 100 });
 Check("Velocidade: tempo que falta conta a conferência", Math.Abs(last.SecondsLeft - 240) < .01);
 
+// Temperatura: leituras simuladas, limite de 55 °C
+var heats = new List<Heat>(); var hot = new ThermalWatch(55, heats.Add);
+int[] degrees = [40, 54, 55, 54, 55, 60, 52]; for (var i = 0; i < degrees.Length; i++) hot.Add(degrees[i], i * 30);
+Check("Temperatura: apita só quando piora, sem repetir no limite", string.Join("", heats.Select(h => h.Alarm ? 1 : 0)) == "0010010");
+Check("Temperatura: níveis certos, com folga pra voltar", string.Join("", heats.Select(h => (int)h.Level)) == "0011120");
+Check("Temperatura: resumo", hot.Result is { Min: 40, Max: 60, SecondsOver: 30 });
+var many = new ThermalWatch(55, _ => { }); for (var i = 0; i < 1500; i++) many.Add(i == 777 ? 58 : 40, i * 30);
+Check("Temperatura: 12 horas cabem no gráfico sem perder o pico", many.Result!.Points is { Length: < 120 } mp && mp.Max() == 58);
+var fails = 0; Heat? lastHeat = null; var broken = new ThermalWatch(55, h => lastHeat = h);
+broken.Start(_ => { fails++; throw new AppException("x"); }, TimeSpan.FromMilliseconds(1)); await Task.Delay(300);
+Check("Temperatura: adaptador que falha para de ser consultado", await broken.StopAsync() is null && fails == 3 && lastHeat is { C: null });
+var stuck = new ThermalWatch(55, _ => { }); stuck.Start(async ct => { await Task.Delay(-1, ct); return 1; }, TimeSpan.FromSeconds(1)); await Task.Delay(50);
+Check("Temperatura: leitura travada não segura o fim do trabalho", await Task.WhenAny(stuck.StopAsync(), Task.Delay(3000)) is Task<ThermalResult?>);
+Verdict Hot(int max, double over) => VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd, null, null, new ThermalResult { Min = 35, Max = max, Limit = 55, SecondsOver = over });
+Check("Temperatura: normal não muda a nota", Hot(54, 0).Score == 100);
+Check("Temperatura: pico curto só desconta, calor longo ou crítico dá amarelo", Hot(56, 60) is { Level: Level.Bom, Score: 95 } && Hot(56, 600).Level == Level.Cuidado && Hot(60, 0).Level == Level.Cuidado);
+Check("Temperatura: relatório antigo continua abrindo", System.Text.Json.JsonSerializer.Deserialize<Report>(System.Text.Json.JsonSerializer.Serialize(Rep("0", 1), AppJson.Options).Replace("\"thermal\":null,", ""), AppJson.Options) is { Thermal: null });
+
 // Relato: nada pessoal pode sair
 var fb = Rep("3", 1, "SERIAL-XYZ"); fb.Disk = fb.Disk with { Serial = "OUTRO-SERIAL" };
 var (ft, fbody) = Feedback.Build("0.3.0", fb.Disk, fb, null, "Ruim");

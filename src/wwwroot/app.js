@@ -40,6 +40,10 @@ function receive(m) {
       for (let i = s.cells.length, end = Math.floor(s.total * m.pct / 100); i < end; i++) s.cells[i] = { state: 'wipe', at: performance.now() };
       break;
     }
+    case 'temp':
+      if (!s.busy) return;
+      s.heat = m.heat; if (m.heat.alarm) chime('calor');
+      updateItem(m.id); if (m.id === current && s.live) drawHeat(s); return;
     case 'result': s.fresh = s.busy !== 'write'; if (s.fresh) chime(m.report.verdict.level); Object.assign(s, { report: m.report, changes: m.changes, rows: m.rows, message: m.warning ?? '', busy: null });
       if (viewing) post({ cmd: 'history' }); break;
     case 'canceled': s.busy = null; s.failed = false; s.message = 'Você parou o teste.'; break;
@@ -53,7 +57,7 @@ function receive(m) {
 function analyze(id) {
   const s = of(id);
   if (s.busy) return;
-  Object.assign(s, { busy: 'analyze', pct: 0, live: null, stage: 'Preparando', cells: [], report: null, message: '' });
+  Object.assign(s, { busy: 'analyze', heat: null, pct: 0, live: null, stage: 'Preparando', cells: [], report: null, message: '' });
   updateItem(id); if (id === current) drawView();
   post({ cmd: 'analyze', id });
 }
@@ -95,6 +99,8 @@ function updateItem(id) {
   const d = disks.find(x => x.id === id); if (b.firstChild.className !== kindBadge(d).className) b.firstChild.replaceWith(kindBadge(d));
   b.className = 'disk ' + (s.busy ? 'busy' : s.report ? tones[s.report.verdict.level] : '');
   b.setAttribute('aria-current', id === current && !viewing);
+  const info = b.querySelector('.info'); info.querySelector('b')?.remove(); // temperatura na lista, mesmo olhando outro disco
+  if (s.busy && s.heat?.c) info.append(el('b', ` · ${s.heat.c} °C`, s.heat.level));
   b.lastChild.style.transform = `scaleX(${s.busy ? s.pct / 100 : 0})`;
 }
 
@@ -132,8 +138,18 @@ function drawLive(s) {
   c.beginPath(); c.arc(Math.min(W - 9, Math.max(9, x)), y(v), 9, 0, 7); c.fillStyle = '#eef4ff'; c.fill();
 }
 
+function drawHeat(s) {
+  const h = s.heat, box = $('heat'); box.hidden = !h; if (!h) return;
+  box.className = h.c == null ? 'off' : h.level;
+  $('heatNow').textContent = h.c == null ? '– °C' : h.c + ' °C';
+  $('heatTitle').textContent = h.c == null ? 'Sem leitura de temperatura' : { normal: 'Temperatura normal', quente: 'Quente demais', critico: 'Perigo: muito quente' }[h.level];
+  $('heatText').textContent = h.c == null ? 'O disco ou o adaptador não está informando.' : { normal: `Máxima até agora: ${h.max} °C`, quente: 'Coloque um ventilador soprando no disco.', critico: 'Ventile agora ou clique em Parar e deixe esfriar.' }[h.level];
+  $('heatGraph').replaceChildren(...(h.points.length ? [heatChart(h.points, h.limit, 'Agora')] : []));
+}
+
 function drawProgress(s) {
   const live = !!s.live;
+  if (live && $('live').hidden) drawHeat(s);
   $('live').hidden = !live; $('verdict').classList.toggle('live', live);
   if (live) { drawLive(s); return; }
   $('stageName').textContent = s.stage;
@@ -189,6 +205,7 @@ function drawReport(r, s) {
   $('metrics').replaceChildren(...items);
   $('reasons').replaceChildren(...reasonItems(r.verdict.reasons));
   $('speed').replaceChildren(...speedItems(r));
+  $('heatBox').hidden = !r.thermal; $('heatDone').replaceChildren(...heatItems(r));
   $('notes').replaceChildren(...r.notes.map(n => el('li', n)));
   $('attrs').replaceChildren(...attrRows(r));
   $('historyBox').hidden = !s.rows.length;
@@ -243,7 +260,7 @@ function setSound(on) { sound = on; $('sound').textContent = on ? 'Som ligado' :
 function chime(level) { // sobe = bom, repete = cuidado, desce = ruim
   if (!sound) return;
   audio ??= new AudioContext(); audio.resume();
-  const notes = { bom: [523, 659, 784], cuidado: [523, 523], ruim: [330, 247, 165], desconhecido: [440] }[level];
+  const notes = { bom: [523, 659, 784], cuidado: [523, 523], ruim: [330, 247, 165], calor: [988, 740, 988, 740], desconhecido: [440] }[level];
   notes.forEach((f, i) => {
     const o = audio.createOscillator(), v = audio.createGain(), t = audio.currentTime + i * .17;
     o.type = level === 'ruim' ? 'sawtooth' : 'sine'; o.frequency.value = f;
@@ -335,7 +352,7 @@ function pulse(t, tone, w) {
 }
 
 $('go').onclick = () => of(current).busy ? post({ cmd: 'cancel', id: current }) : analyze(current);
-$('write').onclick = () => { const s = of(current); Object.assign(s, { busy: 'write', pct: 0, live: null, stage: 'Testando a gravação', message: '' }); updateItem(current); drawView(); post({ cmd: 'write', id: current }); };
+$('write').onclick = () => { const s = of(current); Object.assign(s, { busy: 'write', heat: null, pct: 0, live: null, stage: 'Testando a gravação', message: '' }); updateItem(current); drawView(); post({ cmd: 'write', id: current }); };
 $('all').onclick = () => disks.forEach(d => analyze(d.id));
 $('pdf').onclick = () => savePdf({ id: current });
 $('label').onclick = () => savePdf({ id: current }, 'label');
@@ -343,7 +360,7 @@ $('capacity').onclick = () => { $('capacityName').textContent = $('name').textCo
 $('capacityNo').onclick = () => $('capacityBox').close();
 $('capacityYes').onclick = () => {
   $('capacityBox').close();
-  Object.assign(of(current), { busy: 'capacity', pct: 0, live: null, stage: 'Preparando o teste de capacidade', message: '' });
+  Object.assign(of(current), { busy: 'capacity', heat: null, pct: 0, live: null, stage: 'Preparando o teste de capacidade', message: '' });
   updateItem(current); drawView(); post({ cmd: 'capacity', id: current });
 };
 $('erase').onclick = () => {
@@ -365,7 +382,7 @@ $('eraseNo').onclick = () => $('eraseBox').close();
 $('eraseYes').onclick = () => {
   const id = current, s = of(id);
   $('eraseBox').close();
-  Object.assign(s, { busy: 'erase', pct: 0, live: null, stage: 'Preparando o disco', message: '', cells: [], failed: false });
+  Object.assign(s, { busy: 'erase', heat: null, pct: 0, live: null, stage: 'Preparando o disco', message: '', cells: [], failed: false });
   updateItem(id); drawView(); post({ cmd: 'erase', id, word: $('eraseWord').value, full: $('eraseFull').checked });
 };
 $('wrong').onclick = () => openFeedback(true);

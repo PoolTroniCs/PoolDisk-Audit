@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace PoolDiskAudit.Core;
 
 public enum DiskKind { Desconhecido, Hdd, Ssd, Nvme }
@@ -12,6 +14,8 @@ public sealed record SmartAttribute(int Id, string Name, int Value, int Worst, i
 public sealed class SmartData
 {
     public string? Model { get; set; }
+    /// <summary>Protocolo do adaptador que funcionou, pra não testar todos de novo.</summary>
+    [JsonIgnore] public string? Adapter { get; set; }
     public string? Serial { get; set; }
     public string? Firmware { get; set; }
     public DiskKind Kind { get; set; }
@@ -97,6 +101,7 @@ public sealed class Report
     public double? WriteMbps { get; set; }
     public CapacityResult? Capacity { get; set; }
     public EraseResult? Erase { get; set; }
+    public ThermalResult? Thermal { get; set; }
     public required Verdict Verdict { get; set; }
     public List<string> Notes { get; set; } = [];
 }

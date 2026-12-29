@@ -116,9 +116,8 @@ internal sealed class MainForm : Form
                     if (!_reports.TryGetValue(id, out var report)) throw new AppException("Analise o disco antes de testar a gravação.");
                     if (report.Verdict.Level == Level.Ruim) throw new AppException("Não vou gravar num disco em vermelho: isso pode terminar de matar ele.");
                     var disk = DiskDetector.Require(id);
-                    var mbps = await Task.Factory.StartNew(() => DiskTester.WriteSpeed(disk,
-                        live => Send(new { type = "writeProgress", id, live.Pct, live }), ct), ct, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-                    report.WriteMbps = mbps;
+                    (report.WriteMbps, var heat) = await WatchedAsync(id, disk, report, "writeProgress", tick => DiskTester.WriteSpeed(disk, tick, ct));
+                    Judge(report, heat);
                     SaveAndSend(id, report);
                 });
                 break;
@@ -129,9 +128,8 @@ internal sealed class MainForm : Form
                     if (!_reports.TryGetValue(id, out var report)) throw new AppException("Analise o disco antes de testar a capacidade.");
                     if (report.Verdict.Level == Level.Ruim) throw new AppException("Não vou gravar num disco em vermelho: isso pode terminar de matar ele.");
                     var disk = DiskDetector.Require(id);
-                    report.Capacity = await Task.Factory.StartNew(() => CapacityTester.RunOnDisk(disk,
-                        live => Send(new { type = "writeProgress", id, live.Pct, live }), ct), ct, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-                    report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity);
+                    (report.Capacity, var heat) = await WatchedAsync(id, disk, report, "writeProgress", tick => CapacityTester.RunOnDisk(disk, tick, ct));
+                    Judge(report, heat);
                     SaveAndSend(id, report);
                 });
                 break;
@@ -140,15 +138,14 @@ internal sealed class MainForm : Form
                 var full = doc.RootElement.GetProperty("full").GetBoolean();
                 await RunAsync(id, async ct =>
                 {
-                    if (!_reports.ContainsKey(id)) throw new AppException("Analise o disco antes de apagar, pra gente comparar o antes e depois.");
+                    if (!_reports.TryGetValue(id, out var before)) throw new AppException("Analise o disco antes de apagar, pra gente comparar o antes e depois.");
                     var disk = DiskDetector.Require(id);
-                    var erase = await Task.Factory.StartNew(() => Eraser.RunOnDisk(disk, word, full,
-                        live => Send(new { type = "eraseProgress", id, live.Pct, live }), ct), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                    var (erase, heat) = await WatchedAsync(id, disk, before, "eraseProgress", tick => Eraser.RunOnDisk(disk, word, full, tick, ct));
                     if (erase.Stopped)
                         throw new AppException($"Você parou. Já tinham sido zerados {100.0 * erase.Erased / erase.Size:0.#}% do disco e a tabela de partições. O que foi apagado não volta.");
                     var report = await Analyzer.RunAsync(id, Send, ct);
                     report.Erase = erase;
-                    report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, null, erase);
+                    Judge(report, heat);
                     if (erase.Passed) report.Notes.Insert(0, $"Disco zerado em {erase.When:dd/MM/yyyy HH:mm}, com conferência {(erase.FullCheck ? "completa" : "por amostragem")} sem erro. Pra usar de novo, crie uma partição no Windows.");
                     _reports[id] = report;
                     SaveAndSend(id, report);
@@ -179,6 +176,32 @@ internal sealed class MainForm : Form
             case "openPdf" when File.Exists(_lastPdf): ShellOpen.Try(_lastPdf!); break;
             case "showPdf" when File.Exists(_lastPdf): ShellOpen.Try("explorer.exe", $"/select,\"{_lastPdf}\""); break;
         }
+    }
+
+    /// <summary>Refaz o veredito com tudo que já foi testado. Se teve mais de um trabalho, vale o mais quente.</summary>
+    private static void Judge(Report report, ThermalResult? heat)
+    {
+        if (heat is not null && (report.Thermal is null || heat.Max >= report.Thermal.Max)) report.Thermal = heat;
+        report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity, report.Erase, report.Thermal);
+    }
+
+    /// <summary>Roda um trabalho longo acompanhando a temperatura. Se a leitura falhar, o trabalho segue igual.</summary>
+    private async Task<(T, ThermalResult?)> WatchedAsync<T>(string id, DiskInfo disk, Report last, string type, Func<Action<Live>, T> work)
+    {
+        var watch = new ThermalWatch(VerdictEngine.HeatLimit(last.Disk.Kind, last.Smart), heat => Send(new { type = "temp", id, heat }));
+        var readable = last.Smart?.Temperature is not null;
+        if (!readable) Send(new { type = "temp", id, heat = new Heat(null, 0, 0, HeatLevel.Normal, false, []) });
+        try
+        {
+            var result = await Task.Factory.StartNew(() => work(live =>
+            {
+                // Só começa depois que o disco já está trabalhando, pra não atrapalhar o preparo.
+                if (readable) watch.Start(ct => SmartReader.TemperatureAsync(disk.Number, last.Smart!.Adapter, ct), TimeSpan.FromSeconds(30));
+                Send(new { type, id, live.Pct, live });
+            }), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            return (result, await watch.StopAsync());
+        }
+        finally { await watch.StopAsync(); }
     }
 
     /// <summary>Guarda no histórico e manda pra tela já com a comparação. Se não der pra salvar, o resultado aparece do mesmo jeito.</summary>

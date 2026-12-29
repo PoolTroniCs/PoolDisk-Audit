@@ -128,3 +128,21 @@ pre{max-height:210px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;b
 @keyframes reveal{from{opacity:0;transform:translateY(18px) scale(.96)}}
 @media(max-width:1080px){.stage{gap:26px;grid-template-columns:320px minmax(0,1fr)}.verdict h3{font-size:44px}.scores{gap:26px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+/* Temperatura */
+.heatChart{width:100%;height:auto;display:block;font:11px "Segoe UI",sans-serif}
+.heatChart text{fill:var(--dim)}.heatChart .limitText{fill:#ff4766}
+.heatChart .axis{stroke:#1f2945}.heatChart .limit{stroke:#ff4766;stroke-dasharray:6 5;stroke-width:1.5}
+.heatChart .line{fill:none;stroke:var(--heat,#ff9d5c);stroke-width:2.5;stroke-linejoin:round}
+.heatChart .area{fill:var(--heat,#ff9d5c);opacity:.13}.heatChart .dot{fill:var(--heat,#ff9d5c)}
+#heat{--heat:#2bff9e;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 16px;align-items:center;margin-bottom:14px;padding:12px 14px;border:1px solid color-mix(in srgb,var(--heat) 45%,transparent);border-radius:8px;background:color-mix(in srgb,var(--heat) 7%,transparent)}
+#heat[hidden]{display:none}
+#heat.quente{--heat:#ffc02e}#heat.critico{--heat:#ff4766;animation:hot 1s infinite alternate}#heat.off{--heat:#93a1c4}
+#heatNow{font:700 40px/1 Bahnschrift,"Segoe UI",sans-serif;color:var(--heat);font-variant-numeric:tabular-nums}
+#heatTitle{display:block;color:var(--heat);font-size:16px}
+#heatText{color:var(--dim);font:14px/1.4 "Segoe UI",sans-serif}
+#heatGraph{grid-column:1/-1}
+#heatBox{margin-top:18px}
+.disk .info b{color:var(--heat);font-weight:600}
+.disk .quente{--heat:#ffc02e}.disk .critico{--heat:#ff4766}.disk .normal{--heat:#2bff9e}
+@keyframes hot{to{box-shadow:0 0 22px #ff476680}}
+@media (prefers-reduced-motion:reduce){#heat.critico{animation:none}}

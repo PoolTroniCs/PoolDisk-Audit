@@ -52,6 +52,7 @@
         <p id="advice"></p>
         <div class="bar" id="bar"><i></i></div>
         <div id="live" hidden>
+          <div id="heat" hidden><b id="heatNow"></b><div><strong id="heatTitle"></strong><span id="heatText"></span></div><div id="heatGraph"></div></div>
           <dl id="liveStats"></dl>
           <canvas id="graph" width="1000" height="260" role="img" aria-label="Velocidade ao longo do disco"></canvas>
         </div>
@@ -70,7 +71,7 @@
       <dl id="metrics"></dl>
       <div class="cols">
         <section><h4>Por que esse resultado</h4><ul id="reasons" class="reasons"></ul></section>
-        <section><h4>Velocidade</h4><div id="speed"></div><ul id="notes"></ul></section>
+        <section><h4>Velocidade</h4><div id="speed"></div><div id="heatBox"><h4>Temperatura no trabalho</h4><div id="heatDone"></div></div><ul id="notes"></ul></section>
       </div>
       <section id="historyBox" class="history"><h4>Histórico deste disco</h4><ul id="changes" class="reasons"></ul><div id="rows"></div></section>
       <details><summary>Ver detalhes técnicos</summary>

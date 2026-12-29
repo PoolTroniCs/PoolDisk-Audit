@@ -14,12 +14,31 @@ function metricItems(r) {
   return [
     ['Tempo ligado', m.hours != null && nf(m.hours) + ' h'], ['Vezes ligado', m.powerCycles != null && nf(m.powerCycles)],
     ['Temperatura', m.temperature != null && m.temperature + ' °C'], ['Total gravado', m.writtenTb != null && nf(m.writtenTb, 1) + ' TB'],
+    ['Máxima trabalhando', r.thermal && r.thermal.max + ' °C'],
     ['Setores remapeados', hdd && m.reallocated != null && nf(m.reallocated)], ['Setores instáveis', hdd && m.pending != null && nf(m.pending)],
     ['Reserva', m.spare != null && m.spare + '%'], ['Conexão', m.linkSpeed],
     ['Apagamento', r.erase && (r.erase.passed ? 'Zerado e conferido' : 'Com falhas')],
     ['Capacidade', r.capacity && (r.capacity.passed ? 'Confere' : 'Não confere')],
     ['Pontos lidos', r.surface && `${r.surface.tested} de ${r.surface.planned}`]
   ].filter(x => x[1]).map(([k, x]) => { const e = el('div'); e.append(el('dt', k), el('dd', x)); return e; });
+}
+/* Temperatura ao longo do trabalho, com a linha do limite. O eixo é o tempo. */
+function heatChart(points, limit, end = 'Fim') {
+  const make = (tag, attrs, text) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text) e.textContent = text; return e; };
+  const W = 500, H = 110, top = 16, base = 88, low = Math.min(...points, 30) - 2, high = Math.max(...points, limit) + 4;
+  const y = c => base - (base - top) * (c - low) / (high - low), x = i => points.length < 2 ? 5 : 5 + i * (W - 10) / (points.length - 1);
+  const s = make('svg', { viewBox: `0 0 ${W} ${H}`, class: 'heatChart', role: 'img', 'aria-label': `Temperatura: agora ${points.at(-1)} °C, máxima ${Math.max(...points)} °C, limite ${limit} °C` });
+  const line = points.map((c, i) => `${x(i).toFixed(1)},${y(c).toFixed(1)}`).join(' ');
+  s.append(make('line', { x1: 0, x2: W, y1: base, y2: base, class: 'axis' }), make('line', { x1: 0, x2: W, y1: y(limit), y2: y(limit), class: 'limit' }),
+    make('text', { x: 0, y: y(limit) - 4, class: 'limitText' }, `limite ${limit} °C`),
+    make('polygon', { points: `${x(0)},${base} ${line} ${x(points.length - 1)},${base}`, class: 'area' }), make('polyline', { points: line, class: 'line' }),
+    make('circle', { cx: x(points.length - 1), cy: y(points.at(-1)), r: 4, class: 'dot' }),
+    make('text', { x: 0, y: H - 6 }, 'Começo'), make('text', { x: W, y: H - 6, 'text-anchor': 'end' }, end));
+  return s;
+}
+function heatItems(r) {
+  const h = r.thermal; if (!h) return [];
+  return [heatChart(h.points, h.limit), el('p', `De ${h.min} a ${h.max} °C, média de ${nf(h.average)} °C.`)];
 }
 const reasonItems = list => list.map(x => { const e = el('li', null, tones[x.level]); e.append(el('strong', x.title), el('span', x.text)); return e; });
 function speedItems(r) {
