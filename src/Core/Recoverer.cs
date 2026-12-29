@@ -10,10 +10,14 @@ public sealed class Recovery
     public List<Reason> Diagnosis { get; } = [];
     public RecoverTree Tree { get; } = new();
     public bool Scanned { get; set; }
+    /// <summary>Busca por tipo que parou no meio e pode continuar.</summary>
+    public CarveResult? Paused { get; set; }
     internal HashSet<long> Opened { get; } = [];
 }
 
-public sealed record SaveResult(int Saved, long Bytes, int Empty, int Damaged, int Failed, int Blocked, bool Stopped, string Folder, string Summary);
+public sealed record SaveGroup(string Name, int Files, long Bytes);
+public sealed record SaveProblem(string Why, string Path);
+public sealed record SaveResult(int Saved, long Bytes, int Empty, int Damaged, int Failed, int Blocked, bool Stopped, string Folder, string Summary, List<SaveGroup> Groups, List<SaveProblem> Problems);
 
 /// <summary>Recupera arquivos de disco em RAW. O disco nunca é gravado: tudo vai pra uma pasta em outro disco.</summary>
 public static partial class Recoverer
@@ -131,9 +135,10 @@ public static partial class Recoverer
     }
 
     /// <summary>Busca por tipo no disco inteiro. Também abre partições perdidas que aparecerem.</summary>
-    public static CarveResult Scan(RawSource s, Recovery r, Action<Live> report, Action<int, string> cell, CancellationToken ct, HeatPause? rest = null)
+    public static CarveResult Scan(RawSource s, Recovery r, Action<Live> report, Action<int, string> cell, CancellationToken ct, HeatPause? rest = null, CarveResult? state = null, Action<CarveResult>? save = null)
     {
-        var found = Carver.Run(s, report, cell, ct, rest);
+        var old = state is { Done: true } ? $" de {state.When:dd/MM/yyyy HH:mm}" : "";
+        var found = Carver.Run(s, report, cell, ct, rest, state, save); r.Paused = found.Done ? null : found;
         if (!found.Stopped)
         {
             var n = 0;
@@ -151,8 +156,8 @@ public static partial class Recoverer
         var root = r.Tree.Add(0, r.Scanned ? $"Busca por tipo, {DateTime.Now:HH:mm}" : "Busca por tipo", true); r.Scanned = true;
         // O que já apareceu com nome e pasta não precisa vir de novo sem nome.
         var named = r.Tree.All.Where(n => !n.Deleted && n.Blocked is null && n.Content is { Start: >= 0 }).Select(n => n.Content!.Start).ToHashSet();
-        var repeated = found.Files.RemoveAll(f => named.Contains(f.At));
-        foreach (var group in found.Files.GroupBy(f => f.Group).OrderBy(g => g.Key))
+        var files = found.Files.Where(f => !named.Contains(f.At)).ToList(); var repeated = found.Files.Count - files.Count;
+        foreach (var group in files.GroupBy(f => f.Group).OrderBy(g => g.Key))
         {
             var folder = r.Tree.Add(root, group.Key, true);
             foreach (var type in group.GroupBy(f => f.Ext).OrderBy(g => g.Key))
@@ -161,8 +166,8 @@ public static partial class Recoverer
                 foreach (var f in type) r.Tree.Add(sub, $"{type.Key}_{++i:000000}.{type.Key}", false, f.Size, null, false, f);
             }
         }
-        r.Diagnosis.Add(new(found.Files.Count + repeated > 0 ? Level.Bom : Level.Cuidado, $"Busca por tipo{(found.Stopped ? $" parada em {100.0 * found.Read / s.Size:0}%" : "")}: {found.Files.Count:N0} arquivos{(repeated > 0 ? " a mais" : "")}",
-            (repeated > 0 ? $"Outros {repeated:N0} já estavam na lista, com nome. " : "") + (found.Files.Count > 0 ? "Vêm sem o nome e a pasta originais. " : "") + "Arquivo que estava dividido em pedaços fica de fora." + (found.BadBytes > 0 ? $" {found.BadBytes / 1024:N0} KB do disco não leram." : "")));
+        r.Diagnosis.Add(new(found.Files.Count > 0 ? Level.Bom : Level.Cuidado, $"Busca por tipo{old}{(found.Stopped ? $" parada em {100.0 * found.Read / s.Size:0}%" : "")}: {files.Count:N0} arquivos{(repeated > 0 ? " a mais" : "")}",
+            (repeated > 0 ? $"Outros {repeated:N0} já estavam na lista. " : "") + (files.Count > 0 ? "Vêm sem o nome e a pasta originais. " : "") + "Arquivo que estava dividido em pedaços fica de fora." + (found.BadBytes > 0 ? $" {found.BadBytes / 1024:N0} KB do disco não leram." : "")));
         return found;
     }
 
@@ -204,9 +209,14 @@ public static partial class Recoverer
         s.Patient = true;
         var meter = new Meter(report, "Salvando", Math.Max(1, total), 0, 100);
         var log = new StringBuilder(); int saved = 0, empty = 0, damaged = 0, failed = 0, blocked = 0; long bytes = 0, passed = 0; var stopped = false;
+        var groups = new Dictionary<string, (int Files, long Bytes)>(); var problems = new List<SaveProblem>();
         var folders = new Dictionary<int, string> { [0] = folder };
         string FolderOf(int id) => folders.TryGetValue(id, out var p) ? p : folders[id] = Path.Combine(FolderOf(tree[id].Parent), SafeName(tree[id].Name));
-        void Note(Node f, string why) { if (log.Length < 5 << 20) log.AppendLine($"{why}: {string.Join('\\', tree.PathOf(f.Id).Skip(1).Select(n => n.Name))}"); }
+        void Note(Node f, string why)
+        {
+            var path = string.Join('\\', tree.PathOf(f.Id).Skip(1).Select(n => n.Name));
+            if (log.Length < 5 << 20) log.AppendLine($"{why}: {path}"); if (problems.Count < 300) problems.Add(new(why, path));
+        }
 
         foreach (var f in files.OrderBy(f => f.Id))
         {
@@ -226,7 +236,7 @@ public static partial class Recoverer
                 if (zeros && f.Size > 0) { File.Delete(path); empty++; Note(f, "Só tinha zeros, o conteúdo já se foi"); continue; }
                 if (f.When is { } when) try { File.SetLastWriteTime(path, when); } catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException) { }
                 if (bad > 0) { damaged++; Note(f, $"Salvo com {bad:N0} bytes que não leram"); }
-                saved++; bytes += f.Size;
+                saved++; bytes += f.Size; var kind = RecoverTree.KindOf(f.Name); var g = groups.GetValueOrDefault(kind); groups[kind] = (g.Files + 1, g.Bytes + f.Size);
             }
             catch (OperationCanceledException) { if (path is not null) TryDelete(path); stopped = true; break; }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
@@ -239,7 +249,7 @@ public static partial class Recoverer
         var summary = Path.Combine(folder, "Resumo da recuperação.txt");
         File.WriteAllText(summary, $"PoolDisk Audit, recuperação de {DateTime.Now:dd/MM/yyyy HH:mm}\r\n\r\nSalvos: {saved:N0} ({Size(bytes)})\r\nSalvos com pedaço faltando: {damaged:N0}\r\nVazios, não salvos: {empty:N0}\r\nBloqueados: {blocked:N0}\r\nFalharam: {failed:N0}\r\n"
             + (stopped ? "Você parou antes do fim.\r\n" : "") + "\r\nAbra alguns arquivos pra conferir: vir com o tamanho certo não garante que o conteúdo está inteiro.\r\n\r\n" + log, new UTF8Encoding(true));
-        return new(saved, bytes, empty, damaged, failed, blocked, stopped, folder, summary);
+        return new(saved, bytes, empty, damaged, failed, blocked, stopped, folder, summary, groups.OrderByDescending(g => g.Value.Files).Select(g => new SaveGroup(g.Key, g.Value.Files, g.Value.Bytes)).ToList(), problems);
         static void TryDelete(string p) { try { File.Delete(p); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
     }
 }

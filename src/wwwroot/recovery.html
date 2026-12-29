@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'">
+<title>Relatório da recuperação</title>
+<link rel="stylesheet" href="report.css">
+</head>
+<body>
+<header><img id="logo" src="logo.svg" alt=""><div><h1>PoolDisk Audit</h1><p>Relatório da recuperação de arquivos</p></div><p id="when"></p></header>
+<section class="disk"><h2 id="name"></h2><p id="meta"></p></section>
+<section id="verdict"><div><h3 id="headline"></h3><p id="advice"></p></div><div class="big"><b id="saved"></b><span>arquivos salvos</span></div></section>
+<dl id="metrics"></dl>
+<div class="cols">
+  <section><h4>O que voltou</h4><table><thead><tr><th>Tipo</th><th>Arquivos</th><th>Tamanho</th></tr></thead><tbody id="groups"></tbody></table></section>
+  <section><h4>Estado do disco</h4><ul id="reasons"></ul></section>
+</div>
+<section id="historyBox"><h4 id="problemTitle"></h4><table><thead><tr><th>Arquivo</th><th>O que aconteceu</th></tr></thead><tbody id="problems"></tbody></table><p id="more" class="legend"></p></section>
+<footer id="foot"></footer>
+<script src="common.js"></script><script src="paper.js"></script>
+</body>
+</html>

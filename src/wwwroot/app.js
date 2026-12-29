@@ -15,7 +15,7 @@ function receive(m) {
     for (const id of state.keys()) if (!disks.some(d => d.id === id)) state.delete(id);
     if (!disks.some(d => d.id === current)) current = disks[0]?.id ?? null;
     if (target && !disks.some(d => d.id === target)) { target = null; closeErase(); }
-    if (asking && !disks.some(d => d.id === asking)) { asking = null; for (const x of ['readBox', 'prepareBox', 'stableBox', 'selfBox', 'rescueBox', 'photoBox', 'recoverBox', 'sureBox']) if ($(x).open) $(x).close(); } // tiraram o disco com a janela aberta
+    if (asking && !disks.some(d => d.id === asking)) { asking = null; for (const x of ['readBox', 'prepareBox', 'stableBox', 'selfBox', 'rescueBox', 'photoBox', 'recoverBox', 'leftBox', 'sureBox']) if ($(x).open) $(x).close(); } // tiraram o disco com a janela aberta
     if (goal && !disks.some(d => d.id === goal)) { goal = null; for (const x of ['sureBox', 'rescueBox']) if ($(x).open) $(x).close(); }
     drawList(); drawView(); return;
   }
@@ -27,6 +27,9 @@ function receive(m) {
     $('openPdf').hidden = $('showPdf').hidden = !m.path; return;
   }
   if (m.type === 'labelSetup') { openLabels(m); return; }
+  if (m.type === 'compareSetup') { openCompare(m); return; }
+  if (m.type === 'compare') { drawCompare(m); return; }
+  if (m.type === 'watch') { drawWatch(m); return; }
   if (m.type === 'feedback') { draft = m; drawPreview(); return; }
   if (m.type === 'feedbackSent') {
     if (m.ok) $('feedbackBox').close();
@@ -219,6 +222,8 @@ function drawView() {
   $('prepare').disabled = !!s.busy || !r || !admin || d.isSystem || !!d.letters.length || v.level === 'ruim';
   $('prepare').title = d.isSystem ? 'O disco do Windows já está em uso' : d.letters.length ? 'Já tem partição e letra. Pra refazer, zere antes' : !admin ? 'Abra o app como administrador'
     : v?.level === 'ruim' ? 'Bloqueado: disco em vermelho pode perder seus arquivos' : 'Cria a partição e formata, só em disco limpo';
+  $('left').disabled = $('read').disabled || d.isSystem; $('left').title = d.isSystem ? 'O disco do Windows está em uso' : !admin ? $('read').title : 'Vê se um programa de recuperação ainda acharia arquivos aqui';
+  $('certificate').disabled = $('pdf').disabled || !s.rows.some(h => h.certificate); $('certificate').title = $('certificate').disabled ? 'Sai depois de um zeramento completo que passou na conferência' : 'PDF com a prova do último zeramento completo';
   $('capacity').disabled = $('write').disabled || d.isSystem;
   $('capacity').title = d.isSystem ? 'Não faço esse teste no disco do Windows' : $('write').disabled ? $('write').title : 'Confere se o disco guarda mesmo o tamanho que promete';
   $('erase').textContent = s.resume && !s.busy ? `Continuar zerando (${pctText(s.resume)})` : 'Zerar disco';
@@ -278,7 +283,7 @@ function drawPast() {
   const list = past.filter(d => ((pastNicks[d.key] ?? '') + ' ' + d.model + ' ' + d.serial).toLowerCase().includes(q));
   $('pastList').replaceChildren(...(list.length ? list.map(d => {
     const e = el('section', null, 'past'); const nick = pastNicks[d.key], b = el('button', nick ? 'Trocar apelido' : 'Dar apelido', 'link'), p = el('p', `${nick ? d.model + ' · ' : ''}${size(d.size)} · serial ${d.serial} `);
-    b.onclick = () => openNick({ key: d.key }, nick, `${d.model}, serial ${d.serial}`); p.append(b);
+    b.onclick = () => openNick({ key: d.key }, nick, `${d.model}, serial ${d.serial}`); p.append(b); if (d.rows.some(h => h.certificate)) { const c = el('button', 'Certificado', 'link'); c.onclick = () => savePdf({ key: d.key }, 'certificate'); p.append(' ', c); }
     e.append(el('h4', nick || d.model), p, historyTable(d.rows, d.key)); return e;
   }) : [el('p', past.length ? 'Nenhum disco com esse apelido, modelo ou serial.' : 'Nada por aqui ainda. Analise um disco e ele entra no histórico.')]));
 }
@@ -389,7 +394,7 @@ function chip(s, t, now, tone) {
   g.globalAlpha = 1; s.busy ? percent(s, tone) : pulse(t, tone, 70);
 }
 function percent(s, tone) { // no meio do desenho: o que está rodando e quanto já foi
-  const name = s.pause ? 'PAUSADO' : s.live ? { Zerando: 'ZERANDO', Conferindo: 'CONFERINDO', Gravando: 'GRAVANDO', 'Lendo tudo': 'LENDO', Estabilidade: 'ESTABILIDADE', Copiando: 'RESGATANDO', 'Buscando arquivos': 'BUSCANDO', Salvando: 'SALVANDO', 'Voltando nos pulados': 'VOLTANDO', 'Insistindo nos difíceis': 'INSISTINDO' }[s.live.stage] ?? 'GRAVAÇÃO' : { write: 'GRAVAÇÃO', read: 'PREPARANDO', stable: 'PREPARANDO', rescue: 'PREPARANDO', recover: 'PROCURANDO', target: 'RECEBENDO', self: 'AUTOTESTE', prepare: 'FORMATANDO', capacity: 'PREPARANDO', erase: s.pct ? 'ANALISANDO' : 'PREPARANDO' }[s.busy] ?? 'ANALISANDO';
+  const name = s.pause ? 'PAUSADO' : s.live ? { Zerando: 'ZERANDO', Conferindo: 'CONFERINDO', Gravando: 'GRAVANDO', 'Lendo tudo': 'LENDO', Estabilidade: 'ESTABILIDADE', Copiando: 'RESGATANDO', 'Buscando arquivos': 'BUSCANDO', 'Procurando restos': 'PROCURANDO', Salvando: 'SALVANDO', 'Voltando nos pulados': 'VOLTANDO', 'Insistindo nos difíceis': 'INSISTINDO' }[s.live.stage] ?? 'GRAVAÇÃO' : { write: 'GRAVAÇÃO', read: 'PREPARANDO', stable: 'PREPARANDO', rescue: 'PREPARANDO', recover: 'PROCURANDO', target: 'RECEBENDO', self: 'AUTOTESTE', prepare: 'FORMATANDO', capacity: 'PREPARANDO', erase: s.pct ? 'ANALISANDO' : 'PREPARANDO' }[s.busy] ?? 'ANALISANDO';
   g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = tone; g.shadowBlur = 18; g.fillStyle = '#ffffff';
   g.font = '700 82px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(Math.floor(s.pct) + '%', 0, 24);
   g.shadowBlur = 0; g.fillStyle = tone; g.font = '600 25px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(name, 0, 62);
@@ -412,23 +417,25 @@ $('labelMany').onclick = () => askLabels(null);
 // Etiquetas: os discos conectados e a última análise de cada disco do histórico, sem repetir
 let labelWant = null, labelItems = [];
 const askLabels = want => { labelWant = want; post({ cmd: 'labelSetup' }); };
-function openLabels(m) {
-  labelItems = [];
-  const add = (item, name, sub, level, on) => labelItems.push({ item, name, sub, level, on });
+function analyses(m, want) { // os discos ligados e a última análise de cada disco do histórico
+  const list = [], add = (item, name, sub, level, on) => list.push({ item, name, sub, level, on });
   const seen = new Set();
   for (const d of disks) {
     const r = of(d.id).report; if (!r) continue;
     const model = r.smart?.model ?? d.model, serial = r.smart?.serial;
     if (serial) seen.add(model + '|' + serial);
-    if (labelWant?.key && past.some(p => p.key === labelWant.key && p.model === model && p.serial === serial)) continue; // pediu uma análise antiga desse disco
-    add({ id: d.id }, of(d.id).nick || model, `${size(d.size)} · ${serial ?? 'sem serial'} · conectado`, r.verdict.level, labelWant?.id === d.id);
+    if (want?.key && past.some(p => p.key === want.key && p.model === model && p.serial === serial)) continue; // pediu uma análise antiga desse disco
+    add({ id: d.id }, of(d.id).nick || model, `${size(d.size)} · ${serial ?? 'sem serial'} · conectado`, r.verdict.level, want?.id === d.id);
   }
   for (const p of m.disks) {
-    const asked = labelWant?.key === p.key; if (seen.has(p.model + '|' + p.serial) && !asked) continue;
-    const row = asked ? p.rows.find(x => x.when === labelWant.when) ?? p.rows[0] : p.rows[0];
+    const asked = want?.key === p.key; if (seen.has(p.model + '|' + p.serial) && !asked) continue;
+    const row = asked ? p.rows.find(x => x.when === want.when) ?? p.rows[0] : p.rows[0];
     add({ key: p.key, when: row.when }, m.nicks[p.key] || p.model, `${size(p.size)} · ${p.serial} · ${date(row.when)}`, row.level, asked);
   }
-  labelItems.sort((a, b) => b.on - a.on);
+  return list.sort((a, b) => b.on - a.on);
+}
+function openLabels(m) {
+  labelItems = analyses(m, labelWant);
   $('labelList').replaceChildren(...labelItems.map(x => {
     const l = el('label'), i = el('input'), t = el('span'); i.type = 'checkbox'; i.checked = x.on; i.onchange = () => { x.on = i.checked; countLabels(); };
     t.append(el('b', x.name), el('small', x.sub)); l.append(i, t, el('span', levelNames[x.level], 'tag ' + tones[x.level])); return l;
@@ -508,7 +515,7 @@ function openRecovery() {
   asking = current; m.shown = true; $('recoverDisk').textContent = about(asking); $('recoverError').hidden = true;
   $('recoverDiag').replaceChildren(...reasonItems(m.diagnosis));
   $('recoverFind').hidden = $('recoverKinds').hidden = $('recoverList').hidden = $('recoverGoneBox').hidden = $('recoverCount').hidden = $('recoverWhere').hidden = $('recoverYes').hidden = !m.files;
-  $('recoverScan').className = m.files ? 'ghost' : 'primary'; $('recoverFolder').textContent = saveTo ?? 'escolha uma pasta em outro disco';
+  $('recoverScan').className = m.files ? 'ghost' : 'primary'; $('recoverScan').textContent = m.paused ? `Continuar busca (${pctText(m.paused)})` : m.scanned ? 'Buscar de novo' : 'Busca por tipo'; $('recoverFresh').hidden = !m.paused; $('recoverFolder').textContent = saveTo ?? 'escolha uma pasta em outro disco';
   $('recoverYes').disabled = true; $('recoverBox').showModal(); $('recoverNo').focus({ preventScroll: true }); $('recoverBox').scrollTop = 0; askList();
 }
 function askList() { post({ cmd: 'recoverList', id: asking, folder: folderNow, ...query(), chosen: [...chosen] }); }
@@ -518,7 +525,7 @@ function drawRecovery(m) {
   listed = m; folderNow = m.folder; for (const b of $('recoverKinds').querySelectorAll('[data-kind]')) b.setAttribute('aria-pressed', b.dataset.kind === kindNow);
   const files = m.items.filter(n => !n.folder && !n.blocked), narrowed = kindNow || $('recoverSearch').value, all = $('recoverAll'), marked = files.length > 0 && files.every(n => chosen.has(n.id));
   all.hidden = !narrowed || !files.length; all.textContent = marked ? 'Limpar escolha' : `Marcar todos (${nf(m.total)})`; all.onclick = () => { if (marked) { chosen.clear(); askList(); } else post({ cmd: 'recoverAll', id: asking, folder: folderNow, ...query() }); };
-  photos = files.filter(n => isPhoto(n.name)); waiting = []; watcher.disconnect();
+  photos = files.filter(n => isPhoto(n.name) || isDoc(n.name)); waiting = []; watcher.disconnect();
   $('recoverPath').replaceChildren(...m.path.flatMap((p, i) => { const b = el('button', p.name, 'link'); b.onclick = () => { folderNow = p.id; $('recoverSearch').value = ''; askList(); }; return i ? [el('span', '›'), b] : [b]; }));
   const old = $('recoverList').scrollTop, key = `${m.folder}|${kindNow}|${$('recoverSearch').value}`, same = $('recoverList').dataset.key === key;
   $('recoverList').replaceChildren(...m.items.map(n => {
@@ -526,7 +533,7 @@ function drawRecovery(m) {
     box.type = 'checkbox'; box.checked = under || chosen.has(n.id); box.disabled = under || !!n.blocked; box.setAttribute('aria-label', 'Escolher ' + n.name);
     box.onchange = () => { if (box.checked) chosen.add(n.id); else chosen.delete(n.id); askList(); };
     const name = n.folder ? el('button', '📁 ' + n.name, 'link') : el('span', n.name); if (n.folder) name.onclick = () => { folderNow = n.id; $('recoverSearch').value = ''; askList(); };
-    let art = el('i'); if (photos.includes(n)) { art = el('button', null, 'thumb'); art.dataset.node = n.id; art.title = 'Ver ' + n.name; art.setAttribute('aria-label', art.title); art.onclick = () => openPhoto(n.id); if (thumbs.has(n.id)) paintThumb(art, thumbs.get(n.id)); else watcher.observe(art); }
+    let art = el('i'); if (photos.includes(n)) { art = el('button', null, 'thumb'); art.dataset.node = n.id; art.title = 'Ver ' + n.name; art.setAttribute('aria-label', art.title); art.onclick = () => openPhoto(n.id); if (isDoc(n.name)) { art.classList.add('doc'); art.textContent = n.name.split('.').pop().slice(0, 4).toUpperCase(); } else if (thumbs.has(n.id)) paintThumb(art, thumbs.get(n.id)); else watcher.observe(art); }
     const text = el('div'); text.append(name); const more = [n.where, n.deleted && 'tinha sido apagado', n.blocked].filter(Boolean).join(' · '); if (more) text.append(el('small', more));
     row.append(box, art, text, el('span', n.folder ? '' : bytes(n.size)), el('span', n.when ? new Date(n.when).toLocaleDateString('pt-BR') : '')); return row;
   }));
@@ -544,6 +551,7 @@ for (const b of $('recoverKinds').querySelectorAll('[data-kind]')) b.onclick = (
 
 /* Prévia: pede uma foto por vez ao app e guarda só a miniatura. Quem abre a imagem é o navegador, que é isolado */
 let kindNow = '', photos = [], waiting = [], peeking = null, photoNow = null; const thumbs = new Map(); // id -> miniatura, ou null se não abriu
+const isDoc = n => /\.(pdf|txt|csv|log|md|ini|srt|json|xml|docx|xlsx|pptx|odt|ods|odp)$/i.test(n);
 const isPhoto = n => /\.(jpe?g|png|gif|webp|bmp|avif)$/i.test(n);
 const watcher = new IntersectionObserver(list => { for (const x of list) { const id = +x.target.dataset.node; waiting = waiting.filter(w => w !== id); if (x.isIntersecting && !thumbs.has(id)) waiting.push(id); } nextPeek(); }, { root: $('recoverList') });
 function nextPeek() {
@@ -552,9 +560,14 @@ function nextPeek() {
   peeking = id; post({ cmd: 'recoverPeek', id: asking, node: id });
 }
 async function showPeek(m) {
-  peeking = null; let image = null;
+  peeking = null; let image = null; const doc = photoNow?.id === m.node && isDoc(photoNow.name);
   if (m.id === asking && m.data) try { image = await createImageBitmap(new Blob([Uint8Array.from(atob(m.data), c => c.charCodeAt(0))])); } catch { } // foto estragada não abre
   if (m.id !== asking || !$('recoverBox').open) return;
+  if (doc) {
+    photoNow.wait = false; $('docText').hidden = m.text == null; $('docText').textContent = m.text ?? ''; $('docText').scrollTop = 0; $('docPdf').hidden = !m.url; if (m.url) $('docPdf').src = m.url;
+    $('photoState').textContent = m.url ? 'Se a página ficar em branco ou der erro, o PDF pode estar estragado.' : m.text ? 'Só o texto, sem as imagens e o formato.' : m.text === '' ? 'Abriu, mas não tem texto.' : 'Não consegui abrir. O arquivo pode estar estragado ou ser grande demais pra prévia, mas dá pra salvar e conferir.';
+    nextPeek(); return;
+  }
   const fit = (c, max) => { const k = Math.min(1, max / Math.max(image.width, image.height)); c.width = Math.max(1, image.width * k); c.height = Math.max(1, image.height * k); c.getContext('2d').drawImage(image, 0, 0, c.width, c.height); return c; };
   thumbs.set(m.node, image && fit(document.createElement('canvas'), 96));
   const art = $('recoverList').querySelector(`[data-node="${m.node}"]`); if (art) paintThumb(art, thumbs.get(m.node));
@@ -563,17 +576,62 @@ async function showPeek(m) {
 }
 function paintThumb(art, c) { art.replaceChildren(...(c ? [c] : ['?'])); art.classList.toggle('broken', !c); }
 function openPhoto(id) {
-  photoNow = { id, wait: true }; const i = photos.findIndex(p => p.id === id); $('photoName').textContent = photos[i].name; $('photo').hidden = true; $('photoState').textContent = 'Abrindo...';
+  const i = photos.findIndex(p => p.id === id); photoNow = { id, wait: true, name: photos[i].name }; $('docText').hidden = $('docPdf').hidden = true; $('docPdf').removeAttribute('src'); $('photoName').textContent = photos[i].name; $('photo').hidden = true; $('photoState').textContent = 'Abrindo...';
   $('photoBack').disabled = i < 1; $('photoNext').disabled = i >= photos.length - 1; $('photoBack').onclick = () => openPhoto(photos[i - 1].id); $('photoNext').onclick = () => openPhoto(photos[i + 1].id);
   if (!$('photoBox').open) $('photoBox').showModal(); nextPeek();
 }
-$('photoNo').onclick = () => $('photoBox').close(); $('photoBox').onclose = () => { photoNow = null; nextPeek(); };
+$('photoNo').onclick = () => $('photoBox').close(); $('photoBox').onclose = () => { if ($('photoBox').open) return; photoNow = null; $('docPdf').removeAttribute('src'); $('docPdf').hidden = true; nextPeek(); };
 $('photoBox').onkeydown = e => { const b = { ArrowLeft: 'photoBack', ArrowRight: 'photoNext' }[e.key]; if (b && !$(b).disabled) $(b).click(); };
 $('recoverSearch').oninput = () => { clearTimeout(typing); typing = setTimeout(askList, 250); };
 $('recoverDeleted').onchange = askList;
 $('recoverPick').onclick = () => post({ cmd: 'recoverPick', id: asking });
 $('recoverNo').onclick = () => $('recoverBox').close();
-$('recoverScan').onclick = () => { $('recoverBox').close(); if (of(asking).busy) return; Object.assign(of(asking), { cells: [], total: 400 }); begin(asking, 'recover', 'Preparando a busca'); post({ cmd: 'recoverScan', id: asking }); };
+function startScan(resume) { $('recoverBox').close(); if (of(asking).busy) return; Object.assign(of(asking), { cells: [], total: 400 }); begin(asking, 'recover', 'Preparando a busca'); post({ cmd: 'recoverScan', id: asking, resume }); }
+$('recoverScan').onclick = () => startScan(!!of(asking).recovery?.paused);
+$('recoverFresh').onclick = () => startScan(false);
+
+// Restos e certificado
+$('left').onclick = () => { asking = current; $('leftDisk').textContent = about(asking); $('leftUsed').hidden = !disks.find(d => d.id === asking).letters.length; document.querySelector('[name=leftMode][value=quick]').checked = true; $('leftBox').showModal(); };
+$('leftNo').onclick = () => $('leftBox').close();
+$('leftYes').onclick = () => { $('leftBox').close(); if (of(asking).busy) return; Object.assign(of(asking), { cells: [], total: 400 }); begin(asking, 'left', 'Procurando restos'); post({ cmd: 'leftover', id: asking, full: document.querySelector('[name=leftMode]:checked').value === 'full' }); };
+$('certificate').onclick = () => savePdf({ id: current }, 'certificate');
+
+// Comparar dois discos
+let comparing = [];
+$('compare').onclick = () => post({ cmd: 'compareSetup' });
+function openCompare(m) {
+  comparing = analyses(m, current && !viewing ? { id: current } : null);
+  for (const [x, n] of [['compareA', 0], ['compareB', 1]]) { $(x).replaceChildren(...comparing.map((c, i) => new Option(`${c.name} · ${c.sub}`, i))); $(x).selectedIndex = Math.min(n, comparing.length - 1); }
+  $('compareResult').hidden = true; askCompare(); if (!$('compareBox').open) $('compareBox').showModal();
+}
+function askCompare() {
+  const a = $('compareA').value, b = $('compareB').value;
+  $('compareNote').textContent = comparing.length < 2 ? 'Analise pelo menos dois discos pra comparar.' : a === b ? 'Escolha dois discos diferentes.' : '';
+  $('compareNote').hidden = !$('compareNote').textContent; $('compareResult').hidden = true;
+  if ($('compareNote').hidden) post({ cmd: 'compare', a: comparing[a].item, b: comparing[b].item });
+}
+$('compareA').onchange = $('compareB').onchange = askCompare; $('compareNo').onclick = () => $('compareBox').close();
+function drawCompare(m) {
+  const r = m.result; $('compareWin').textContent = r.title; $('compareText').textContent = r.text; $('compareNameA').textContent = m.nameA; $('compareNameB').textContent = m.nameB;
+  $('compareRows').replaceChildren(...r.rows.map(x => { const t = el('tr'), side = (v, best) => { const c = el('td', v, best ? 'best' : null); if (best) c.append(el('small', 'melhor')); return c; }; t.append(el('th', x.name), side(x.a, x.better < 0), side(x.b, x.better > 0)); return t; }));
+  $('compareResult').hidden = false;
+}
+
+// Vigia
+const sendWatch = () => post({ cmd: 'watchSet', on: $('watchOn').checked, boot: $('watchBoot').checked });
+function drawWatch(m) {
+  $('watch').textContent = m.on ? 'Vigia ligado' : 'Vigia desligado'; $('watch').setAttribute('aria-pressed', m.on);
+  $('watchOn').checked = m.on; $('watchBoot').checked = m.boot; $('watchBoot').disabled = !m.on || (!m.canBoot && !m.boot); $('watchNow').disabled = false; $('watchNow').textContent = 'Olhar agora';
+  $('watchBootText').textContent = m.canBoot ? 'Começa escondido, perto do relógio.' : 'Só funciona na versão instalada pelo instalador.';
+  $('watchError').textContent = m.error ?? ''; $('watchError').hidden = !m.error;
+  $('watchLast').textContent = m.last ? `Última olhada: ${date(m.last)}, ${m.disks} ${m.disks === 1 ? 'disco conhecido' : 'discos conhecidos'}.` + (m.alerts.length ? '' : ' Nenhum aviso até agora.') : 'Ainda não olhou nenhum disco.';
+  $('watchAlerts').replaceChildren(...reasonItems(m.alerts.map(a => ({ level: a.level, title: `${a.disk}: ${a.title}`, text: `${date(a.when)}. ${a.text}` }))));
+}
+$('watch').onclick = () => { $('watchBox').showModal(); };
+$('watchOn').onchange = () => { if (!$('watchOn').checked) $('watchBoot').checked = false; sendWatch(); };
+$('watchBoot').onchange = sendWatch;
+$('watchNow').onclick = () => { $('watchNow').disabled = true; $('watchNow').textContent = 'Olhando...'; post({ cmd: 'watchNow' }); };
+$('watchNo').onclick = () => $('watchBox').close();
 $('recoverYes').onclick = () => { $('recoverBox').close(); if (of(asking).busy) return; begin(asking, 'recover', 'Salvando os arquivos'); post({ cmd: 'recoverSave', id: asking, chosen: [...chosen], deleted: $('recoverDeleted').checked }); };
 $('readNo').onclick = () => $('readBox').close();
 $('readYes').onclick = () => { $('readBox').close(); of(asking).cells = []; begin(asking, 'read', 'Preparando a leitura'); post({ cmd: 'read', id: asking }); };

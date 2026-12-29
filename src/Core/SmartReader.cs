@@ -45,6 +45,14 @@ public static partial class SmartReader
         catch (JsonException) { return null; }
     }
 
+    /// <summary>Pro Vigia: não acorda HD que está dormindo. Nesse caso, ou se o serial não vier, devolve nulo.</summary>
+    public static async Task<SmartData?> GlanceAsync(DiskInfo disk, CancellationToken ct)
+    {
+        foreach (var type in disk.Bus == "USB" ? new string?[] { null, "sat" } : [null])
+            if (await RunAsync(disk.Number, type, ["-n", "standby", "-i", "-H", "-A"], ct) is { } json && ParseIdentity(json) is not null && Parse(json) is { } data) return data;
+        return null;
+    }
+
     /// <summary>Consulta leve, pra usar durante um trabalho longo.</summary>
     public static async Task<int?> TemperatureAsync(int number, string? adapter, CancellationToken ct) =>
         await RunAsync(number, adapter, ["-A"], ct) is { } json ? Parse(json)?.Temperature : null;

@@ -19,6 +19,7 @@ function metricItems(r) {
     ['Setores remapeados', hdd && m.reallocated != null && nf(m.reallocated)], ['Setores instáveis', hdd && m.pending != null && nf(m.pending)],
     ['Reserva', m.spare != null && m.spare + '%'], ['Conexão', m.linkSpeed],
     ['Apagamento', r.erase && (!r.erase.passed ? 'Com falhas' : r.erase.quick ? 'Rápido' : 'Zerado e conferido')],
+    ['Restos', r.leftover && (r.leftover.data || r.leftover.badBytes ? r.leftover.files || r.leftover.partitions ? 'Dá pra recuperar' : 'Tem dado' : 'Só zeros')],
     ['Capacidade', r.capacity && (r.capacity.passed ? 'Confere' : 'Não confere')],
     ['Estabilidade', r.stability && (r.stability.disconnected || r.stability.failed || r.stability.mismatches || r.stability.crcAdded || r.stability.hangs ? 'Com problema' : 'Estável')],
     ['Autoteste', r.selfTest && (r.selfTest.passed ? 'Passou' : 'Falhou')],

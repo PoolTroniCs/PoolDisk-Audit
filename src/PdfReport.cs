@@ -17,6 +17,10 @@ internal static class PdfReport
         RenderAsync(env, window, site, wwwroot, "report.html", new { report, changes, rows, version, nick }, 8.27, 11.69, .5,
             (core, settings) => ToFileAsync(core, settings, folder, $"PoolDiskAudit_{NameOf(report)}_{report.When:yyyy-MM-dd_HH-mm-ss}.pdf"));
 
+    /// <summary>Relatório da recuperação e certificado: uma página A4 própria pra cada um.</summary>
+    public static Task<string> PageAsync(CoreWebView2Environment env, nint window, string site, string wwwroot, string folder, string page, string name, object data) =>
+        RenderAsync(env, window, site, wwwroot, page, data, 8.27, 11.69, .5, (core, settings) => ToFileAsync(core, settings, folder, name));
+
     /// <summary>Sem impressora, salva em PDF e devolve o caminho. Com impressora, imprime e devolve nulo.</summary>
     public static Task<string?> LabelsAsync(CoreWebView2Environment env, nint window, string site, string wwwroot, string folder, List<LabelItem> labels, bool sheet, string? printer)
     {
@@ -38,7 +42,7 @@ internal static class PdfReport
         });
     }
 
-    private static string NameOf(Report r) => HistoryStore.Clean($"{r.Smart?.Model ?? r.Disk.Model}_{r.Smart?.Serial ?? "sem-serial"}");
+    public static string NameOf(Report r) => HistoryStore.Clean($"{r.Smart?.Model ?? r.Disk.Model}_{r.Smart?.Serial ?? "sem-serial"}");
 
     private static async Task<string> ToFileAsync(CoreWebView2 core, CoreWebView2PrintSettings settings, string folder, string name)
     {

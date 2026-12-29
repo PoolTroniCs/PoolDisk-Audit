@@ -1,12 +1,14 @@
 using System.Buffers.Binary;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using static PoolDiskAudit.Core.RawSource;
 
 namespace PoolDiskAudit.Core;
 
 public sealed record Found(string Group, string Ext, long At, long Size) : IContent
 {
-    public long Start => At;
+    [JsonIgnore] public long Start => At;
     public long CopyTo(RawSource s, Sink write, CancellationToken ct)
     {
         var buffer = new byte[1 << 20]; long bad = 0;
@@ -20,16 +22,42 @@ public sealed record Found(string Group, string Ext, long At, long Size) : ICont
     }
 }
 
+/// <summary>O resultado da busca. Também serve pra guardar onde ela parou e continuar depois.</summary>
 public sealed class CarveResult
 {
-    public List<Found> Files { get; } = [];
+    public long Size { get; set; }
+    public DateTime When { get; set; } = DateTime.Now;
+    public List<Found> Files { get; set; } = [];
     /// <summary>Partições NTFS, exFAT e FAT32 que apareceram no caminho.</summary>
-    public List<long> NtfsMft { get; } = [];
-    public List<long> ExFat { get; } = [];
-    public List<long> Fat32 { get; } = [];
+    public List<long> NtfsMft { get; set; } = [];
+    public List<long> ExFat { get; set; } = [];
+    public List<long> Fat32 { get; set; } = [];
     public long BadBytes { get; set; }
     public long Read { get; set; }
-    public bool Stopped { get; set; }
+    /// <summary>Quanto do disco tem dado diferente de zero, contado de 64 em 64 KB.</summary>
+    public long DataBytes { get; set; }
+    /// <summary>Até onde vai o último arquivo achado: dentro dele não procura outro.</summary>
+    public long Skip { get; set; }
+    /// <summary>Uma letra por pedaço do desenho: o = tem dado, x = falhou, v = vazio, - = não lido.</summary>
+    public string Map { get; set; } = new('-', Carver.Cells);
+    [JsonIgnore] public bool Stopped { get; set; }
+    [JsonIgnore] public bool Done => Size > 0 && (Read >= Size || Files.Count >= Carver.MaxFiles);
+}
+
+public sealed class ScanStore(string folder)
+{
+    private string PathOf(string key) => Path.Combine(folder, HistoryStore.Clean(key) + ".json");
+    public void Save(string key, CarveResult state)
+    {
+        Directory.CreateDirectory(folder); var path = PathOf(key);
+        File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(state, AppJson.Options)); File.Move(path + ".tmp", path, true);
+    }
+    public CarveResult? Load(string key, long size)
+    {
+        try { return JsonSerializer.Deserialize<CarveResult>(File.ReadAllText(PathOf(key)), AppJson.Options) is { Read: > 0 } s && s.Size == size && s.Read <= size && s.Map.Length == Carver.Cells ? s : null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return null; }
+    }
+    public void Delete(string key) { try { File.Delete(PathOf(key)); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
 }
 
 /// <summary>
@@ -38,25 +66,41 @@ public sealed class CarveResult
 /// </summary>
 public static class Carver
 {
-    private const int MaxFiles = 200_000, MinImage = 10 << 10;
+    public const int MaxFiles = 200_000, Cells = 400; private const int MinImage = 10 << 10;
 
-    public static CarveResult Run(RawSource s, Action<Live> report, Action<int, string> cell, CancellationToken ct, HeatPause? rest = null)
+    public static CarveResult Run(RawSource s, Action<Live> report, Action<int, string> cell, CancellationToken ct, HeatPause? rest = null, CarveResult? state = null, Action<CarveResult>? save = null)
     {
-        var result = new CarveResult(); var meter = new Meter(report, "Buscando arquivos", s.Size, 0, 100);
-        var block = new byte[4 << 20]; long skip = 0; int current = 0; bool bad = false, data = false;
+        var result = state ?? new CarveResult { Size = s.Size }; result.Stopped = false;
+        var meter = new Meter(report, "Buscando arquivos", s.Size, 0, 100, 0, result.Read);
+        var resumed = result.Read; var map = result.Map.ToCharArray(); var saved = Environment.TickCount64;
+        for (var i = 0; i < Cells; i++) if (map[i] != '-') cell(i, map[i] == 'x' ? "bad" : map[i] == 'o' ? "ok" : "skip");
+        var block = new byte[4 << 20]; long skip = result.Skip; int current = (int)Math.Min(Cells - 1, (double)result.Read / s.Size * Cells); bool bad = map[current] == 'x', data = map[current] == 'o';
+        void Mark() { map[current] = bad ? 'x' : data ? 'o' : 'v'; cell(current, bad ? "bad" : data ? "ok" : "skip"); }
+        void Keep() { if (result.Read > resumed) map[current] = bad ? 'x' : data ? 'o' : 'v'; (result.Map, result.Skip, result.When) = (new(map), skip, DateTime.Now); save?.Invoke(result); saved = Environment.TickCount64; }
+        // Parou no meio de um bloco: volta pro começo dele, senão os arquivos desse pedaço viriam repetidos ao continuar.
+        Action undo = () => { };
         try
         {
-            for (long at = 0; at < s.Size && result.Files.Count < MaxFiles; at += block.Length)
+            for (long at = result.Read; at < s.Size && result.Files.Count < MaxFiles; at += block.Length)
             {
                 if (rest is not null) meter.Skip(rest.Wait(ct));
                 ct.ThrowIfCancellationRequested();
-                var index = (int)Math.Min(399, (double)at / s.Size * 400);
-                if (index != current) { cell(current, bad ? "bad" : data ? "ok" : "skip"); (current, bad, data) = (index, false, false); }
+                if (Environment.TickCount64 - saved > 60_000) Keep();
+                var index = (int)Math.Min(Cells - 1, (double)at / s.Size * Cells);
+                if (index != current) { Mark(); (current, bad, data) = (index, false, false); }
                 var n = (int)Math.Min(block.Length, s.Size - at); var d = block.AsSpan(0, n);
+                var (files, mft, ex, fat, had, lostSoFar, skipped, wasBad, wasData) = (result.Files.Count, result.NtfsMft.Count, result.ExFat.Count, result.Fat32.Count, result.DataBytes, result.BadBytes, skip, bad, data);
+                undo = () =>
+                {
+                    result.Files.RemoveRange(files, result.Files.Count - files); result.NtfsMft.RemoveRange(mft, result.NtfsMft.Count - mft);
+                    result.ExFat.RemoveRange(ex, result.ExFat.Count - ex); result.Fat32.RemoveRange(fat, result.Fat32.Count - fat);
+                    (result.DataBytes, result.BadBytes, skip, bad, data) = (had, lostSoFar, skipped, wasBad, wasData);
+                };
                 var lost = s.Read(at, d); result.BadBytes += lost; bad |= lost > 0;
                 if (d.ContainsAnyExcept((byte)0))
                 {
                     data = true;
+                    for (var i = 0; i < n; i += 64 << 10) if (d.Slice(i, Math.Min(64 << 10, n - i)).ContainsAnyExcept((byte)0)) result.DataBytes += Math.Min(64 << 10, n - i);
                     for (var i = 0; i + 512 <= n; i += 512)
                     {
                         if (d[i] == 0 && U32(d, i) == 0 && U32(d, i + 4) == 0) continue;
@@ -69,12 +113,53 @@ public static class Carver
                         result.Files.Add(f); skip = f.At + f.Size;
                     }
                 }
-                result.Read = at + n; meter.Tick(at + n);
+                undo = () => { }; result.Read = at + n; meter.Tick(at + n);
+            }
+            if (result.Read > resumed) Mark(); // busca pronta reaberta não leu nada agora
+        }
+        catch (OperationCanceledException) { undo(); result.Stopped = true; } // o que já achou continua valendo
+        Keep();
+        return result;
+    }
+
+    /// <summary>Confere se os arquivos de uma busca guardada ainda estão no lugar. Se o disco foi usado, ela não serve mais.</summary>
+    public static bool StillThere(RawSource s, CarveResult state)
+    {
+        const int look = 20; int seen = 0, good = 0; var step = Math.Max(1, state.Files.Count / look); var head = new byte[16];
+        for (var i = 0; i < state.Files.Count; i += step) { seen++; var f = state.Files[i]; if (s.Get(f.At, head) && Sniff(head) is { } kind && Measure(s, f.At, kind)?.Size == f.Size) good++; }
+        return good * 2 >= seen;
+    }
+
+    /// <summary>Verificação rápida: pontos espalhados, vendo se tem dado e começo de arquivo.</summary>
+    public static void Sample(RawSource s, LeftoverResult r, Action<Live> report, Action<int, string> cell, CancellationToken ct)
+    {
+        const int size = 64 << 10; var d = new byte[size]; var points = (int)Math.Clamp(s.Size / size, 1, Leftovers.Points); var random = new Random();
+        var meter = new Meter(report, "Procurando restos", (long)points * size, 0, 100); bool bad = false, data = false; var current = 0; var part = (double)s.Size / points;
+        try
+        {
+            for (var i = 0; i < points; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var index = (int)((long)i * Cells / points); if (index != current) { cell(current, bad ? "bad" : data ? "ok" : "skip"); (current, bad, data) = (index, false, false); }
+                // As pontas sempre entram: é onde fica a tabela de partições e a cópia dela.
+                var at = i == 0 ? 0 : i == points - 1 ? s.Size - size : (long)(part * i + random.NextDouble() * Math.Max(0, part - size)); at = Math.Clamp(at, 0, Math.Max(0, s.Size - size)) / Align * Align;
+                var lost = s.Read(at, d); r.BadBytes += lost; bad |= lost > 0; r.Read += size;
+                if (d.AsSpan().ContainsAnyExcept((byte)0))
+                {
+                    data = true; r.Data += size;
+                    for (var j = 0; j + 512 <= size; j += 512)
+                    {
+                        if (d[j] == 0 && U32(d, j) == 0 && U32(d, j + 4) == 0) continue;
+                        if (d.AsSpan(j + 3, 8).SequenceEqual("NTFS    "u8) || d.AsSpan(j + 3, 8).SequenceEqual("EXFAT   "u8) || d[j] is 0xEB or 0xE9 && Fat32.IsBoot(d.AsSpan(j, 512))) { r.Partitions++; continue; }
+                        if (Sniff(d.AsSpan(j, 16)) is not { } kind || Measure(s, at + j, kind) is not { } f) continue;
+                        r.Files++; r.Groups[f.Group] = r.Groups.GetValueOrDefault(f.Group) + 1;
+                    }
+                }
+                meter.Tick(r.Read);
             }
             cell(current, bad ? "bad" : data ? "ok" : "skip");
         }
-        catch (OperationCanceledException) { result.Stopped = true; } // o que já achou continua valendo
-        return result;
+        catch (OperationCanceledException) { r.Stopped = true; }
     }
 
     private static bool IsMft(ReadOnlySpan<byte> r) => U16(r, 4) < 80 && r.IndexOf("$\0M\0F\0T\0"u8) > 0 && r.IndexOf("$\0M\0F\0T\0M\0"u8) < 0;

@@ -33,7 +33,21 @@ internal sealed class MainForm : Form
     private readonly ConcurrentDictionary<string, HeatPause> _rests = new();
     private readonly SemaphoreSlim _identifying = new(1, 1);
     private readonly ConcurrentDictionary<string, Recovery> _found = new();
-    private string? _saveTo;
+    private string? _saveTo =
+#if DEBUG
+        Environment.GetEnvironmentVariable("POOLDISK_SALVAR");
+#else
+        null;
+#endif
+    private readonly ScanStore _scans = new(Path.Combine(DataFolder, "Buscas"));
+    private const string PreviewHost = "https://previa.pooldisk/";
+    private (string Url, byte[] Pdf)? _preview;
+    private readonly WatchStore _watchFile = new(Path.Combine(DataFolder, "vigia.json"));
+    private readonly WatchState _watch;
+    private readonly System.Windows.Forms.Timer _watchTimer = new();
+    private readonly Tray _tray;
+    private readonly EventWaitHandle _openSignal = new(false, EventResetMode.AutoReset, Program.OpenSignal);
+    private bool _hidden, _exit, _looking, _toldHide;
     private CancellationTokenSource? _peek;
     private CoreWebView2Environment? _env;
     private string? _lastPdf, _lastError;
@@ -48,8 +62,10 @@ internal sealed class MainForm : Form
     private NewVersion? _next;
     private volatile bool _updating;
 
-    public MainForm((string, int)? updated = null, bool wentBack = false)
+    public MainForm((string, int)? updated = null, bool wentBack = false, bool hidden = false)
     {
+        _watch = _watchFile.Load();
+        _hidden = hidden && _watch.On;
         (_updated, _wentBack) = (updated, wentBack);
         Text = "PoolDisk Audit";
         BackColor = Color.FromArgb(8, 10, 18);
@@ -61,7 +77,83 @@ internal sealed class MainForm : Form
         _rescan.Tick += async (_, _) => { _rescan.Stop(); await SendDisksAsync(); };
         Application.ThreadException += (_, e) => Unexpected(e.Exception, null);
         Load += async (_, _) => await StartAsync();
-        FormClosing += (_, _) => { foreach (var c in _running.Values) c.Cancel(); };
+        _tray = new(Icon, ShowWindow, () => _ = LookAsync(true), Exit) { Visible = _watch.On };
+        _watchTimer.Tick += async (_, _) => { _watchTimer.Interval = (int)Watchman.Every.TotalMilliseconds; await LookAsync(false); };
+        _watchTimer.Interval = 60_000; _watchTimer.Enabled = _watch.On;
+        var wait = ThreadPool.RegisterWaitForSingleObject(_openSignal, (_, _) => { try { BeginInvoke(ShowWindow); } catch (InvalidOperationException) { } }, null, -1, false);
+        FormClosing += (_, e) =>
+        {
+            if (_watch.On && !_exit && e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true; Hide();
+                if (!_toldHide) _tray.Say("Continuo de olho nos discos", _running.IsEmpty ? "Estou perto do relógio. Pra fechar de vez, clique com o botão direito e escolha Sair." : "O trabalho continua rodando. Estou perto do relógio: clique pra abrir.", false);
+                _toldHide = true; return;
+            }
+            foreach (var c in _running.Values) c.Cancel();
+            wait.Unregister(null); _watchTimer.Stop(); _tray.Dispose();
+        };
+    }
+
+    /// <summary>Aberto pelo Windows, começa escondido e nem carrega a tela.</summary>
+    protected override void SetVisibleCore(bool value)
+    {
+        if (_hidden && value) { if (!IsHandleCreated) CreateHandle(); value = false; }
+        base.SetVisibleCore(value);
+    }
+
+    private void ShowWindow()
+    {
+        _hidden = false; Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Activate();
+    }
+
+    private void Exit()
+    {
+        if (!_running.IsEmpty && MessageBox.Show("Tem um disco trabalhando, e sair agora para o trabalho. Sair mesmo assim?", "PoolDisk Audit", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        _exit = true; Close();
+    }
+
+    /// <summary>O Vigia: olha a saúde de cada disco livre e avisa o que piorou.</summary>
+    private async Task LookAsync(bool asked)
+    {
+        if (_looking || _updating) return;
+        _looking = true;
+        try
+        {
+            var seen = await Task.Run(async () =>
+            {
+                var list = new List<(DiskInfo Disk, SmartData Smart)>();
+                foreach (var disk in DiskDetector.List())
+                    if (!_running.ContainsKey(disk.Id) && await SmartReader.GlanceAsync(disk, CancellationToken.None) is { } smart) list.Add((disk, smart));
+                return list;
+            });
+            var nicks = _nicks.All(); var alerts = new List<WatchAlert>();
+            foreach (var (disk, smart) in seen)
+                if (HistoryStore.KeyOf(smart.Model, smart.Serial) is { } key) alerts.AddRange(Watchman.Look(_watch, key, nicks.GetValueOrDefault(key) ?? smart.Model ?? disk.Model, disk, smart, DateTime.Now));
+            _watch.Last = DateTime.Now; _watchFile.Save(_watch);
+            if (alerts.Count > 0) _tray.Say($"{alerts[0].Disk}: {alerts[0].Title}", alerts[0].Text + (alerts.Count > 1 ? $" E mais {alerts.Count - 1} avisos no app." : ""), true);
+            else if (asked && !Visible) _tray.Say("Nada piorou", $"Olhei {seen.Count} {(seen.Count == 1 ? "disco" : "discos")} agora.", false);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception or AppException) { _lastError = e.ToString(); }
+        finally { _looking = false; }
+        SendWatch();
+    }
+
+    private void SendWatch(string? error = null) => Send(new { type = "watch", _watch.On, _watch.Last, _watch.Alerts, disks = _watch.Seen.Count, boot = BootTask.Exists, canBoot = BootTask.Allowed, error });
+
+    private void SetWatch(bool on, bool boot)
+    {
+        try
+        {
+            _watch.On = on; _watchFile.Save(_watch);
+            _tray.Visible = on; _watchTimer.Enabled = on;
+            if (BootTask.Exists != (on && boot)) BootTask.Set(on && boot);
+            SendWatch();
+            if (on) _ = LookAsync(false);
+        }
+        catch (AppException e) { SendWatch(e.Message); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { SendWatch("Não consegui guardar a escolha: " + e.Message); }
     }
 
     /// <summary>
@@ -89,6 +181,7 @@ internal sealed class MainForm : Form
         catch (WebView2RuntimeNotFoundException)
         {
             MessageBox.Show("Falta o Microsoft Edge WebView2 Runtime neste Windows. Instale pelo site da Microsoft e abra o app de novo.", "PoolDisk Audit");
+            _exit = true;
             Close();
             return;
         }
@@ -103,7 +196,14 @@ internal sealed class MainForm : Form
 #endif
         // O app roda como administrador, então a tela só abre os próprios arquivos.
         core.NavigationStarting += (_, e) => e.Cancel = !e.Uri.StartsWith(Host, StringComparison.OrdinalIgnoreCase);
+        core.FrameNavigationStarting += (_, e) => e.Cancel = e.Uri.StartsWith("http", StringComparison.OrdinalIgnoreCase) && !e.Uri.StartsWith(PreviewHost, StringComparison.OrdinalIgnoreCase) || e.Uri.StartsWith("file:", StringComparison.OrdinalIgnoreCase);
         core.NewWindowRequested += (_, e) => e.Handled = true;
+        core.DownloadStarting += (_, e) => e.Cancel = true;
+        // Prévia de PDF: sai da memória, num endereço à parte, e só o leitor isolado do navegador abre.
+        core.Settings.HiddenPdfToolbarItems = CoreWebView2PdfToolbarItems.Save | CoreWebView2PdfToolbarItems.SaveAs | CoreWebView2PdfToolbarItems.Print | CoreWebView2PdfToolbarItems.MoreSettings | CoreWebView2PdfToolbarItems.FullScreen;
+        core.AddWebResourceRequestedFilter(PreviewHost + "*", CoreWebView2WebResourceContext.All);
+        core.WebResourceRequested += (_, e) => e.Response = _preview is { } p && e.Request.Uri == p.Url
+            ? _env.CreateWebResourceResponse(new MemoryStream(p.Pdf), 200, "OK", "Content-Type: application/pdf\nCache-Control: no-store") : _env.CreateWebResourceResponse(null, 404, "Not Found", "");
         core.WebMessageReceived += async (_, e) => await HandleAsync(e.WebMessageAsJson);
         core.SetVirtualHostNameToFolderMapping("app.pooldisk", WebFolder, CoreWebView2HostResourceAccessKind.Deny);
         core.Navigate(Host + "index.html");
@@ -122,10 +222,37 @@ internal sealed class MainForm : Form
                 await SendDisksAsync();
                 _ = Task.Run(FinishUpdate);
                 if (_wentBack) Send(new { type = "update", state = "error", message = "A versão nova não abriu direito, então voltei pra que estava funcionando." });
+                SendWatch();
                 await CheckUpdateAsync(false);
                 break;
             case "checkUpdate": await CheckUpdateAsync(true); break;
             case "update": await UpdateAsync(); break;
+            case "watchSet": SetWatch(doc.RootElement.GetProperty("on").GetBoolean(), doc.RootElement.GetProperty("boot").GetBoolean()); break;
+            case "watchNow": await LookAsync(true); break;
+            case "compareSetup": Send(new { type = "compareSetup", disks = await Task.Run(_history.All), nicks = _nicks.All() }); break;
+            case "compare":
+                if (FindReport(doc.RootElement.GetProperty("a")) is not { } one || FindReport(doc.RootElement.GetProperty("b")) is not { } two) { Send(new { type = "error", message = "Não achei uma das análises. Abra a comparação de novo." }); break; }
+                var (nameA, nameB) = (NameOf(one), NameOf(two));
+                if (nameA == nameB) (nameA, nameB) = (nameA + Tail(one), nameB + Tail(two));
+                Send(new { type = "compare", nameA, nameB, result = DiskCompare.Run(one, two, nameA, nameB) });
+                break;
+            case "certificate": await CertificateAsync(id is not null ? _reports.TryGetValue(id, out var owner) ? HistoryStore.KeyOf(owner) : null : doc.RootElement.GetProperty("key").GetString()); break;
+            case "leftover" when id is not null:
+                var deep = doc.RootElement.GetProperty("full").GetBoolean();
+                await RunAsync(id, async ct =>
+                {
+                    if (!_reports.TryGetValue(id, out var report)) throw new AppException("Analise o disco antes de verificar os restos.");
+                    var disk = DiskDetector.Require(id) with { Kind = report.Disk.Kind };
+                    using var hold = OpenSource(disk, ct); var source = hold.Source;
+                    var (left, _) = await WatchedAsync(id, disk, report, "writeProgress", (tick, rest) => Leftovers.Check(source, deep, tick,
+                        (index, state) => Send(new { type = "surface", id, index, total = Carver.Cells, state, keep = true }), ct, rest), deep);
+                    if (left.Stopped) throw new AppException($"Você parou em {100.0 * left.Read / (deep ? left.Size : (long)Leftovers.Points << 16):0}%. " + (left.Data > 0 ? "Até ali, tem dado no disco." : "Até ali, só zeros. Parado no meio, não vale como prova."));
+                    report.Leftover = left;
+                    report.Notes.RemoveAll(n => n.StartsWith("Restos"));
+                    var told = left.Tell(); report.Notes.Insert(0, $"{told.Title}. {told.Text}");
+                    SaveAndSend(id, report);
+                });
+                break;
             case "refresh": await SendDisksAsync(); break;
             case "heatGo" when id is not null: if (_rests.TryGetValue(id, out var rest)) rest.Force(); break;
             case "nick":
@@ -191,7 +318,7 @@ internal sealed class MainForm : Form
                     _found.TryRemove(id, out Recovery? old);
                     var letter = await Preparer.RunAsync(disk, system, mbr, label);
                     _rescues.DeleteTo(RescueState.TargetOf(disk));
-                    if (HistoryStore.KeyOf(report) is { } key) _erases.Delete(key); // com partição nova, não dá mais pra continuar o zeramento
+                    if (HistoryStore.KeyOf(report) is { } key) { _erases.Delete(key); _scans.Delete(key); } // com partição nova, não dá mais pra continuar o zeramento
                     await SendDisksAsync();
                     Send(new { type = "prepared", id, letter, system });
                 });
@@ -222,6 +349,7 @@ internal sealed class MainForm : Form
                     var canResume = state is not null;
                     Eraser.Check(disk, confirmed, mode);
                     _found.TryRemove(id, out _); // a lista de arquivos deixa de valer
+                    if (key is not null) _scans.Delete(key);
                     _rescues.DeleteTo(RescueState.TargetOf(disk));
                     Action<EraseState>? save = key is null ? null : s =>
                     {
@@ -306,7 +434,7 @@ internal sealed class MainForm : Form
                     try
                     {
                         // O que estava no destino vai sumir, então os pontos de parada dele não servem mais.
-                        if (HistoryStore.KeyOf(goal) is { } goalKey) { _erases.Delete(goalKey); _rescues.Delete(goalKey); }
+                        if (HistoryStore.KeyOf(goal) is { } goalKey) { _erases.Delete(goalKey); _rescues.Delete(goalKey); _scans.Delete(goalKey); }
                         if (state is null) _rescues.DeleteTo(RescueState.TargetOf(target));
                         var canResume = false;
                         Action<RescueState>? save = key is null ? null : s =>
@@ -337,24 +465,34 @@ internal sealed class MainForm : Form
                 await RunAsync(id, ct =>
                 {
                     if (!_reports.TryGetValue(id, out var report)) throw new AppException("Analise o disco antes de recuperar arquivos.");
-                    using var source = new DiskSource(DiskDetector.Require(id), ct);
+                    using var hold = OpenSource(DiskDetector.Require(id), ct); var source = hold.Source;
                     var last = -1;
                     var found = Recoverer.Open(source, report.Smart?.Model ?? report.Disk.Model, report.Verdict.Level == Level.Ruim,
                         (pct, stage) => { if ((int)pct != last) Send(new { type = "progress", id, pct = last = (int)pct, stage }); }, ct);
+                    if (HistoryStore.KeyOf(report) is { } key && _scans.Load(key, source.Size) is { } saved)
+                    {
+                        if (!Carver.StillThere(source, saved)) _scans.Delete(key); // o disco mudou depois da busca
+                        else if (saved.Done) Recoverer.Scan(source, found, _ => { }, (_, _) => { }, ct, state: saved);
+                        else found.Paused = saved;
+                    }
                     _found[id] = found;
-                    Send(new { type = "recovery", id, found.Diagnosis, files = found.Tree.Count - 1 });
+                    SendRecovery(id, found);
                     return Task.CompletedTask;
                 });
                 break;
             case "recoverScan" when id is not null:
+                var goOn = doc.RootElement.GetProperty("resume").GetBoolean();
                 await RunAsync(id, async ct =>
                 {
                     if (!_reports.TryGetValue(id, out var report) || !_found.TryGetValue(id, out var found)) throw new AppException("Abra a recuperação de novo.");
                     var disk = DiskDetector.Require(id) with { Kind = report.Disk.Kind };
-                    using var source = new DiskSource(disk, ct);
+                    using var hold = OpenSource(disk, ct); var source = hold.Source;
+                    var key = HistoryStore.KeyOf(report);
+                    if (!goOn && key is not null) _scans.Delete(key);
+                    Action<CarveResult>? save = key is null ? null : x => { try { _scans.Save(key, x); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }; // sem guardar, a busca segue igual
                     await WatchedAsync(id, disk, report, "writeProgress", (tick, rest) => Recoverer.Scan(source, found, tick,
-                        (index, state) => Send(new { type = "surface", id, index, total = 400, state, keep = true }), ct, rest), true);
-                    Send(new { type = "recovery", id, found.Diagnosis, files = found.Tree.Count - 1 });
+                        (index, state) => Send(new { type = "surface", id, index, total = 400, state, keep = true }), ct, rest, goOn ? found.Paused : null, save), true);
+                    SendRecovery(id, found);
                 });
                 break;
             case "recoverList" when id is not null && !_running.ContainsKey(id):
@@ -382,6 +520,7 @@ internal sealed class MainForm : Form
                         catch (AppException e) { Send(new { type = "recoverFolder", id, error = e.Message }); }
                 break;
             case "recoverSave" when id is not null:
+                (SaveResult Saved, List<Reason> Diagnosis, Report Report)? done = null;
                 var (wanted, withDeleted) = (Chosen(doc.RootElement), doc.RootElement.GetProperty("deleted").GetBoolean());
                 await RunAsync(id, async ct =>
                 {
@@ -389,13 +528,21 @@ internal sealed class MainForm : Form
                     if (_saveTo is not { } to) throw new AppException("Escolha a pasta onde salvar.");
                     var disk = DiskDetector.Require(id) with { Kind = report.Disk.Kind };
                     Recoverer.CheckFolder(disk, to); // confere de novo: a letra pode ter mudado de disco
-                    using var source = new DiskSource(disk, ct);
+                    using var hold = OpenSource(disk, ct); var source = hold.Source;
                     var folder = Path.Combine(to, Recoverer.SafeName($"Recuperados {report.Smart?.Model ?? disk.Model} {DateTime.Now:yyyy-MM-dd HH-mm-ss}"));
                     var (saved, _) = await WatchedAsync(id, disk, report, "writeProgress", (tick, rest) => Recoverer.Save(source, found.Tree, found.Tree.Files(wanted, withDeleted), folder, tick, ct, rest), true);
-                    _lastPdf = saved.Summary;
+                    _lastPdf = saved.Summary; done = (saved, found.Diagnosis, report);
                     Send(new { type = "recoverSaved", id, saved });
                     Send(new { type = "pdf", path = saved.Summary, printed = $"{saved.Saved:N0} arquivos recuperados em {folder}." });
                 });
+                if (done is { } d)
+                    try
+                    {
+                        _lastPdf = await PdfReport.PageAsync(_env!, Handle, Host, WebFolder, d.Saved.Folder, "recovery.html", "Relatório da recuperação.pdf",
+                            new { report = d.Report, d.Diagnosis, d.Saved, when = DateTime.Now, version = Application.ProductVersion, nick = NickOf(d.Report) });
+                        Send(new { type = "pdf", path = _lastPdf, printed = $"{d.Saved.Saved:N0} arquivos recuperados. O relatório em PDF está na mesma pasta: {d.Saved.Folder}." });
+                    }
+                    catch (Exception e) { _lastError = e.ToString(); } // os arquivos já estão salvos, e o resumo em texto continua lá
                 break;
             case "pdf": await SavePdfAsync(doc.RootElement, id); break;
             case "labelSetup":
@@ -431,22 +578,55 @@ internal sealed class MainForm : Form
     /// <summary>Manda a foto pra tela, que decodifica na área isolada do navegador. Aqui, como administrador, ninguém abre a imagem.</summary>
     private async Task PeekAsync(string id, int node)
     {
-        string? data = null;
+        string? data = null, text = null, url = null; var name = "";
         if (!_running.ContainsKey(id) && _found.TryGetValue(id, out var found) && node > 0 && node < found.Tree.Count)
         {
             using var stop = _peek = new CancellationTokenSource(TimeSpan.FromSeconds(8));
             try
             {
-                data = await Task.Run(() =>
+                name = found.Tree[node].Name;
+                var bytes = await Task.Run(() =>
                 {
-                    using var source = new DiskSource(DiskDetector.Require(id), stop.Token);
-                    return Recoverer.Peek(source, found.Tree[node], 25 << 20, stop.Token) is { } b ? Convert.ToBase64String(b) : null;
+                    using var hold = OpenSource(DiskDetector.Require(id), stop.Token); var source = hold.Source;
+                    return Recoverer.Peek(source, found.Tree[node], 25 << 20, stop.Token);
                 });
+                if (bytes is null) { }
+                else if (Previewer.IsText(name)) text = await Task.Run(() => Previewer.Text(bytes, name));
+                else if (!name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)) data = Convert.ToBase64String(bytes);
+                else if (bytes.AsSpan(0, Math.Min(1024, bytes.Length)).IndexOf("%PDF-"u8) >= 0) _preview = (url = $"{PreviewHost}{Guid.NewGuid():N}.pdf", bytes);
             }
             catch (Exception e) when (e is OperationCanceledException or AppException or Win32Exception or IOException) { } // sem prévia
             finally { _peek = null; }
         }
-        Send(new { type = "recoverPeek", id, node, data });
+        Send(new { type = "recoverPeek", id, node, data, text, url });
+    }
+
+    private sealed record Held(RawSource Source) : IDisposable { public void Dispose() => (Source as IDisposable)?.Dispose(); }
+    private static Held OpenSource(DiskInfo disk, CancellationToken ct) =>
+#if DEBUG
+        Environment.GetEnvironmentVariable("POOLDISK_IMAGEM") is { Length: > 0 } image ? new(new ImageSource(image, ct)) :
+#endif
+        new(new DiskSource(disk, ct));
+
+    private void SendRecovery(string id, Recovery found) => Send(new { type = "recovery", id, found.Diagnosis, files = found.Tree.Count - 1, found.Scanned,
+        paused = found.Paused is { } p ? new { Pct = 100.0 * p.Read / p.Size, p.When } : null });
+
+    private string? NickOf(Report r) => HistoryStore.KeyOf(r) is { } key ? _nicks.All().GetValueOrDefault(key) : null;
+    private string NameOf(Report r) => NickOf(r) ?? r.Smart?.Model ?? r.Disk.Model;
+    private static string Tail(Report r) => $" (…{(r.Smart?.Serial ?? r.Disk.Serial) switch { { Length: > 4 } s => s[^4..], var s => s }})";
+
+    private async Task CertificateAsync(string? key)
+    {
+        try
+        {
+            if (_env is null) return;
+            if (key is null || Leftovers.Proof(_history.Load(key)) is not { } proof) throw new AppException("O certificado só sai depois de um zeramento completo que passou na conferência. O modo rápido não serve, porque não grava o disco inteiro.");
+            _lastPdf = await PdfReport.PageAsync(_env, Handle, Host, WebFolder, Path.Combine(DataFolder, "Relatorios"), "certificate.html", $"Certificado_{PdfReport.NameOf(proof.Erased)}_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.pdf",
+                new { report = proof.Erased, after = proof.After, afterText = proof.After?.Tell(), when = DateTime.Now, version = Application.ProductVersion });
+            Send(new { type = "pdf", path = _lastPdf });
+        }
+        catch (AppException e) { Send(new { type = "pdf", error = e.Message }); }
+        catch (Exception e) { _lastError = e.ToString(); Send(new { type = "pdf", error = "Não consegui gerar o certificado: " + e.Message }); }
     }
 
     private static List<int> Chosen(JsonElement message) => message.GetProperty("chosen").EnumerateArray().Select(x => x.GetInt32()).ToList();
@@ -475,10 +655,10 @@ internal sealed class MainForm : Form
             var fresh = await Task.Run(() => Updater.DownloadAsync(next, app, pct => { if ((int)pct != last) Send(new { type = "update", state = "progress", pct = last = (int)pct }); }));
             Send(new { type = "update", state = "opening" });
             var undo = await Task.Run(() => Updater.Swap(app, fresh));
-            if (await OpensAsync(Path.Combine(app, Updater.Exe))) { Close(); return; }
+            if (await OpensAsync(Path.Combine(app, Updater.Exe))) { _exit = true; Close(); return; }
             await Task.Run(undo);
             Process.Start(new ProcessStartInfo(Path.Combine(app, Updater.Exe), "--voltou"));
-            Close();
+            _exit = true; Close();
         }
         catch (Exception e)
         {

@@ -71,6 +71,17 @@ public abstract class RawSource
     internal static long I64(ReadOnlySpan<byte> d, int i) => BinaryPrimitives.ReadInt64LittleEndian(d[i..]);
 }
 
+#if DEBUG
+/// <summary>Só pra teste: um arquivo no lugar do disco.</summary>
+internal sealed class ImageSource(string path, CancellationToken ct) : RawSource, IDisposable
+{
+    private readonly FileStream _file = File.OpenRead(path);
+    public override long Size => _file.Length;
+    protected override int ReadAligned(long at, Span<byte> data) { ct.ThrowIfCancellationRequested(); _file.Position = at; _file.ReadExactly(data); return 0; }
+    public void Dispose() => _file.Dispose();
+}
+#endif
+
 /// <summary>Um disco de verdade, aberto só pra leitura.</summary>
 internal sealed class DiskSource : RawSource, IDisposable
 {

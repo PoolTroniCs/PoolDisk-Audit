@@ -223,10 +223,68 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
     var named = Recoverer.Open(source, "X", false, (_, _) => { }, default); var album = named.Tree.Add(0, "Album", true);
     named.Tree.Add(album, "Praia.JPG", false, planted["jpg"].Data.Length, null, false, new Found("", "", planted["jpg"].At, planted["jpg"].Data.Length)); named.Tree.Add(album, "texto.pdf", false, 9, null, true, new Found("", "", planted["pdf"].At, 9));
     Recoverer.Scan(source, named, _ => { }, (_, _) => { }, default);
-    Check("Busca por tipo não repete o que já tem nome", named.Tree.List(0, null, true, 500, "fotos").Items.Count(n => n.Name.EndsWith("jpg", StringComparison.OrdinalIgnoreCase)) == 1 && named.Diagnosis[^1].Text.Contains("Outros 1"));
+    Check("Busca por tipo não repete o que já tem nome", named.Tree.List(0, null, true, 500, "fotos").Items.Count(n => n.Name.EndsWith("jpg", StringComparison.OrdinalIgnoreCase)) == 1 && named.Diagnosis[^1].Text.Contains("Outros 1 "));
     Check("Filtro: só documentos, e apagado só quando pedido", named.Tree.List(0, null, false, 500, "documentos").Total == 2 && named.Tree.List(0, null, true, 500, "documentos").Total == 3 && named.Tree.List(album, "praia", false, 500, "fotos").Total == 1 && named.Tree.List(0, null, false).Items.All(n => n.Folder));
     var praia = named.Tree.List(0, "praia", false).Items[0];
     Check("Prévia lê a foto inteira e recusa arquivo grande", Recoverer.Peek(source, praia, 1 << 20, default)!.AsSpan().SequenceEqual(planted["jpg"].Data) && Recoverer.Peek(source, praia, 1000, default) is null);
+    // Continuar a busca: parar em qualquer ponto e seguir dá o mesmo resultado, passando pelo arquivo guardado
+    source.BadAt = -1; var scans = new ScanStore(Path.Combine(temp, "buscas")); var equal = true;
+    for (var stopAt = 1; stopAt <= 400; stopAt = stopAt < 12 ? stopAt + 1 : stopAt * 2)
+    {
+        using var halt = new CancellationTokenSource(); var laps = 0; var slow = new MemorySource(disk) { Before = _ => { if (++laps == stopAt) halt.Cancel(); if (stopAt % 2 == 0) halt.Token.ThrowIfCancellationRequested(); } };
+        var half = Carver.Run(slow, _ => { }, (_, _) => { }, halt.Token, save: x => { if (x.Read > 0) scans.Save("d" + stopAt, x); });
+        var state = scans.Load("d" + stopAt, disk.Length); equal &= half.Stopped && !half.Done || half.Done;
+        var rest2 = Carver.Run(source, _ => { }, (_, _) => { }, default, state: state);
+        equal &= rest2.Done && !rest2.Stopped && rest2.DataBytes == carved.DataBytes && rest2.Files.OrderBy(f => f.At).SequenceEqual(carved.Files.OrderBy(f => f.At)) && rest2.Map == carved.Map;
+    }
+    Check("Busca por tipo: parar e continuar dá o mesmo resultado", equal);
+    Check("Busca guardada: não serve em disco de outro tamanho", scans.Load("d3", disk.Length + 4096) is null && scans.Load("nada", 1) is null);
+    Check("Busca guardada: percebe quando o disco foi zerado ou usado", Carver.StillThere(source, carved) && !Carver.StillThere(new MemorySource(new byte[disk.Length]), carved));
+    var again2 = Recoverer.Open(source, "X", false, (_, _) => { }, default); Recoverer.Scan(source, again2, _ => { }, (_, _) => { }, default, state: carved);
+    Check("Busca guardada pronta abre sem ler de novo", again2.Paused is null && again2.Tree.Count > planted.Count);
+
+    Directory.Delete(Path.Combine(temp, "buscas"), true); Directory.Delete(temp);
+
+    // Restos
+    LeftoverResult Rest(byte[] bytes, bool full) => Leftovers.Check(new MemorySource(bytes), full, _ => { }, (_, _) => { }, default);
+    Check("Restos: disco cheio de arquivos é pego nos dois modos", Rest(disk, true) is { Clean: false, Files: var rf } && rf == planted.Count && Rest(disk, true).Tell().Level == Level.Ruim && Rest(disk, false) is { Clean: false, Data: > 0 });
+    Check("Restos: disco zerado passa", Rest(new byte[8 << 20], true) is { Clean: true, Read: 8 << 20 } && Rest(new byte[8 << 20], false) is { Clean: true } q0 && q0.Tell().Text.Contains("amostra"));
+    var speck = new byte[8 << 20]; speck[5_000_001] = 1; Check("Restos: um único byte aparece na completa", Rest(speck, true) is { Clean: false, Files: 0 } sp && sp.Tell().Level == Level.Cuidado);
+    Check("Restos: ponto que não lê não vira disco limpo", new LeftoverResult { Read = 100, BadBytes = 4096 } is { Clean: false } nb && nb.Tell().Title.Contains("não dá pra garantir"));
+
+    // Certificado: só de zeramento completo que passou, com serial
+    Report Er(int day, bool quick = false, bool passed = true, string serial = "ABC/1", LeftoverResult? left = null) { var x = Rep("0", day, serial); x.Erase = new() { When = x.When, Size = 1000, Erased = 1000, Passed = passed, Quick = quick }; x.Leftover = left; return x; }
+    Check("Certificado: rápido, com falha ou sem serial não vale", Leftovers.Proof([Er(1, quick: true), Er(2, passed: false), Er(3, serial: "")]) is null && !HistoryStore.Rows([Er(1, quick: true)])[0].Certificate && HistoryStore.Rows([Er(1)])[0].Certificate);
+    var (dirty, neat) = (new LeftoverResult { When = new(2026, 1, 9), Read = 9, Data = 9 }, new LeftoverResult { When = new(2026, 1, 6), Read = 9 });
+    Report With2(int day, LeftoverResult l) { var x = Rep("0", day); x.Leftover = l; return x; }
+    Check("Certificado: pega o último zeramento e a verificação feita depois dele", Leftovers.Proof([Er(1), Er(5), With2(6, neat), With2(9, dirty)]) is { } proof && proof.Erased.When.Day == 5 && proof.After == dirty && Leftovers.Proof([With2(1, new() { When = new(2026, 1, 1) }), Er(5)]) is { After: null });
+
+    // Comparar
+    Report Cm(string raw, double speed, DiskKind kind = DiskKind.Hdd) { var x = Rep(raw, 1); x.Disk = x.Disk with { Kind = kind }; x.Verdict = VerdictEngine.Evaluate(x.Smart, ok, kind); x.Speed = [new(0, speed)]; return x; }
+    CompareResult Cmp(Report a, Report b) => DiskCompare.Run(a, b, "UM", "DOIS");
+    Check("Comparar: o mais saudável ganha, nos dois lados", Cmp(Cm("0", 100), Cm("3", 900)) is { Winner: -1, Title: "Eu usaria o UM" } && Cmp(Cm("3", 900), Cm("0", 100)).Winner == 1);
+    Check("Comparar: dois ruins, nenhum serve; saúde igual, vale a velocidade; tudo igual é empate", Cmp(Cm("90", 100), Cm("80", 100)).Title == "Nenhum dos dois" && Cmp(Cm("0", 100), Cm("0", 500)) is { Winner: 1 } fast && fast.Title.StartsWith("Empate na saúde") && Cmp(Cm("0", 100), Cm("0", 105)).Title == "Empate");
+    var mute = Cm("0", 100); mute.Smart = null; mute.Verdict = VerdictEngine.Evaluate(null, ok, DiskKind.Hdd); Check("Comparar: sem SMART não escolhe", Cmp(mute, Cm("0", 100)) is { Winner: 0 } mu && mu.Title.StartsWith("Não dá"));
+    Check("Comparar: menos defeito e menos horas é melhor", Cmp(Cm("0", 100), Cm("3", 100)).Rows.Single(r => r.Name == "Setores remapeados").Better == -1);
+
+    // Vigia
+    var ws = new WatchState(); var wd = new DiskInfo("x", 1, "TESTE", "", 1000, "SATA", DiskKind.Hdd, false, []); var tick2 = new DateTime(2026, 1, 1);
+    List<WatchAlert> Look(string raw, int temp = 35, string key = "a") => Watchman.Look(ws, key, "Meu HD", wd, SmartReader.Parse(Ata(7200, true, R(raw)).Replace("\"current\":35", $"\"current\":{temp}"))!, tick2 = tick2.AddHours(1));
+    Check("Vigia: disco bom fica calado, na primeira e nas próximas vezes", Look("0").Count == 0 && Look("0").Count == 0);
+    Check("Vigia: piorou avisa uma vez só", Look("3") is [{ Level: Level.Cuidado, Disk: "Meu HD" }] && Look("3").Count == 0 && Look("5") is [{ } rose] && rose.Title.Contains("+2") && Look("60") is [{ Level: Level.Ruim }] && Look("60").Count == 0);
+    Check("Vigia: disco que já chega em vermelho é avisado, amarelo antigo não", Look("99", key: "b") is [{ Level: Level.Ruim }] && Look("3", key: "c").Count == 0);
+    Check("Vigia: calor avisa uma vez e só repete depois de esfriar", Look("0", 58, "d").Count == 0 && Look("0", 61, "d").Count == 1 && Look("0", 57, "d").Count == 0 && Look("0", 62, "d").Count == 0 && Look("0", 40, "d").Count == 0 && Look("0", 60, "d").Count == 1);
+    var wf = Path.Combine(Path.GetTempPath(), "PoolDiskVigia-" + Guid.NewGuid().ToString("N"), "vigia.json"); var ws2 = new WatchStore(wf); ws.On = true; ws2.Save(ws); var reread = ws2.Load();
+    Check("Vigia: guarda e lê de volta", reread is { On: true } && reread.Seen["a"].Smart.Reallocated == 60 && reread.Alerts.Count == ws.Alerts.Count && new WatchStore(wf + "x").Load() is { On: false }); Directory.Delete(Path.GetDirectoryName(wf)!, true);
+
+    // Prévia de documentos
+    byte[] Zip(params (string Name, string Text)[] parts) { var ms = new MemoryStream(); using (var z = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create, true)) foreach (var p in parts) { using var w = new StreamWriter(z.CreateEntry(p.Name).Open()); w.Write(p.Text); } return ms.ToArray(); }
+    Check("Prévia: Word", Previewer.Text(Zip(("word/document.xml", "<w:d xmlns:w='x'><w:p><w:t>Olá</w:t></w:p><w:p><w:t>mundo</w:t></w:p></w:d>")), "a.docx") == "Olá\nmundo");
+    Check("Prévia: slides na ordem certa", Previewer.Text(Zip(("ppt/slides/slide10.xml", "<a><p>dez</p></a>"), ("ppt/slides/slide2.xml", "<a><p>dois</p></a>")), "a.PPTX")!.IndexOf("dois") == 0);
+    Check("Prévia: texto com acento em UTF-8, Windows e UTF-16", new[] { System.Text.Encoding.UTF8, System.Text.Encoding.Latin1 }.All(e => Previewer.Text(e.GetBytes("ação"), "a.txt") == "ação") && Previewer.Text([0xFF, 0xFE, .. System.Text.Encoding.Unicode.GetBytes("ação")], "a.txt") == "ação");
+    Check("Prévia: arquivo estragado, sem documento ou com DTD não abre", Previewer.Text([1, 2, 3], "a.docx") is null && Previewer.Text(Zip(("x", "y")), "a.docx") is null && Previewer.Text(new byte[5000], "a.txt") is null
+        && Previewer.Text(Zip(("word/document.xml", "<!DOCTYPE a [<!ENTITY b 'c'>]><a>&b;</a>")), "a.docx") is null);
+    Check("Prévia: documento gigante é cortado", Previewer.Text(System.Text.Encoding.UTF8.GetBytes(new string('ã', 90_000)), "a.txt")!.EndsWith("(continua)") && Previewer.Text(Zip(("word/document.xml", "<d>" + string.Concat(Enumerable.Repeat("<p>linha</p>", 900_000)) + "</d>")), "a.docx")!.EndsWith("(continua)"));
     var plain = new byte[4096]; var packed = new byte[] { 0x03, 0xB0, 0x02, (byte)'A', 0xFC, 0x0F, 0, 0 }; // "A" repetido
     Check("NTFS compactado é aberto", Ntfs.Lznt1(packed, plain) && plain.All(b => b == 'A'));
 }
@@ -630,9 +688,9 @@ sealed class FakeRescue : IRescue
 
 sealed class MemorySource(byte[] data) : RawSource
 {
-    public long BadAt = -1;
+    public long BadAt = -1; public Action<long>? Before;
     public override long Size => data.Length;
-    protected override int ReadAligned(long at, Span<byte> d) { if (BadAt >= at && BadAt < at + d.Length) return 23; data.AsSpan((int)at, d.Length).CopyTo(d); return 0; }
+    protected override int ReadAligned(long at, Span<byte> d) { Before?.Invoke(at); if (BadAt >= at && BadAt < at + d.Length) return 23; data.AsSpan((int)at, d.Length).CopyTo(d); return 0; }
 }
 sealed class FileSource(FileStream file) : RawSource // o VHD fixo é o disco inteiro mais 512 bytes no final
 {

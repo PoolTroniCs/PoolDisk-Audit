@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; frame-src https://previa.pooldisk">
 <title>PoolDisk Audit</title>
 <link rel="stylesheet" href="app.css">
 </head>
@@ -18,6 +18,8 @@
   <nav id="disks" aria-label="Discos conectados"></nav>
   <button id="all" class="ghost">Analisar todos</button>
   <button id="history" class="ghost">Histórico</button>
+  <button id="compare" class="ghost">Comparar discos</button>
+  <button id="watch" class="ghost">Vigia desligado</button>
   <div class="rail-foot"><button id="sound" class="link" aria-pressed="true">Som ligado</button><button id="report2" class="link">Relatar problema</button></div>
   <p id="admin" class="warn" hidden>Sem permissão de administrador: só a leitura do SMART funciona.</p>
 </aside>
@@ -48,6 +50,8 @@
       <button id="rescue" class="ghost">Resgatar</button>
       <button id="recover" class="ghost">Recuperar arquivos</button>
       <button id="erase" class="ghost danger">Zerar disco</button>
+      <button id="left" class="ghost">Ver restos</button>
+      <button id="certificate" class="ghost">Certificado</button>
       <button id="prepare" class="ghost">Preparar disco</button>
       <button id="wrong" class="ghost">Veredito errado</button>
     </div>
@@ -186,13 +190,45 @@
   <p id="recoverWhere">Vão ser salvos em: <b id="recoverFolder">escolha uma pasta em outro disco</b> <button id="recoverPick" class="link">Escolher pasta</button></p>
   <p id="recoverError" class="warn" role="alert" hidden></p>
   <p class="small">No disco com problema eu só leio. Se o Windows pedir pra formatar, clique em Cancelar.</p>
-  <div class="actions"><button id="recoverNo" class="ghost">Fechar</button><button id="recoverScan" class="ghost">Busca por tipo</button><button id="recoverYes" class="primary">Salvar</button></div>
+  <div class="actions"><button id="recoverNo" class="ghost">Fechar</button><button id="recoverFresh" class="ghost" hidden>Buscar do zero</button><button id="recoverScan" class="ghost">Busca por tipo</button><button id="recoverYes" class="primary">Salvar</button></div>
 </dialog>
 <dialog id="photoBox" aria-labelledby="photoName">
   <h3 id="photoName"></h3>
   <p id="photoState" role="status"></p>
   <canvas id="photo" hidden></canvas>
+  <pre id="docText" tabindex="0" hidden></pre>
+  <iframe id="docPdf" title="Prévia do PDF" hidden></iframe>
   <div class="actions"><button id="photoBack" class="ghost">Anterior</button><button id="photoNext" class="ghost">Próxima</button><button id="photoNo" class="primary">Fechar</button></div>
+</dialog>
+<dialog id="leftBox" aria-labelledby="leftTitle">
+  <h3 id="leftTitle">Ainda dá pra recuperar algo?</h3>
+  <p id="leftDisk"></p>
+  <p>Procura restos de arquivos no disco, do mesmo jeito que um programa de recuperação faria. <b>Não apaga nem grava nada.</b></p>
+  <fieldset class="options"><legend>Como procurar</legend>
+    <label><input type="radio" name="leftMode" value="quick" checked><span><b>Por amostra</b><small>Olha 2.000 pontos espalhados. Leva segundos num SSD e menos de 1 minuto na maioria dos HDs.</small></span></label>
+    <label><input type="radio" name="leftMode" value="full"><span><b>Completa</b><small>Lê o disco inteiro. É a prova de verdade pra vender ou doar, mas leva horas em disco grande.</small></span></label>
+  </fieldset>
+  <p id="leftUsed" class="warn">Esse disco está em uso: os arquivos normais dele também vão contar.</p>
+  <div class="actions"><button id="leftNo" class="ghost">Cancelar</button><button id="leftYes" class="primary">Procurar</button></div>
+</dialog>
+<dialog id="compareBox" aria-labelledby="compareTitle">
+  <h3 id="compareTitle">Comparar dois discos</h3>
+  <div class="grid2"><label>Primeiro<select id="compareA"></select></label><label>Segundo<select id="compareB"></select></label></div>
+  <p id="compareNote" role="status"></p>
+  <div id="compareResult" hidden><strong id="compareWin"></strong><p id="compareText"></p>
+    <table><thead><tr><th></th><th id="compareNameA"></th><th id="compareNameB"></th></tr></thead><tbody id="compareRows"></tbody></table></div>
+  <div class="actions"><button id="compareNo" class="primary">Fechar</button></div>
+</dialog>
+<dialog id="watchBox" aria-labelledby="watchTitle">
+  <h3 id="watchTitle">Vigia</h3>
+  <p>Olha a saúde dos discos deste PC a cada 30 minutos e avisa perto do relógio quando algum piora. Só lê, e não acorda HD que está dormindo.</p>
+  <label class="check"><input type="checkbox" id="watchOn"><span><b>Vigiar os discos</b><small>Ao fechar a janela, o app continua perto do relógio.</small></span></label>
+  <label class="check"><input type="checkbox" id="watchBoot"><span><b>Abrir junto com o Windows</b><small id="watchBootText"></small></span></label>
+  <p id="watchError" class="warn" role="alert" hidden></p>
+  <p id="watchLast" role="status"></p>
+  <ul id="watchAlerts" class="reasons"></ul>
+  <p class="small">Nem todo disco avisa antes de falhar. O Vigia ajuda, mas não substitui o backup.</p>
+  <div class="actions"><button id="watchNow" class="ghost">Olhar agora</button><button id="watchNo" class="primary">Fechar</button></div>
 </dialog>
 <dialog id="readBox" aria-labelledby="readTitle">
   <h3 id="readTitle">Teste completo de leitura</h3>

@@ -22,6 +22,11 @@ By **PoolTroniCs**
 - Autoteste: manda o próprio disco se testar por dentro, no modo rápido ou completo, e acompanha até o resultado.
 - Resgate de disco ruim: copia tudo que der pra outro disco. Primeiro o que lê bem, pulando os defeitos, e depois volta insistindo neles. O disco ruim só é lido, o destino é apagado com confirmação, e dá pra parar e continuar depois.
 - Recupera arquivos de disco em RAW, só lendo ele: diz o que aconteceu, abre NTFS, exFAT e FAT32 com nome e pasta, mostra a prévia das fotos e, se a lista sumiu, busca fotos, vídeos, músicas e documentos pelo conteúdo. Salva sempre em outro disco.
+- Na recuperação, mostra também o começo de PDF, texto e Office antes de salvar, continua a busca de onde parou e gera um relatório em PDF do que voltou e do que se perdeu.
+- Verifica restos: procura no disco o que um programa de recuperação ainda acharia, por amostra ou lendo tudo. Só lê.
+- Certificado de apagamento em PDF, com modelo, serial, método e conferência. Só sai de um zeramento completo que passou.
+- Compara dois discos lado a lado, ligados ou do histórico.
+- Vigia, opcional: fica perto do relógio, olha a saúde dos discos a cada 30 minutos e avisa quando algum piora.
 - Prepara o disco pra uso: cria a partição e formata em NTFS ou exFAT. Só aceita disco limpo, então nunca formata por engano um disco de console ou com partição.
 - Testa a gravação só quando você pede, com um arquivo temporário apagado no final.
 - Analisa vários discos ao mesmo tempo e percebe quando um é ligado ou retirado.

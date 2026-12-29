@@ -179,6 +179,7 @@ public sealed class Report
     public RescueResult? Rescue { get; set; }
     public CapacityResult? Capacity { get; set; }
     public EraseResult? Erase { get; set; }
+    public LeftoverResult? Leftover { get; set; }
     public ThermalResult? Thermal { get; set; }
     public required Verdict Verdict { get; set; }
     public List<string> Notes { get; set; } = [];

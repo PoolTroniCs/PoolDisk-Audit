@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'">
+<title>Certificado de apagamento</title>
+<link rel="stylesheet" href="report.css">
+</head>
+<body class="certificate">
+<header><img id="logo" src="logo.svg" alt=""><div><h1>Certificado de apagamento</h1><p>PoolDisk Audit</p></div><p id="when"></p></header>
+<section id="verdict" class="good"><div><h3>Disco zerado e conferido</h3><p id="advice"></p></div></section>
+<h4>Disco</h4><table class="facts"><tbody id="disk"></tbody></table>
+<h4>Apagamento</h4><table class="facts"><tbody id="erase"></tbody></table>
+<section id="afterBox"><h4>Verificação de restos feita depois</h4><ul id="reasons"></ul></section>
+<section><h4>O que este certificado diz</h4><ul class="says">
+  <li>O app gravou zeros em todo o espaço do disco que o Windows alcança e leu de volta pra conferir.</li>
+  <li id="ssd">Em SSD, a controladora guarda áreas reservadas que nenhum programa comum alcança. Pode ter sobrado algo nelas.</li>
+  <li id="sample">A conferência foi por amostra: os pontos lidos estavam zerados, mas o disco não foi relido por inteiro.</li>
+  <li>Vale pra data do apagamento. Se o disco foi usado depois, os dados novos não estão cobertos.</li>
+  <li>É um registro gerado pelo app, e não a certificação de um laboratório ou de uma norma.</li>
+</ul></section>
+<div class="sign"><div>Responsável pelo apagamento</div><div>Quem recebeu o disco</div></div>
+<footer id="foot"></footer>
+<script src="common.js"></script><script src="paper.js"></script>
+</body>
+</html>

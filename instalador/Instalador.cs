@@ -99,7 +99,7 @@ static class Instalador
         Mutex running;
         if (!Mutex.TryOpenExisting("PoolDiskAudit.Unico", out running)) return;
         running.Dispose();
-        throw new InvalidOperationException("O PoolDisk Audit está aberto. Se tiver um disco trabalhando, espere terminar. Depois feche o app e tente de novo.");
+        throw new InvalidOperationException("O PoolDisk Audit está aberto. Se tiver um disco trabalhando, espere terminar. Depois feche o app e tente de novo. Se o Vigia estiver ligado, clique com o botão direito no ícone perto do relógio e escolha Sair.");
 #endif
     }
 
@@ -174,6 +174,15 @@ static class Instalador
             if (Directory.GetFileSystemEntries(Folder).Length == 0) { Directory.SetCurrentDirectory(Path.GetTempPath()); Directory.Delete(Folder); }
         }
         Hive.DeleteSubKeyTree(Uninstall + KeyName, false);
+#if !TESTE
+        try // a abertura junto com o Windows, se o Vigia foi ligado
+        {
+            dynamic service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
+            service.Connect();
+            service.GetFolder("\\").DeleteTask("PoolDisk Audit Vigia", 0);
+        }
+        catch (Exception) { } // não estava ligada
+#endif
     }
 
     sealed class Janela : Form

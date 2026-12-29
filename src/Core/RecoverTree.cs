@@ -41,6 +41,7 @@ public sealed class RecoverTree
         ["musicas"] = ["mp3", "wav", "m4a", "flac", "ogg", "opus", "aac", "wma", "aiff"],
         ["documentos"] = ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "txt", "rtf", "csv", "epub"]
     };
+    public static string KindOf(string name) { var ext = Path.GetExtension(name).TrimStart('.').ToLowerInvariant(); return Kinds.FirstOrDefault(k => k.Value.Contains(ext)).Key switch { "fotos" => "Fotos", "videos" => "Vídeos", "musicas" => "Músicas", "documentos" => "Documentos", _ => "Outros" }; }
     private static bool Is(Node n, string? kind) => string.IsNullOrEmpty(kind) || !n.Folder && Kinds.TryGetValue(kind, out var list) && list.Contains(Path.GetExtension(n.Name).TrimStart('.').ToLowerInvariant());
 
     public int Add(int parent, string name, bool folder, long size = 0, DateTime? when = null, bool deleted = false, IContent? content = null, string? blocked = null)
