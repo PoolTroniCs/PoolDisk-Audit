@@ -146,3 +146,12 @@ pre{max-height:210px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;b
 .disk .quente{--heat:#ffc02e}.disk .critico{--heat:#ff4766}.disk .normal{--heat:#2bff9e}
 @keyframes hot{to{box-shadow:0 0 22px #ff476680}}
 @media (prefers-reduced-motion:reduce){#heat.critico{animation:none}}
+/* Modos de apagar */
+#eraseModes{border:0;padding:0;margin:0 0 4px;display:grid;gap:8px}
+#eraseModes legend{padding:0 0 6px;color:var(--dim)}
+#eraseModes label{display:flex;gap:12px;align-items:flex-start;margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
+#eraseModes label[hidden]{display:none}
+#eraseModes label:has(:checked){border-color:var(--cyan);background:#19e3ff12}
+#eraseModes input{margin-top:5px}
+#eraseModes b,#eraseModes small{display:block}
+#eraseModes small{color:var(--dim);font-size:13px;line-height:1.4}

@@ -24,6 +24,7 @@ internal sealed class MainForm : Form
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _running = new();
     private readonly ConcurrentDictionary<string, Report> _reports = new();
     private readonly HistoryStore _history = new(Path.Combine(DataFolder, "Historico"));
+    private readonly EraseStore _erases = new(Path.Combine(DataFolder, "Zeramentos"));
     private CoreWebView2Environment? _env;
     private string? _lastPdf, _lastError;
 
@@ -108,6 +109,7 @@ internal sealed class MainForm : Form
                     _reports[id] = report;
                     if (HistoryStore.KeyOf(report) is null) report.Notes.Add("Sem o serial do SMART, essa análise não entra no histórico. O PDF funciona normal.");
                     SaveAndSend(id, report);
+                    SendResume(id, report);
                 });
                 break;
             case "write" when id is not null:
@@ -136,20 +138,40 @@ internal sealed class MainForm : Form
             case "erase" when id is not null:
                 var word = doc.RootElement.GetProperty("word").GetString();
                 var full = doc.RootElement.GetProperty("full").GetBoolean();
+                var mode = Enum.Parse<EraseMode>(doc.RootElement.GetProperty("mode").GetString()!, true);
                 await RunAsync(id, async ct =>
                 {
                     if (!_reports.TryGetValue(id, out var before)) throw new AppException("Analise o disco antes de apagar, pra gente comparar o antes e depois.");
                     var disk = DiskDetector.Require(id);
-                    var (erase, heat) = await WatchedAsync(id, disk, before, "eraseProgress", tick => Eraser.RunOnDisk(disk, word, full, tick, ct));
+                    // Só guarda onde parou com o serial do SMART: sem ele, não dá pra ter certeza que é o mesmo disco.
+                    var key = HistoryStore.KeyOf(before);
+                    var state = key is null || mode != EraseMode.Continuar ? null : _erases.Load(key);
+                    var canResume = state is not null;
+                    Action<EraseState>? save = key is null ? null : s =>
+                    {
+                        try { _erases.Save(key, s); canResume = true; }
+                        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { canResume = false; } // o zeramento segue igual
+                    };
+                    var (erase, heat) = await WatchedAsync(id, disk, before, "eraseProgress", tick => Eraser.RunOnDisk(disk, word, full, tick, ct, mode, state, save));
+                    if (erase is { Stopped: true, Quick: true })
+                        throw new AppException("Você parou o modo rápido. A tabela de partições já foi apagada, e isso não volta.");
                     if (erase.Stopped)
-                        throw new AppException($"Você parou. Já tinham sido zerados {100.0 * erase.Erased / erase.Size:0.#}% do disco e a tabela de partições. O que foi apagado não volta.");
+                        throw new AppException($"Você parou. Já tinham sido zerados {100.0 * erase.Erased / erase.Size:0.#}% do disco e a tabela de partições. " + (canResume ? "Dá pra continuar daqui depois, em Zerar disco." : "O que foi apagado não volta."));
+                    if (key is not null) _erases.Delete(key);
                     var report = await Analyzer.RunAsync(id, Send, ct);
                     report.Erase = erase;
                     Judge(report, heat);
-                    if (erase.Passed) report.Notes.Insert(0, $"Disco zerado em {erase.When:dd/MM/yyyy HH:mm}, com conferência {(erase.FullCheck ? "completa" : "por amostragem")} sem erro. Pra usar de novo, crie uma partição no Windows.");
+                    if (erase.Quick) report.Notes.Insert(0, erase.ZeroPercent switch
+                    {
+                        _ when !erase.Passed => "O modo rápido falhou. Tente o completo.",
+                        >= 100 => "Modo rápido: as partições sumiram e todos os pontos sorteados voltaram zerados. É amostra: só o completo confere o disco inteiro.",
+                        var p => $"Modo rápido: as partições sumiram, mas {100 - p:0.#}% dos pontos sorteados ainda têm dado antigo, que pode ser recuperado. Pra apagar de verdade, use o completo."
+                    });
+                    else if (erase.Passed) report.Notes.Insert(0, $"Disco zerado em {erase.When:dd/MM/yyyy HH:mm}, com conferência {(erase.FullCheck ? "completa" : "por amostragem")} sem erro. Pra usar de novo, crie uma partição no Windows.");
                     _reports[id] = report;
                     SaveAndSend(id, report);
                 });
+                if (_reports.TryGetValue(id, out var last)) SendResume(id, last);
                 await SendDisksAsync();
                 break;
             case "pdf" or "label": await SavePdfAsync(doc.RootElement, id, command == "label"); break;
@@ -176,6 +198,14 @@ internal sealed class MainForm : Form
             case "openPdf" when File.Exists(_lastPdf): ShellOpen.Try(_lastPdf!); break;
             case "showPdf" when File.Exists(_lastPdf): ShellOpen.Try("explorer.exe", $"/select,\"{_lastPdf}\""); break;
         }
+    }
+
+    /// <summary>Diz pra tela se tem um zeramento parado nesse disco.</summary>
+    private void SendResume(string id, Report report)
+    {
+        var state = HistoryStore.KeyOf(report) is { } key ? _erases.Load(key) : null;
+        if (state?.Size != report.Disk.Size) state = null;
+        Send(new { type = "resume", id, resume = state is null ? null : new { state.Pct, state.When, state.FullCheck, state.Checking } });
     }
 
     /// <summary>Refaz o veredito com tudo que já foi testado. Se teve mais de um trabalho, vale o mais quente.</summary>

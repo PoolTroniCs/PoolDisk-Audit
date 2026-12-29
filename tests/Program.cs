@@ -80,6 +80,41 @@ var (e2, m2) = Wipe(100 << 20, stopAt: 10);
 Check("Zerar: parar no meio já limpou as duas pontas, e avisa", e2 is { Stopped: true, Passed: false } && !m2.Data.AsSpan(0, 16 << 20).ContainsAnyExcept((byte)0) && !m2.Data.AsSpan(84 << 20).ContainsAnyExcept((byte)0) && m2.Data[50 << 20] != 0);
 Check("Zerar: setor ruim é contado e o resto é apagado", Wipe(64 << 20, badAt: 30 << 20) is ({ Passed: false, WriteErrors: 1 }, { } m3) && m3.Data.AsSpan().IndexOfAnyExcept((byte)0) >= 30 << 20 && !m3.Data.AsSpan(31 << 20).ContainsAnyExcept((byte)0));
 Check("Zerar: disco que finge gravar é pego na conferência", Wipe(64 << 20, lies: true).Item1 is { Passed: false, NotZero: > 0 });
+
+// Continuar de onde parou
+(MemoryDisk, EraseState) Half(int stopAt, bool atCheck = false)
+{
+    using var stop = new CancellationTokenSource(); EraseState? kept = null;
+    var d = new MemoryDisk(400 << 20, -1, false) { OnWrite = n => { if (!atCheck && n == stopAt) stop.Cancel(); }, OnRead = n => { if (atCheck && n == stopAt) stop.Cancel(); } };
+    Eraser.Run(d, true, _ => { }, stop.Token, null, s => kept = s);
+    return (d, System.Text.Json.JsonSerializer.Deserialize<EraseState>(System.Text.Json.JsonSerializer.Serialize(kept, AppJson.Options), AppJson.Options)!);
+}
+bool Refused(MemoryDisk d, EraseState s) { try { Eraser.CheckResume(d, s); return false; } catch (AppException) { return true; } }
+var (h1, s1) = Half(60);
+Check("Continuar: guarda onde parou na gravação", s1 is { Checking: false, FullCheck: true } && s1.Done == 51L * (4 << 20) && h1.Data[(int)s1.Done + (8 << 20)] != 0 && !Refused(h1, s1));
+var wrote = h1.Writes; var again = Eraser.Run(h1, true, _ => { }, default, s1);
+Check("Continuar: termina o resto sem regravar tudo", again is { Passed: true, Stopped: false } && again.Erased == h1.Size && !h1.Data.AsSpan().ContainsAnyExcept((byte)0) && h1.Writes - wrote == 8 + 100 - 51 + 16);
+var (h2, s2) = Half(30, true); wrote = h2.Writes; var reads = h2.Reads;
+Check("Continuar: guarda onde parou na conferência", s2 is { Checking: true } && s2.Done == 29L * (4 << 20) && !Refused(h2, s2));
+reads = h2.Reads; h2.Data[350 << 20] = 7; var seen = Eraser.Run(h2, true, _ => { }, default, s2);
+Check("Continuar: conferência segue do ponto, sem gravar de novo, e ainda pega erro", h2.Writes == wrote && h2.Reads - reads == 71 && seen is { Passed: false, NotZero: 1, Checked: 100 });
+var (h3, s3) = Half(60); h3.Data[510] = 0x55;
+Check("Continuar: recusa se criaram partição depois", Refused(h3, s3));
+var (h4, s4) = Half(60); s4.Size++;
+Check("Continuar: recusa se o tamanho mudou", Refused(h4, s4));
+var folder = Directory.CreateTempSubdirectory("PoolDiskZerar-").FullName; var erases = new EraseStore(folder);
+erases.Save("a/b", s2); var back = erases.Load("a/b"); File.WriteAllText(Path.Combine(folder, "ruim.json"), "{quebrado");
+Check("Continuar: arquivo salvo volta igual, e o quebrado é ignorado", back is { Checking: true } && back.Done == s2.Done && erases.Load("ruim") is null && erases.Load("nada") is null);
+erases.Delete("a/b"); Check("Continuar: some quando termina", erases.Load("a/b") is null); Directory.Delete(folder, true);
+
+// Modo rápido
+var q1 = new MemoryDisk(1 << 30, -1, false) { Parts = [(200L << 20, 300L << 20)] }; var quick = Eraser.RunQuick(q1, _ => { }, default);
+bool Zero(MemoryDisk d, int mb, int count) => !d.Data.AsSpan(mb << 20, count << 20).ContainsAnyExcept((byte)0);
+Check("Rápido: limpa pontas e partição, e admite que sobrou dado", quick is { Quick: true, Passed: true, ZeroPercent: < 95 } && Zero(q1, 0, 16) && Zero(q1, 1008, 16) && Zero(q1, 200, 16) && Zero(q1, 484, 16));
+var q2 = new MemoryDisk(1 << 30, -1, false) { CanTrim = true };
+Check("Rápido: com TRIM a amostra volta toda zerada", Eraser.RunQuick(q2, _ => { }, default) is { Passed: true, ZeroPercent: 100 });
+Check("Rápido: disco que finge gravar é pego", Eraser.RunQuick(new MemoryDisk(64 << 20, -1, true), _ => { }, default) is { Passed: false });
+
 bool Blocks(DiskInfo d, string? w) { try { Eraser.Check(d, w); return false; } catch (AppException) { return true; } }
 var spare = new DiskInfo("x", 9, "T", "", 1, "SATA", DiskKind.Hdd, false, []);
 Check("Zerar: exige APAGAR certinho", Blocks(spare, null) && Blocks(spare, "apagar") && Blocks(spare, "APAGAR ") && !Blocks(spare, "APAGAR"));
@@ -96,8 +131,13 @@ if (Array.IndexOf(args, "--vhd") is >= 0 and var at)
     using (File.Create($@"{vhd.Letters[0]}:\aberto.txt"))
         try { Eraser.RunOnDisk(vhd, "APAGAR", true, _ => { }, default); } catch (AppException e) { busy = e.Message.Contains("programa usando"); }
     Check("VHD: recusa com arquivo aberto, sem apagar nada", busy && File.Exists($@"{vhd.Letters[0]}:\segredo.txt"));
-    var r = Eraser.RunOnDisk(vhd, "APAGAR", true, _ => { }, default);
-    Check($"VHD: zerou e conferiu ({r.WriteMbps:0} MB/s)", r is { Passed: true } && r.Erased == vhd.Size);
+    var fast = Eraser.RunOnDisk(vhd, "APAGAR", false, _ => { }, default, EraseMode.Rapido);
+    Check($"VHD: rápido passou, {fast.ZeroPercent:0.#}% da amostra zerada", fast is { Passed: true, Quick: true });
+    using var halt = new CancellationTokenSource(); EraseState? mark = null;
+    var cut = Eraser.RunOnDisk(vhd, "APAGAR", true, l => { if (l.Pct > 15) halt.Cancel(); }, halt.Token, EraseMode.Completo, null, s => mark = s);
+    Check($"VHD: parou em {mark?.Pct:0.#}%", cut.Stopped && mark is not null);
+    var r = Eraser.RunOnDisk(vhd, "APAGAR", true, _ => { }, default, EraseMode.Continuar, mark);
+    Check($"VHD: continuou, zerou e conferiu ({r.WriteMbps:0} MB/s)", r is { Passed: true } && r.Erased == vhd.Size);
     Check("VHD: partição e letra sumiram", DiskDetector.Virtual(vhd.Number).Letters.Length == 0);
 }
 
@@ -170,6 +210,13 @@ sealed class MemoryDisk : IRawDisk
     private readonly int _badAt; private readonly bool _lies; private int _writes;
     public byte[] Data { get; }
     public Action<int>? OnWrite { get; init; }
+    public Action<int>? OnRead { get; init; }
+    public bool CanTrim { get; init; }
+    public (long, long)[] Parts { get; init; } = [];
+    public IReadOnlyList<(long Start, long Length)> Partitions => Parts;
+    public int Writes => _writes;
+    public int Reads { get; private set; }
+    public bool Trim(long offset, long length) { if (CanTrim) Data.AsSpan((int)offset, (int)length).Clear(); return CanTrim; }
     public long Size => Data.Length;
     public MemoryDisk(int size, int badAt, bool lies) { Data = new byte[size]; Array.Fill(Data, (byte)0xA5); _badAt = badAt; _lies = lies; }
     public int WriteZeros(long offset, int count)
@@ -179,5 +226,5 @@ sealed class MemoryDisk : IRawDisk
         if (!_lies) Array.Clear(Data, (int)offset, count);
         return 0;
     }
-    public int Read(long offset, int count, out bool allZero) { allZero = !Data.AsSpan((int)offset, count).ContainsAnyExcept((byte)0); return 0; }
+    public int Read(long offset, int count, out bool allZero) { OnRead?.Invoke(++Reads); allZero = !Data.AsSpan((int)offset, count).ContainsAnyExcept((byte)0); return 0; }
 }

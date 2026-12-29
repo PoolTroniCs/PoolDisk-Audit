@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using Microsoft.Win32.SafeHandles;
 
 namespace PoolDiskAudit.Core;
@@ -10,6 +11,12 @@ public interface IRawDisk
     /// <summary>Devolvem 0 ou o código de erro do Windows.</summary>
     int WriteZeros(long offset, int count);
     int Read(long offset, int count, out bool allZero);
+    /// <summary>Garante que o que foi gravado saiu do cache do disco.</summary>
+    void Flush() { }
+    /// <summary>Avisa o disco que a área não tem mais nada útil. Nem todo disco aceita.</summary>
+    bool Trim(long offset, long length) => false;
+    /// <summary>Começo e fim de cada partição que existia.</summary>
+    IReadOnlyList<(long Start, long Length)> Partitions => [];
 }
 
 /// <summary>
@@ -20,7 +27,8 @@ public static class Eraser
 {
     public const string Word = "APAGAR";
     private const int Block = RawIo.Size, Piece = Block / 16, MaxErrors = 64;
-    private const long Edge = 16L << 20;
+    private const long Edge = 16L << 20, Margin = 64L << 20;
+    private const int SaveEvery = 30;
     private static int _running;
 
     /// <summary>Tudo que precisa ser verdade antes de apagar.</summary>
@@ -33,14 +41,18 @@ public static class Eraser
                 throw new AppException("O app ou os seus Documentos estão nesse disco. Não vou apagar.");
     }
 
-    public static EraseResult RunOnDisk(DiskInfo disk, string? word, bool fullCheck, Action<Live> report, CancellationToken ct)
+    public static EraseResult RunOnDisk(DiskInfo disk, string? word, bool fullCheck, Action<Live> report, CancellationToken ct,
+        EraseMode mode = EraseMode.Completo, EraseState? state = null, Action<EraseState>? save = null)
     {
         Check(disk, word);
+        if (mode == EraseMode.Continuar && state is null) throw new AppException("Não achei onde esse disco parou. Comece do zero.");
         if (Interlocked.Exchange(ref _running, 1) == 1) throw new AppException("Já tem um disco sendo apagado. É um por vez.");
         try
         {
             using var raw = new PhysicalDisk(disk);
-            return Run(raw, fullCheck, report, ct);
+            if (mode == EraseMode.Continuar) CheckResume(raw, state!); // antes de mexer em qualquer coisa
+            raw.Prepare(disk);
+            return mode == EraseMode.Rapido ? RunQuick(raw, report, ct) : Run(raw, fullCheck, report, ct, mode == EraseMode.Continuar ? state : null, save);
         }
         catch (Win32Exception e) when (e.NativeErrorCode == Native.ErrorAccessDenied)
         {
@@ -50,99 +62,249 @@ public static class Eraser
         finally { Interlocked.Exchange(ref _running, 0); }
     }
 
-    public static EraseResult Run(IRawDisk disk, bool fullCheck, Action<Live> report, CancellationToken ct)
+    /// <summary>Só continua se o disco está como ficou. Qualquer uso depois da parada cria uma tabela de partições nas pontas.</summary>
+    public static void CheckResume(IRawDisk disk, EraseState state)
     {
-        var result = new EraseResult { Size = disk.Size, FullCheck = fullCheck };
-        void Alive(int error)
-        {
-            if (Native.IsDisconnected(error)) throw new AppException("O disco desconectou no meio do apagamento. Ele ficou apagado só em parte.");
-        }
-        // Se um bloco falhar, tenta em pedaços menores pra apagar tudo que der.
-        void Wipe(long offset, int count)
-        {
-            var error = disk.WriteZeros(offset, count);
-            if (error == 0 || ct.IsCancellationRequested) return;
-            Alive(error);
-            for (var at = 0; at < count && result.WriteErrors < MaxErrors && !ct.IsCancellationRequested; at += Piece)
-            {
-                error = disk.WriteZeros(offset + at, Math.Min(Piece, count - at));
-                Alive(error);
-                if (error != 0 && !ct.IsCancellationRequested) result.WriteErrors++;
-            }
-        }
-
-        // As pontas primeiro: é onde ficam a tabela de partições e a cópia dela. Se parar no meio, elas já foram.
+        const string used = "Esse disco foi usado depois que o zeramento parou, então continuar deixaria dado pra trás. Comece do zero.";
+        if (disk.Size != state.Size) throw new AppException("O tamanho do disco mudou desde a parada (pode ser o adaptador). Comece do zero.");
         var edge = Math.Min(Edge, disk.Size);
-        for (long at = 0; at < edge && !ct.IsCancellationRequested; at += Block) Wipe(at, (int)Math.Min(Block, edge - at));
-        for (var at = disk.Size - edge; at < disk.Size && !ct.IsCancellationRequested; at += Block) Wipe(at, (int)Math.Min(Block, disk.Size - at));
+        foreach (var start in new[] { 0, disk.Size - edge })
+            for (long at = 0; at < edge; at += Block)
+                if (disk.Read(start + at, (int)Math.Min(Block, edge - at), out var zero) != 0 || !zero) throw new AppException(used);
+        if (state.WriteErrors > 0) return; // trechos com defeito podem não ter zerado
+        var blocks = (state.Checking ? disk.Size : state.Done) / Piece;
+        for (var i = 0; i < 200 && blocks > 0; i++)
+            if (disk.Read(Random.Shared.NextInt64(blocks) * Piece, Piece, out var zero) == 0 && !zero) throw new AppException(used);
+    }
+
+    private static void Alive(int error)
+    {
+        if (Native.IsDisconnected(error)) throw new AppException("O disco desconectou no meio do apagamento. Ele ficou apagado só em parte. Ligue de novo e analise: se der pra continuar, o app mostra a opção.");
+    }
+
+    // Se um bloco falhar, tenta em pedaços menores pra apagar tudo que der.
+    private static void Wipe(IRawDisk disk, EraseResult result, long offset, int count, CancellationToken ct)
+    {
+        var error = disk.WriteZeros(offset, count);
+        if (error == 0 || ct.IsCancellationRequested) return;
+        Alive(error);
+        for (var at = 0; at < count && result.WriteErrors < MaxErrors && !ct.IsCancellationRequested; at += Piece)
+        {
+            error = disk.WriteZeros(offset + at, Math.Min(Piece, count - at));
+            Alive(error);
+            if (error != 0 && !ct.IsCancellationRequested) result.WriteErrors++;
+        }
+    }
+
+    private static void WipeEdges(IRawDisk disk, EraseResult result, CancellationToken ct)
+    {
+        var edge = Math.Min(Edge, disk.Size);
+        for (long at = 0; at < edge && !ct.IsCancellationRequested; at += Block) Wipe(disk, result, at, (int)Math.Min(Block, edge - at), ct);
+        for (var at = disk.Size - edge; at < disk.Size && !ct.IsCancellationRequested; at += Block) Wipe(disk, result, at, (int)Math.Min(Block, disk.Size - at), ct);
+    }
+
+    public static EraseResult Run(IRawDisk disk, bool fullCheck, Action<Live> report, CancellationToken ct, EraseState? state = null, Action<EraseState>? save = null)
+    {
+        state ??= new EraseState { Size = disk.Size };
+        fullCheck |= state.Checking;
+        state.FullCheck = fullCheck;
+        var result = new EraseResult
+        {
+            Size = disk.Size, FullCheck = fullCheck, WriteErrors = state.WriteErrors, ReadErrors = state.ReadErrors, NotZero = state.NotZero,
+            Erased = state.Checking ? disk.Size : state.Done, WriteMin = state.WriteMin, WriteMax = state.WriteMax
+        };
+        var (writeBefore, readBefore) = (state.WriteSeconds, state.ReadSeconds);
+        var saved = Stopwatch.GetTimestamp();
+        void Save(long done)
+        {
+            state.Done = done;
+            (state.WriteErrors, state.ReadErrors, state.NotZero) = (result.WriteErrors, result.ReadErrors, result.NotZero);
+            (state.WriteMin, state.WriteMax) = (result.WriteMin, result.WriteMax);
+            save?.Invoke(state);
+            saved = Stopwatch.GetTimestamp();
+        }
+        bool Time() => Stopwatch.GetElapsedTime(saved).TotalSeconds >= SaveEvery;
 
         var share = fullCheck ? 50 : 95;
-        var writing = new Meter(report, "Zerando", disk.Size, 0, share, fullCheck ? disk.Size : 0);
-        for (long at = 0; at < disk.Size && !ct.IsCancellationRequested && result.WriteErrors < MaxErrors; at += Block)
+        if (!state.Checking)
         {
-            var count = (int)Math.Min(Block, disk.Size - at);
-            Wipe(at, count);
-            if (ct.IsCancellationRequested) break;
-            result.Erased = at + count;
-            writing.Tick(result.Erased);
+            // As pontas primeiro: é onde ficam a tabela de partições e a cópia dela. Se parar no meio, elas já foram.
+            WipeEdges(disk, result, ct);
+            // Ao continuar, volta um pouco: os últimos MB podiam estar só no cache do disco.
+            var from = Math.Max(0, state.Done - Margin) / Block * Block;
+            var writing = new Meter(report, "Zerando", disk.Size, 0, share, fullCheck ? disk.Size : 0, from);
+            void Measure()
+            {
+                state.WriteSeconds = writeBefore + writing.Seconds;
+                if (writing.Max == 0) return;
+                result.WriteMin = result.WriteMin == 0 ? writing.Min : Math.Min(result.WriteMin, writing.Min);
+                result.WriteMax = Math.Max(result.WriteMax, writing.Max);
+            }
+            for (var at = from; at < disk.Size && !ct.IsCancellationRequested && result.WriteErrors < MaxErrors; at += Block)
+            {
+                var count = (int)Math.Min(Block, disk.Size - at);
+                Wipe(disk, result, at, count, ct);
+                if (ct.IsCancellationRequested) break;
+                result.Erased = Math.Max(result.Erased, at + count);
+                writing.Tick(at + count);
+                if (save is not null && Time()) { disk.Flush(); Measure(); Save(result.Erased); }
+            }
+            Measure();
+            result.WriteMbps = result.Erased / 1e6 / Math.Max(.001, state.WriteSeconds);
+            if (save is not null) disk.Flush();
+            if (ct.IsCancellationRequested) { result.Stopped = true; if (result.Erased > 0) Save(result.Erased); return result; }
+            state.Checking = fullCheck && result.Erased == disk.Size;
+            Save(state.Checking ? 0 : result.Erased);
         }
-        (result.WriteMbps, result.WriteMin, result.WriteMax) = (writing.Average, writing.Min, writing.Max);
-        if (ct.IsCancellationRequested) { result.Stopped = true; return result; }
+        else result.WriteMbps = disk.Size / 1e6 / Math.Max(.001, writeBefore);
 
         var blocks = (disk.Size + Block - 1) / Block;
         var samples = fullCheck ? blocks : Math.Min(blocks, 1000);
-        var reading = new Meter(report, "Conferindo", samples * Block, share, 100 - share);
-        for (long i = 0; i < samples && result.ReadErrors < MaxErrors; i++)
+        var first = state.Checking ? state.Done / Block : 0;
+        result.Checked = first;
+        var reading = new Meter(report, "Conferindo", samples * Block, share, 100 - share, 0, first * Block);
+        for (var i = first; i < samples && result.ReadErrors < MaxErrors; i++)
         {
             // Na conferência rápida, um ponto sorteado por fatia, sempre incluindo as duas pontas.
             var block = fullCheck || i == 0 ? i : i == samples - 1 ? blocks - 1 : (long)((i + Random.Shared.NextDouble()) * blocks / samples);
             var offset = block * Block;
             var error = disk.Read(offset, (int)Math.Min(Block, disk.Size - offset), out var zero);
-            if (ct.IsCancellationRequested) { result.Stopped = true; return result; }
+            state.ReadSeconds = readBefore + reading.Seconds;
+            if (ct.IsCancellationRequested)
+            {
+                result.Stopped = true;
+                if (state.Checking) Save(offset);
+                return result;
+            }
             Alive(error);
             if (error != 0) result.ReadErrors++; else if (!zero) result.NotZero++;
             result.Checked++;
             reading.Tick((i + 1) * Block);
+            if (state.Checking && Time()) Save(Math.Min(offset + Block, disk.Size));
         }
-        if (fullCheck) result.ReadMbps = reading.Average;
+        if (fullCheck) result.ReadMbps = result.Checked * Block / 1e6 / Math.Max(.001, readBefore + reading.Seconds);
         result.Passed = result is { WriteErrors: 0, ReadErrors: 0, NotZero: 0 } && result.Erased == disk.Size;
+        return result;
+    }
+
+    /// <summary>
+    /// Leva segundos: pede pro disco descartar tudo (TRIM, quando existe), zera as pontas, o começo e o fim de cada
+    /// partição e 512 pontos espalhados. Depois sorteia pontos e mede quanto voltou zerado, sem prometer mais que isso.
+    /// </summary>
+    public static EraseResult RunQuick(IRawDisk disk, Action<Live> report, CancellationToken ct)
+    {
+        const int spots = 512, spot = 1 << 20, checks = 400;
+        const long range = 4L << 30;
+        var result = new EraseResult { Size = disk.Size, Quick = true };
+        EraseResult Stop() { result.Stopped = true; return result; }
+
+        var parts = disk.Partitions;
+        WipeEdges(disk, result, ct);
+        for (long at = 0; at < disk.Size && !ct.IsCancellationRequested; at += range)
+            if (!disk.Trim(at, Math.Min(range, disk.Size - at))) break;
+        // Grava de novo depois do TRIM: em alguns SSDs, a área descartada pode devolver qualquer coisa.
+        WipeEdges(disk, result, ct);
+
+        var places = new List<(long At, int Count)>();
+        foreach (var (start, length) in parts)
+            for (long at = 0; at < Math.Min(Edge, length); at += Block)
+            {
+                places.Add((start + at, Block));
+                places.Add((start + length - Math.Min(Edge, length) + at, Block));
+            }
+        for (long i = 0; i < spots; i++) places.Add(((long)((i + .5) / spots * disk.Size) / 4096 * 4096, spot));
+        var writing = new Meter(report, "Zerando", places.Sum(p => (long)p.Count), 0, 70);
+        foreach (var (at, count) in places)
+        {
+            if (ct.IsCancellationRequested) return Stop();
+            if (result.WriteErrors >= MaxErrors) break;
+            if (at >= 0 && at < disk.Size) Wipe(disk, result, at, (int)Math.Min(count, disk.Size - at), ct);
+            result.Erased += count;
+            writing.Tick(result.Erased);
+        }
+        disk.Flush();
+        if (ct.IsCancellationRequested) return Stop();
+
+        var edge = Math.Min(Edge, disk.Size);
+        foreach (var start in new[] { 0, disk.Size - edge })
+            for (long at = 0; at < edge; at += Block)
+            {
+                var error = disk.Read(start + at, (int)Math.Min(Block, edge - at), out var zero);
+                Alive(error);
+                if (error != 0) result.ReadErrors++; else if (!zero) result.NotZero++;
+            }
+        var clean = 0;
+        var reading = new Meter(report, "Conferindo", checks * (long)Piece, 70, 30);
+        for (var i = 0; i < checks; i++)
+        {
+            if (ct.IsCancellationRequested) return Stop();
+            var error = disk.Read(Random.Shared.NextInt64(Math.Max(1, disk.Size / Piece)) * Piece, (int)Math.Min(Piece, disk.Size), out var zero);
+            Alive(error);
+            if (error == 0 && zero) clean++;
+            result.Checked++;
+            reading.Tick((i + 1L) * Piece);
+        }
+        result.ZeroPercent = 100.0 * clean / checks;
+        result.Passed = result is { WriteErrors: 0, ReadErrors: 0, NotZero: 0 };
         return result;
     }
 
     private sealed class PhysicalDisk : IRawDisk, IDisposable
     {
-        private const uint Lock = 0x90018, Dismount = 0x90020, DeleteLayout = 0x7C100, UpdateProperties = 0x70140;
+        private const uint Lock = 0x90018, Dismount = 0x90020, DeleteLayout = 0x7C100, UpdateProperties = 0x70140,
+            GetLayout = 0x70050, ManageDataSet = 0x2D9404;
         private readonly List<SafeFileHandle> _volumes = [];
         private readonly SafeFileHandle _disk;
         private readonly RawIo _io;
 
         public long Size { get; }
+        public IReadOnlyList<(long Start, long Length)> Partitions { get; private set; } = [];
 
         public PhysicalDisk(DiskInfo disk)
         {
             Size = disk.Size;
             _disk = Native.Open($@"\\.\PhysicalDrive{disk.Number}", Native.GenericRead | Native.GenericWrite, flags: Native.NoBuffering);
             _io = new RawIo(CancellationToken.None, 60); // HD SMR pode pausar bastante enquanto se organiza
-            try
+        }
+
+        /// <summary>Trava as partições e remove a tabela. A partir daqui o disco já mudou.</summary>
+        public void Prepare(DiskInfo disk)
+        {
+            foreach (var (path, disks) in DiskDetector.Volumes().Where(v => v.Disks.Contains(disk.Number)))
             {
-                foreach (var (path, disks) in DiskDetector.Volumes().Where(v => v.Disks.Contains(disk.Number)))
+                if (disks.Length > 1) throw new AppException("Uma partição desse disco também usa outro disco. Não vou apagar.");
+                var volume = Native.Open(path, Native.GenericRead | Native.GenericWrite);
+                _volumes.Add(volume);
+                var tries = 0;
+                while (Native.Ioctl(volume, Lock, [], 0) is null)
                 {
-                    if (disks.Length > 1) throw new AppException("Uma partição desse disco também usa outro disco. Não vou apagar.");
-                    var volume = Native.Open(path, Native.GenericRead | Native.GenericWrite);
-                    _volumes.Add(volume);
-                    var tries = 0;
-                    while (Native.Ioctl(volume, Lock, [], 0) is null)
-                    {
-                        if (++tries == 15) throw new AppException("Tem algum programa usando esse disco. Feche as janelas e arquivos dele e tente de novo.");
-                        Thread.Sleep(200);
-                    }
+                    if (++tries == 15) throw new AppException("Tem algum programa usando esse disco. Feche as janelas e arquivos dele e tente de novo.");
+                    Thread.Sleep(200);
                 }
-                // Só desmonta depois de conseguir travar todas; até aqui nada mudou no disco.
-                foreach (var v in _volumes) Native.Ioctl(v, Dismount, [], 0);
-                Native.Ioctl(_disk, DeleteLayout, [], 0);
-                Native.Ioctl(_disk, UpdateProperties, [], 0);
             }
-            catch { Dispose(); throw; }
+            if (Native.Ioctl(_disk, GetLayout, [], 48 + 144 * 128) is { } layout)
+                Partitions = Enumerable.Range(0, Math.Clamp(BitConverter.ToInt32(layout, 4), 0, 128)).Select(i => 48 + 144 * i)
+                    .Select(at => (Start: BitConverter.ToInt64(layout, at + 8), Length: BitConverter.ToInt64(layout, at + 16)))
+                    .Where(x => x.Start >= 0 && x.Length > 0 && x.Start + x.Length <= Size).ToList();
+            // Só desmonta depois de conseguir travar todas; até aqui nada mudou no disco.
+            foreach (var v in _volumes) Native.Ioctl(v, Dismount, [], 0);
+            Native.Ioctl(_disk, DeleteLayout, [], 0);
+            Native.Ioctl(_disk, UpdateProperties, [], 0);
+        }
+
+        public void Flush() => Native.FlushFileBuffers(_disk);
+
+        public bool Trim(long offset, long length)
+        {
+            var input = new byte[48]; // DEVICE_MANAGE_DATA_SET_ATTRIBUTES com uma faixa
+            BitConverter.TryWriteBytes(input.AsSpan(0), 28);
+            BitConverter.TryWriteBytes(input.AsSpan(4), 1); // DeviceDsmAction_Trim
+            BitConverter.TryWriteBytes(input.AsSpan(8), 0x80000000u); // não pertence a nenhum sistema de arquivos
+            BitConverter.TryWriteBytes(input.AsSpan(20), 32);
+            BitConverter.TryWriteBytes(input.AsSpan(24), 16);
+            BitConverter.TryWriteBytes(input.AsSpan(32), offset);
+            BitConverter.TryWriteBytes(input.AsSpan(40), length);
+            return Native.Ioctl(_disk, ManageDataSet, input, 0) is not null;
         }
 
         public int WriteZeros(long offset, int count)

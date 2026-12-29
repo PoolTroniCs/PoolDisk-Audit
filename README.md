@@ -22,7 +22,8 @@ By **PoolTroniCs**
 - Guarda o histórico por serial e avisa o que piorou.
 - Gera relatório em PDF e etiqueta de 60 x 40 mm pra colar no disco.
 - Descobre disco com capacidade falsa, enchendo o espaço livre e lendo tudo de volta. Só roda em disco praticamente vazio e com confirmação.
-- Zera o disco inteiro, um por vez: some com dados, partições e a cópia da tabela no final do disco, e depois lê de volta pra conferir. Dá pra parar a qualquer momento. O disco do Windows é sempre bloqueado, e é preciso digitar `APAGAR`.
+- Zera o disco inteiro, um por vez: some com dados, partições e a cópia da tabela no final do disco, e depois lê de volta pra conferir. Dá pra parar a qualquer momento e **continuar depois**, mesmo se faltar luz. O disco do Windows é sempre bloqueado, e é preciso digitar `APAGAR`.
+- Tem também um modo rápido, de segundos, que some com as partições e mede por amostra quanto dado antigo ainda ficou no disco.
 - Mostra velocidade e temperatura ao vivo nos trabalhos longos, com gráfico e alerta quando o disco esquenta demais. A temperatura também conta na nota.
 - Avisa com som quando a análise termina.
 

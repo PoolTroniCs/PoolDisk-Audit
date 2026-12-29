@@ -17,7 +17,7 @@ function metricItems(r) {
     ['Máxima trabalhando', r.thermal && r.thermal.max + ' °C'],
     ['Setores remapeados', hdd && m.reallocated != null && nf(m.reallocated)], ['Setores instáveis', hdd && m.pending != null && nf(m.pending)],
     ['Reserva', m.spare != null && m.spare + '%'], ['Conexão', m.linkSpeed],
-    ['Apagamento', r.erase && (r.erase.passed ? 'Zerado e conferido' : 'Com falhas')],
+    ['Apagamento', r.erase && (!r.erase.passed ? 'Com falhas' : r.erase.quick ? 'Rápido' : 'Zerado e conferido')],
     ['Capacidade', r.capacity && (r.capacity.passed ? 'Confere' : 'Não confere')],
     ['Pontos lidos', r.surface && `${r.surface.tested} de ${r.surface.planned}`]
   ].filter(x => x[1]).map(([k, x]) => { const e = el('div'); e.append(el('dt', k), el('dd', x)); return e; });
@@ -43,7 +43,7 @@ function heatItems(r) {
 const reasonItems = list => list.map(x => { const e = el('li', null, tones[x.level]); e.append(el('strong', x.title), el('span', x.text)); return e; });
 function speedItems(r) {
   const bars = r.speed.map(p => [p.position === 0 ? 'Início' : p.position === 100 ? 'Final' : p.position + '% do disco', p.mbps, '']);
-  if (r.erase?.writeMbps) bars.push(['Zerando', r.erase.writeMbps, ' w']);
+  if (r.erase?.writeMbps && !r.erase.quick) bars.push(['Zerando', r.erase.writeMbps, ' w']);
   if (r.erase?.readMbps) bars.push(['Conferindo', r.erase.readMbps, '']);
   if (r.writeMbps) bars.push(['Gravação', r.writeMbps, ' w']);
   const max = Math.max(...bars.map(b => b[1]), 1);

@@ -6,11 +6,12 @@ namespace PoolDiskAudit.Core;
 public sealed record Live(string Stage, double Pct, double Mbps, double Average, long Done, long Total, double SecondsLeft);
 
 /// <summary>Mede a velocidade dos últimos 2 segundos e estima o que falta pelos últimos 30.</summary>
-public sealed class Meter(Action<Live> report, string stage, long total, double from, double span, long bytesAfter = 0)
+public sealed class Meter(Action<Live> report, string stage, long total, double from, double span, long bytesAfter = 0, long startAt = 0)
 {
     private readonly long _start = Stopwatch.GetTimestamp();
-    private readonly List<(double Time, long Bytes)> _points = [(0, 0)];
+    private readonly List<(double Time, long Bytes)> _points = [(0, startAt)];
 
+    public double Seconds { get; private set; }
     public double Average { get; private set; }
     public double Min { get; private set; }
     public double Max { get; private set; }
@@ -20,7 +21,8 @@ public sealed class Meter(Action<Live> report, string stage, long total, double 
     /// <summary>bytesAfter é o que ainda vem depois desta parte, pra estimativa contar o trabalho todo.</summary>
     public void Tick(long done, double now)
     {
-        Average = done / 1e6 / Math.Max(.001, now);
+        Seconds = now;
+        Average = (done - startAt) / 1e6 / Math.Max(.001, now);
         if (now - _points[^1].Time < .3) return;
         _points.Add((now, done));
         while (_points.Count > 2 && now - _points[1].Time >= 30) _points.RemoveAt(0);

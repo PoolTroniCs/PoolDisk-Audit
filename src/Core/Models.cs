@@ -83,6 +83,10 @@ public sealed class EraseResult
     public double WriteMbps { get; set; }
     public double WriteMin { get; set; }
     public double WriteMax { get; set; }
+    /// <summary>Modo rápido: limpa tabela de partições e pontos espalhados, mas não grava o disco todo.</summary>
+    public bool Quick { get; set; }
+    /// <summary>No modo rápido, quanto da amostra sorteada voltou zerado.</summary>
+    public double? ZeroPercent { get; set; }
     /// <summary>Só na conferência completa, que lê o disco inteiro.</summary>
     public double? ReadMbps { get; set; }
 }
