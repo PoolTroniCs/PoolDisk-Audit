@@ -19,6 +19,8 @@ By **PoolTroniCs**
 - Testa a superfície por amostragem e a velocidade de leitura.
 - Tem um teste completo de leitura, opcional, que lê o disco inteiro sem apagar nada e mostra no mapa onde estão os defeitos.
 - Teste de estabilidade: lê pontos aleatórios por alguns minutos pra achar cabo, porta ou adaptador com mau contato.
+- Autoteste: manda o próprio disco se testar por dentro, no modo rápido ou completo, e acompanha até o resultado.
+- Resgate de disco ruim: copia tudo que der pra outro disco. Primeiro o que lê bem, pulando os defeitos, e depois volta insistindo neles. O disco ruim só é lido, o destino é apagado com confirmação, e dá pra parar e continuar depois.
 - Prepara o disco pra uso: cria a partição e formata em NTFS ou exFAT. Só aceita disco limpo, então nunca formata por engano um disco de console ou com partição.
 - Testa a gravação só quando você pede, com um arquivo temporário apagado no final.
 - Analisa vários discos ao mesmo tempo e percebe quando um é ligado ou retirado.

@@ -27,6 +27,7 @@ internal sealed class MainForm : Form
     private readonly ConcurrentDictionary<string, Report> _reports = new();
     private readonly HistoryStore _history = new(Path.Combine(DataFolder, "Historico"));
     private readonly EraseStore _erases = new(Path.Combine(DataFolder, "Zeramentos"));
+    private readonly RescueStore _rescues = new(Path.Combine(DataFolder, "Resgates"));
     private readonly NickStore _nicks = new(Path.Combine(DataFolder, "apelidos.json"));
     private readonly ConcurrentDictionary<string, string> _keys = new(); // disco conectado -> serial do SMART, vazio se não deu pra ler
     private readonly ConcurrentDictionary<string, HeatPause> _rests = new();
@@ -185,6 +186,7 @@ internal sealed class MainForm : Form
                     if (report.Verdict.Level == Level.Ruim) throw new AppException("Esse disco está em vermelho. Não vou preparar pra uso um disco que pode perder seus arquivos.");
                     var disk = DiskDetector.Require(id);
                     var letter = await Preparer.RunAsync(disk, system, mbr, label);
+                    _rescues.DeleteTo(RescueState.TargetOf(disk));
                     if (HistoryStore.KeyOf(report) is { } key) _erases.Delete(key); // com partição nova, não dá mais pra continuar o zeramento
                     await SendDisksAsync();
                     Send(new { type = "prepared", id, letter, system });
@@ -214,6 +216,8 @@ internal sealed class MainForm : Form
                     var key = HistoryStore.KeyOf(before);
                     var state = key is null || mode != EraseMode.Continuar ? null : _erases.Load(key);
                     var canResume = state is not null;
+                    Eraser.Check(disk, confirmed, mode);
+                    _rescues.DeleteTo(RescueState.TargetOf(disk));
                     Action<EraseState>? save = key is null ? null : s =>
                     {
                         try { _erases.Save(key, s); canResume = true; }
@@ -261,6 +265,67 @@ internal sealed class MainForm : Form
                     // O disco sai da lista quando desconecta, então o aviso vai no topo da tela pra não se perder.
                     if (test.Disconnected) Send(new { type = "error", message = $"{report.Smart?.Model ?? disk.Model} desconectou aos {test.Ran / 60:0.#} min do teste de estabilidade. Troque o cabo, a porta ou o adaptador e repita." });
                 });
+                break;
+            case "selfTest" when id is not null:
+                var longTest = doc.RootElement.GetProperty("full").GetBoolean();
+                await RunAsync(id, async ct =>
+                {
+                    if (!_reports.TryGetValue(id, out var report)) throw new AppException("Analise o disco antes do autoteste.");
+                    var disk = DiskDetector.Require(id);
+                    var test = await SelfTester.RunAsync((options, c) => SmartReader.CommandAsync(disk.Number, report.Smart?.Adapter, options, c), longTest,
+                        VerdictEngine.HeatLimit(report.Disk.Kind, report.Smart) + ThermalWatch.CriticalMargin, (pct, stage) => Send(new { type = "progress", id, pct, stage }), ct);
+                    if (test.Passed is null) throw new AppException("O autoteste foi interrompido antes do fim, então não vale como resultado. Deixe o disco sem uso e tente de novo.");
+                    if (await SmartReader.ReadAsync(disk, CancellationToken.None) is { } smart && smart.Serial == report.Smart?.Serial) report.Smart = smart;
+                    report.SelfTest = test;
+                    Judge(report, null);
+                    SaveAndSend(id, report);
+                });
+                break;
+            case "rescue" when id is not null:
+                var targetId = doc.RootElement.GetProperty("target").GetString()!;
+                var sure = doc.RootElement.GetProperty("confirmed").GetBoolean();
+                var again = doc.RootElement.GetProperty("resume").GetBoolean();
+                await RunAsync(id, async ct =>
+                {
+                    if (!_reports.TryGetValue(id, out var report)) throw new AppException("Analise o disco ruim antes do resgate.");
+                    if (!_reports.TryGetValue(targetId, out var goal)) throw new AppException("Analise o disco de destino antes, pra eu saber se ele está bom.");
+                    if (goal.Verdict.Level == Level.Ruim) throw new AppException("O destino está em vermelho. Não vou salvar seus arquivos num disco que pode falhar.");
+                    var (source, target) = (DiskDetector.Require(id) with { Kind = report.Disk.Kind }, DiskDetector.Require(targetId));
+                    var key = HistoryStore.KeyOf(report);
+                    var state = again && key is not null ? _rescues.Load(key) : null;
+                    if (again && state is null) throw new AppException("Não achei onde esse resgate parou. Comece de novo.");
+                    Rescuer.Check(source, target, sure, state);
+                    using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    if (!_running.TryAdd(targetId, stop)) throw new AppException("O disco de destino está ocupado com outro trabalho. Espere terminar.");
+                    try
+                    {
+                        // O que estava no destino vai sumir, então os pontos de parada dele não servem mais.
+                        if (HistoryStore.KeyOf(goal) is { } goalKey) { _erases.Delete(goalKey); _rescues.Delete(goalKey); }
+                        if (state is null) _rescues.DeleteTo(RescueState.TargetOf(target));
+                        var canResume = false;
+                        Action<RescueState>? save = key is null ? null : s =>
+                        {
+                            try { if (s.Next > 0) { _rescues.Save(key, s); canResume = true; } }
+                            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { canResume = false; }
+                        };
+                        var (rescue, heat) = await WatchedAsync(id, source, report, "writeProgress", (tick, rest) => Rescuer.RunOnDisks(source, target, sure, state, tick,
+                            (index, cell) => Send(new { type = "surface", id, index, total = Rescuer.Cells, state = cell, keep = true }), stop.Token, save, rest), true);
+                        if (rescue.Stopped) throw new AppException($"Você parou o resgate com {100.0 * rescue.Copied / rescue.Size:0.##}% salvo. " + (canResume ? "Dá pra continuar daqui depois, em Resgatar. Até lá, não use o disco de destino."
+                            : "Sem o serial do disco ruim, não dá pra continuar depois."));
+                        if (key is not null) _rescues.Delete(key);
+                        report.Rescue = rescue;
+                        report.Notes.RemoveAll(n => n.StartsWith("Resgate"));
+                        report.Notes.Insert(0, $"Resgate pro {rescue.TargetName}: {(rescue.Lost == 0 ? "copiei tudo" : $"copiei {Math.Floor(1e4 * rescue.Copied / rescue.Size) / 100:0.##}%, e {rescue.Lost / 1024:N0} KB não leram e ficaram em zeros")}. "
+                            + (rescue.Wrong > 0 ? $"ATENÇÃO: {rescue.Wrong} de {rescue.Checked} pontos da cópia não bateram. Não confie nesse destino." : "Pra usar a cópia, desligue o PC, tire o disco ruim e deixe só o novo: com os dois ligados, o Windows esconde um deles."));
+                        Judge(report, heat);
+                        SaveAndSend(id, report);
+                    }
+                    catch (RescueLostException e) { Send(new { type = "error", message = e.Message }); throw new AppException(e.Message); }
+                    finally { _running.TryRemove(targetId, out _); }
+                });
+                Send(new { type = "rescueEnd", id, target = targetId });
+                if (_reports.TryGetValue(id, out var rescued)) SendResume(id, rescued);
+                await SendDisksAsync();
                 break;
             case "pdf": await SavePdfAsync(doc.RootElement, id); break;
             case "labelSetup":
@@ -374,6 +439,9 @@ internal sealed class MainForm : Form
     {
         var state = HistoryStore.KeyOf(report) is { } key ? _erases.Load(key) : null;
         if (state?.Size != report.Disk.Size) state = null;
+        var rescue = HistoryStore.KeyOf(report) is { } bad ? _rescues.Load(bad) : null;
+        if (rescue?.Size != report.Disk.Size) rescue = null;
+        Send(new { type = "resumeRescue", id, rescue = rescue is null ? null : new { Pct = rescue.SavedPct(), rescue.When, rescue.Target, rescue.TargetName } });
         Send(new { type = "resume", id, resume = state is null ? null : new { state.Pct, state.When, state.FullCheck, state.Checking } });
     }
 
@@ -384,7 +452,7 @@ internal sealed class MainForm : Form
         DateTime? proven = null;
         try { proven = HistoryStore.Proven(HistoryStore.KeyOf(report) is { } key ? _history.Load(key) : [], report); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // sem histórico, só não tem a prova
-        report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity, report.Erase, report.Thermal, proven, report.When, report.FullRead, report.Stability);
+        report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity, report.Erase, report.Thermal, proven, report.When, report.FullRead, report.Stability, report.SelfTest, report.Rescue);
     }
 
     /// <summary>Roda um trabalho longo acompanhando a temperatura. Se a leitura falhar, o trabalho segue igual.</summary>

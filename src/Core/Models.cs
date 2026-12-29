@@ -97,6 +97,33 @@ public sealed class StabilityResult
     [JsonIgnore] public bool Clean => Reads > 0 && Failed == 0 && Hangs == 0 && Mismatches == 0 && CrcAdded == 0 && !Disconnected;
 }
 
+/// <summary>Resultado do autoteste feito pelo próprio disco. Passed nulo = foi interrompido ou o disco não disse.</summary>
+public sealed class SelfTestResult
+{
+    public DateTime When { get; set; } = DateTime.Now;
+    public bool Full { get; set; }
+    public bool? Passed { get; set; }
+    /// <summary>Setor onde falhou, quando o disco informa.</summary>
+    public long? FailedAt { get; set; }
+    public double Minutes { get; set; }
+}
+
+/// <summary>Resultado da cópia de um disco ruim pra outro.</summary>
+public sealed class RescueResult
+{
+    public DateTime When { get; set; } = DateTime.Now;
+    public string TargetName { get; set; } = "";
+    public long Size { get; set; }
+    public long Copied { get; set; }
+    public long Lost { get; set; }
+    public List<long> LostAt { get; set; } = [];
+    public bool Stopped { get; set; }
+    public double Mbps { get; set; }
+    /// <summary>Amostras relidas no destino, e quantas não bateram.</summary>
+    public int Checked { get; set; }
+    public int Wrong { get; set; }
+}
+
 /// <summary>Resultado do teste de capacidade real (disco falso).</summary>
 public sealed class CapacityResult
 {
@@ -147,6 +174,8 @@ public sealed class Report
     public double? WriteMbps { get; set; }
     public ReadResult? FullRead { get; set; }
     public StabilityResult? Stability { get; set; }
+    public SelfTestResult? SelfTest { get; set; }
+    public RescueResult? Rescue { get; set; }
     public CapacityResult? Capacity { get; set; }
     public EraseResult? Erase { get; set; }
     public ThermalResult? Thermal { get; set; }

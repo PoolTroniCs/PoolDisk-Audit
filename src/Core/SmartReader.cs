@@ -49,6 +49,9 @@ public static partial class SmartReader
     public static async Task<int?> TemperatureAsync(int number, string? adapter, CancellationToken ct) =>
         await RunAsync(number, adapter, ["-A"], ct) is { } json ? Parse(json)?.Temperature : null;
 
+    /// <summary>Autoteste: aqui o smartctl também manda comandos pro disco, que não mexem nos dados.</summary>
+    public static Task<string?> CommandAsync(int number, string? adapter, string[] options, CancellationToken ct) => RunAsync(number, adapter, options, ct);
+
     private static async Task<string?> RunAsync(int number, string? type, string[] options, CancellationToken ct)
     {
         var info = new ProcessStartInfo(Exe) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
@@ -162,20 +165,22 @@ public static partial class SmartReader
             // Só o autoteste mais recente conta.
             if (Get(r, "ata_smart_self_test_log", "standard", "table") is { ValueKind: JsonValueKind.Array } t && t.GetArrayLength() > 0)
                 s.SelfTestFailed = Get(t[0], "status", "passed") is { ValueKind: JsonValueKind.False };
+            if (Get(r, "nvme_self_test_log", "table") is { ValueKind: JsonValueKind.Array } n && n.GetArrayLength() > 0)
+                s.SelfTestFailed = Num(n[0], "self_test_result", "value") is 5 or 6 or 7;
             if (s.Kind != DiskKind.Hdd) s.WearPercent ??= (int?)Num(r, "endurance_used", "current_percent");
         }
         catch (JsonException) { }
     }
 
-    private static JsonElement? Get(JsonElement e, params ReadOnlySpan<string> path)
+    internal static JsonElement? Get(JsonElement e, params ReadOnlySpan<string> path)
     {
         foreach (var key in path)
             if (e.ValueKind != JsonValueKind.Object || !e.TryGetProperty(key, out e)) return null;
         return e;
     }
-    private static string? Str(JsonElement e, params ReadOnlySpan<string> path) =>
+    internal static string? Str(JsonElement e, params ReadOnlySpan<string> path) =>
         Get(e, path) is { ValueKind: JsonValueKind.String } v ? v.GetString()!.Trim() : null;
-    private static long? Num(JsonElement e, params ReadOnlySpan<string> path) =>
+    internal static long? Num(JsonElement e, params ReadOnlySpan<string> path) =>
         Get(e, path) is { ValueKind: JsonValueKind.Number } v && v.TryGetInt64(out var n) ? n : null;
 
     [GeneratedRegex(@"^\d+")] private static partial Regex Leading();

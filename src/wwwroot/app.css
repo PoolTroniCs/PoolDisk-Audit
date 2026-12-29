@@ -192,3 +192,9 @@ pre{max-height:210px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;b
 #labelList label>span:nth-child(2){flex:1;min-width:0;overflow-wrap:anywhere}#labelList b,#labelList small{display:block}#labelList small{color:var(--dim);font-size:13px}
 .grid2{display:grid;grid-template-columns:1fr 2fr;gap:4px 14px}.grid2 .wide{grid-column:1/-1}
 .grid2 input,.grid2 select{display:block;width:100%;margin-top:5px;font:16px "Segoe UI",sans-serif;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 11px}
+
+/* Resgate */
+#rescueList{display:grid;gap:8px;max-height:min(300px,36vh);overflow:auto}#rescueList p{margin:0}
+#rescueList label{align-items:center}#rescueList input{margin:0}#rescueList label:has(:disabled){opacity:.55;cursor:not-allowed}
+#rescueList label>span:last-child{flex:1;min-width:0;overflow-wrap:anywhere}
+#rescueList .no{color:var(--care,#ffc02e)}#rescueList .back{color:var(--cyan)}

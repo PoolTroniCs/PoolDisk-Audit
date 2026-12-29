@@ -30,6 +30,11 @@ public static class Eraser
     private const int SaveEvery = 30;
     private static int _running;
 
+    /// <summary>Um disco sendo apagado por vez, contando o destino de um resgate.</summary>
+    internal static IDisposable Alone() => Interlocked.Exchange(ref _running, 1) == 1
+        ? throw new AppException("Já tem um disco sendo apagado ou recebendo um resgate. É um por vez.") : new Turn();
+    private sealed class Turn : IDisposable { public void Dispose() => Interlocked.Exchange(ref _running, 0); }
+
     /// <summary>
     /// Tudo que precisa ser verdade antes de apagar. Continuar não pede confirmação de novo: ela já foi dada quando
     /// esse zeramento começou, e o CheckResume recusa se o disco foi usado depois.
@@ -48,7 +53,7 @@ public static class Eraser
     {
         Check(disk, confirmed, mode);
         if (mode == EraseMode.Continuar && state is null) throw new AppException("Não achei onde esse disco parou. Comece do zero.");
-        if (Interlocked.Exchange(ref _running, 1) == 1) throw new AppException("Já tem um disco sendo apagado. É um por vez.");
+        using var alone = Alone();
         try
         {
             using var raw = new PhysicalDisk(disk);
@@ -66,7 +71,6 @@ public static class Eraser
             throw new AppException("O Windows não deixou gravar no disco. Abra o app como administrador e feche programas que usam esse disco.");
         }
         catch (Win32Exception e) { throw new AppException($"Não consegui preparar o disco ({e.Message})."); }
-        finally { Interlocked.Exchange(ref _running, 0); }
     }
 
     /// <summary>Só continua se o disco está como ficou. Qualquer uso depois da parada cria uma tabela de partições nas pontas.</summary>
@@ -270,10 +274,10 @@ public static class Eraser
         return result;
     }
 
-    private sealed class PhysicalDisk : IRawDisk, IDisposable
+    internal sealed class PhysicalDisk : IRawDisk, IDisposable
     {
         private const uint Lock = 0x90018, Dismount = 0x90020, DeleteLayout = 0x7C100, UpdateProperties = 0x70140,
-            GetLayout = 0x70050, ManageDataSet = 0x2D9404;
+            GetLayout = 0x70050, ManageDataSet = 0x2D9404, SetAttributes = 0x7C0F4;
         private readonly List<SafeFileHandle> _volumes = [];
         private readonly SafeFileHandle _disk;
         private readonly RawIo _io;
@@ -289,7 +293,8 @@ public static class Eraser
         }
 
         /// <summary>Trava as partições e remove a tabela. A partir daqui o disco já mudou.</summary>
-        public void Prepare(DiskInfo disk)
+        /// <param name="wipe">Falso só pra continuar um resgate: a tabela que está lá já é a copiada.</param>
+        public void Prepare(DiskInfo disk, bool wipe = true)
         {
             foreach (var (path, disks) in DiskDetector.Volumes().Where(v => v.Disks.Contains(disk.Number)))
             {
@@ -309,11 +314,35 @@ public static class Eraser
                     .Where(x => x.Start >= 0 && x.Length > 0 && x.Start + x.Length <= Size).ToList();
             // Só desmonta depois de conseguir travar todas; até aqui nada mudou no disco.
             foreach (var v in _volumes) Native.Ioctl(v, Dismount, [], 0);
-            Native.Ioctl(_disk, DeleteLayout, [], 0);
+            if (wipe) Native.Ioctl(_disk, DeleteLayout, [], 0);
             Native.Ioctl(_disk, UpdateProperties, [], 0);
         }
 
         public void Flush() => Native.FlushFileBuffers(_disk);
+        public int FlushAll() => Native.FlushFileBuffers(_disk) ? 0 : System.Runtime.InteropServices.Marshal.GetLastPInvokeError();
+
+        public int SectorSize => Native.SectorSize(_disk);
+        public Span<byte> Data => _io.Data;
+        public int Write(long offset, int count) => _io.Transfer(_disk, offset, count, out _, true);
+        public int ReadHash(long offset, int count, out ulong hash)
+        {
+            var error = _io.Transfer(_disk, offset, count, out _);
+            hash = StabilityTester.Hash(_io.Data[..count]);
+            return error;
+        }
+
+        /// <summary>Resgate parado no meio: deixa o disco fora do Windows, que gravaria nele ao montar.</summary>
+        public bool StayOffline { get; set; }
+
+        /// <summary>Tira ou devolve o disco pro Windows. Pendrive não aceita, e aí fica como está.</summary>
+        public void SetOffline(bool off)
+        {
+            var input = new byte[40]; // SET_DISK_ATTRIBUTES
+            input[0] = 40; input[4] = 1; // vale também depois de reiniciar
+            input[8] = off ? (byte)1 : (byte)0; input[16] = 3; // fora do ar e somente leitura
+            Native.Ioctl(_disk, SetAttributes, input, 0);
+            Native.Ioctl(_disk, UpdateProperties, [], 0);
+        }
 
         public bool Trim(long offset, long length)
         {
@@ -345,6 +374,7 @@ public static class Eraser
         public void Dispose()
         {
             Native.FlushFileBuffers(_disk);
+            if (!StayOffline) SetOffline(false);
             Native.Ioctl(_disk, UpdateProperties, [], 0);
             _io.Dispose();
             foreach (var v in _volumes) v.Dispose();

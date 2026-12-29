@@ -12,7 +12,7 @@ public static class VerdictEngine
     /// <param name="proven">Último teste do disco inteiro que passou, se ainda serve de prova.</param>
     /// <param name="when">Data da análise. Sem ela, vale agora.</param>
     public static Verdict Evaluate(SmartData? s, SurfaceResult? surface, DiskKind kind, CapacityResult? capacity = null, EraseResult? erase = null, ThermalResult? thermal = null,
-        DateTime? proven = null, DateTime? when = null, ReadResult? fullRead = null, StabilityResult? stability = null)
+        DateTime? proven = null, DateTime? when = null, ReadResult? fullRead = null, StabilityResult? stability = null, SelfTestResult? selfTest = null, RescueResult? rescue = null)
     {
         var reasons = new List<Reason>();
         var score = 100;
@@ -82,6 +82,10 @@ public static class VerdictEngine
         }
         if (fullRead is { Slow: > 0 } && fullRead.Slow * 200L > fullRead.Read / RawIo.Size)
             Add(Level.Cuidado, 31, $"{fullRead.Slow} trechos lentos na leitura completa", "Demoraram bem mais que o normal. Se outro programa estava usando o disco, repita o teste.");
+        if (selfTest is { Passed: true }) Add(Level.Bom, 0, $"Passou no autoteste {(selfTest.Full ? "completo" : "rápido")}", selfTest.Full ? "O próprio disco se testou por inteiro e não achou defeito." : "O próprio disco testou as partes principais e não achou defeito.");
+        else if (selfTest is { Passed: false } && s?.SelfTestFailed != true) Add(Level.Ruim, 60, "Falhou no autoteste", "O teste interno do disco encontrou erro.");
+        if (rescue is { Lost: > 0 })
+            Add(rescue.Lost > 65536 ? Level.Ruim : Level.Cuidado, rescue.Lost > 65536 ? 80 : 45, $"{rescue.Lost / 1024:N0} KB sem leitura no resgate", $"Nem insistindo o disco leu esses pedaços. O primeiro fica em {rescue.LostAt[0] / 1e9:0.#} GB.");
         if (stability is { } st)
         {
             const string swap = "Troque o cabo, a porta ou o adaptador e repita: pode não ser culpa do disco.";

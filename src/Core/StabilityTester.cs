@@ -70,7 +70,7 @@ public static class StabilityTester
         }, report, cell, () => clock.Elapsed.TotalSeconds, ct, rest);
     }
 
-    private static ulong Hash(ReadOnlySpan<byte> data)
+    internal static ulong Hash(ReadOnlySpan<byte> data)
     {
         var h = 14695981039346656037ul;
         foreach (var x in System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ulong>(data)) h = (h ^ x) * 1099511628211ul;

@@ -6,6 +6,7 @@ const levelNames = { bom: 'Bom', cuidado: 'Cuidado', ruim: 'Ruim', desconhecido:
 const kindNames = { hdd: 'HDD', ssd: 'SSD', nvme: 'SSD NVMe', desconhecido: 'Disco' };
 const nf = (n, d = 0) => n.toLocaleString('pt-BR', { maximumFractionDigits: d });
 const size = b => b >= 1e12 ? nf(b / 1e12, 1) + ' TB' : nf(b / 1e9) + ' GB';
+const bytes = b => b >= 1e9 ? size(b) : b >= 1e6 ? nf(b / 1e6, 1) + ' MB' : nf(b / 1024) + ' KB';
 const date = w => new Date(w).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
 
@@ -20,6 +21,8 @@ function metricItems(r) {
     ['Apagamento', r.erase && (!r.erase.passed ? 'Com falhas' : r.erase.quick ? 'Rápido' : 'Zerado e conferido')],
     ['Capacidade', r.capacity && (r.capacity.passed ? 'Confere' : 'Não confere')],
     ['Estabilidade', r.stability && (r.stability.disconnected || r.stability.failed || r.stability.mismatches || r.stability.crcAdded || r.stability.hangs ? 'Com problema' : 'Estável')],
+    ['Autoteste', r.selfTest && (r.selfTest.passed ? 'Passou' : 'Falhou')],
+    ['Resgate', r.rescue && (r.rescue.lost ? bytes(r.rescue.lost) + ' perdidos' : 'Copiou tudo')],
     ['Leitura completa', r.fullRead && (r.fullRead.bad ? nf(r.fullRead.bad) + ' com defeito' : 'Sem defeito')],
     ['Pontos lidos', r.surface && `${r.surface.tested} de ${r.surface.planned}`]
   ].filter(x => x[1]).map(([k, x]) => { const e = el('div'); e.append(el('dt', k), el('dd', x)); return e; });
@@ -49,6 +52,7 @@ function speedItems(r) {
   if (r.erase?.readMbps) bars.push(['Conferindo', r.erase.readMbps, '']);
   if (r.writeMbps) bars.push(['Gravação', r.writeMbps, ' w']);
   if (r.fullRead) bars.push(['Disco inteiro', r.fullRead.mbps, '']);
+  if (r.rescue?.mbps) bars.push(['Resgate', r.rescue.mbps, '']);
   const max = Math.max(...bars.map(b => b[1]), 1);
   return bars.length ? bars.map(([k, x, c]) => {
     const e = el('div', null, 'speed' + c), t = el('div'), i = el('i'); i.style.width = 100 * x / max + '%'; t.append(i);

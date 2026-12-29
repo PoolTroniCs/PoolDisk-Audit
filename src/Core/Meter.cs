@@ -9,6 +9,8 @@ public sealed record Live(string Stage, double Pct, double Mbps, double Average,
     public int Phase { get; init; }
     /// <summary>Só no teste de estabilidade, que é medido em tempo: quantas leituras já fez.</summary>
     public long? Reads { get; init; }
+    /// <summary>Só no resgate: bytes por onde já passou e ainda não conseguiu ler.</summary>
+    public long? Missing { get; init; }
 }
 
 /// <summary>Mede a velocidade dos últimos 2 segundos e estima o que falta pelos últimos 30.</summary>

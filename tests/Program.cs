@@ -144,6 +144,20 @@ Check("Zerar: falha vira vermelho", VerdictEngine.Evaluate(SmartReader.Parse(Ata
 Check("HD que responde sem ler é avisado", VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), new() { Tested = 400, Instant = 300 }, DiskKind.Hdd).Reasons.Any(r => r.Title.Contains("só em parte")));
 
 // Teste de verdade, só em disco virtual cheio de dados: --vhd <número> parar|rapido
+// Autoteste rápido em disco de verdade, que não mexe nos dados: --autoteste <número>
+if (Array.IndexOf(args, "--autoteste") is >= 0 and var self0)
+{
+    var disk = DiskDetector.List().Single(d => d.Number == int.Parse(args[self0 + 1]));
+    var steps0 = new List<string>();
+    try
+    {
+        var r = await SelfTester.RunAsync((o, c) => SmartReader.CommandAsync(disk.Number, null, o, c), false, 70, (p, s) => { if (steps0.Count == 0 || steps0[^1] != $"{p:0}%") steps0.Add($"{p:0}%"); }, default);
+        Check($"Autoteste de verdade em {disk.Kind} {disk.Size / 1e9:0} GB: passou={r.Passed}, completo={r.Full}, {r.Minutes:0.#} min, andamento {string.Join(" ", steps0)}", r is { Passed: true, Full: false });
+    }
+    catch (AppException e) { Check($"Autoteste de verdade em {disk.Kind}: {e.Message}", false); }
+    return failed;
+}
+
 // Só leitura, em disco de verdade: --estavel <número> <segundos>
 if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
 {
@@ -164,6 +178,17 @@ if (Array.IndexOf(args, "--vhd") is >= 0 and var at)
         var piece = new byte[1 << 20]; var dirty = 0; var all = (int)(vhd.Size >> 20) / 8;
         for (var i = 0; i < all; i++) { RandomAccess.Read(raw, piece, (long)i << 23); if (piece.AsSpan().ContainsAnyExcept((byte)0)) dirty++; }
         return 100.0 * dirty / all;
+    }
+    if (args[at + 2] == "resgatar") // --vhd <origem> resgatar <destino>
+    {
+        var to = DiskDetector.Virtual(int.Parse(args[at + 3]));
+        using var halt = new CancellationTokenSource(); string? mark = null; void Keep(RescueState s) => mark = System.Text.Json.JsonSerializer.Serialize(s);
+        var cut = Rescuer.RunOnDisks(vhd, to, true, null, l => { if (l.Pct > 20) halt.Cancel(); }, (_, _) => { }, halt.Token, Keep);
+        var state = System.Text.Json.JsonSerializer.Deserialize<RescueState>(mark!)!;
+        Check($"VHD: resgate parou em {state.SavedPct():0.#}% e o destino ficou escondido do Windows", cut.Stopped && state.SavedPct() is > 5 and < 95 && DiskDetector.Virtual(to.Number).Letters.Length == 0);
+        var done = Rescuer.RunOnDisks(vhd, DiskDetector.Virtual(to.Number), false, state, _ => { }, (_, _) => { }, default, Keep);
+        Check($"VHD: resgate continuou e terminou, {done.Checked} pontos conferidos, {done.Mbps:0} MB/s", done is { Stopped: false, Lost: 0, Wrong: 0 } && done.Copied == vhd.Size);
+        return failed;
     }
     if (args[at + 2] == "preparar")
     {
@@ -299,6 +324,67 @@ Check("Apelido: mesma chave da análise", SmartReader.ParseIdentity(Ident("ATA",
     Check("Estabilidade: problema de conexão é cuidado, nunca vermelho sozinho", St(new() { Reads = 9, Ran = 60, Disconnected = true }).Level == Level.Cuidado && St(new() { Reads = 9, CrcAdded = 4, Failed = 20 }).Level == Level.Cuidado && St(new() { Reads = 9 }).Score == 100);
 }
 
+// Autoteste
+{
+    string AtaTest(int status, int entries, int type = 1) => """{"device":{"protocol":"ATA"},"temperature":{"current":40},"ata_smart_data":{"self_test":{"status":{"value":#S},"polling_minutes":{"short":1,"extended":195}},"capabilities":{"self_tests_supported":true}},"ata_smart_self_test_log":{"standard":{"table":[#T]}}}"""
+        .Replace("#S", $"{status}").Replace("#T", string.Join(",", Enumerable.Range(0, entries).Select(i => """{"type":{"value":#K},"lifetime_hours":#H,"lba":777}""".Replace("#K", $"{type}").Replace("#H", $"{i}"))));
+    string NvmeTest(int op, int pct, int? result) => """{"device":{"protocol":"NVMe"},"nvme_optional_admin_commands":{"self_test":true},"nvme_self_test_log":{"current_self_test_operation":{"value":#O},"current_self_test_completion_percent":#P#T}}"""
+        .Replace("#O", $"{op}").Replace("#P", $"{pct}").Replace("#T", result is null ? "" : ""","table":[{"self_test_code":{"value":2},"self_test_result":{"value":#R}}]""".Replace("#R", $"{result}"));
+    async Task<(SelfTestResult? R, string Error, List<string> Sent, List<double> Pct)> Self(bool full, string[] answers, int hot = 60, int cancelAt = -1)
+    {
+        var sent = new List<string>(); var pct = new List<double>(); var n = 0; using var stop = new CancellationTokenSource();
+        Task<string?> Smart(string[] o, CancellationToken c) { if (o[0] is "-t" or "-X") { sent.Add(string.Join(" ", o)); return Task.FromResult<string?>("{}"); } if (n == cancelAt) stop.Cancel(); return Task.FromResult<string?>(answers[Math.Min(n++, answers.Length - 1)]); }
+        try { return (await SelfTester.RunAsync(Smart, full, hot, (p, _) => pct.Add(p), stop.Token, (_, c) => { c.ThrowIfCancellationRequested(); return Task.CompletedTask; }), "", sent, pct); }
+        catch (Exception e) when (e is AppException or OperationCanceledException) { return (null, e is AppException ? e.Message : "parou", sent, pct); }
+    }
+    var good = await Self(false, [AtaTest(0, 1), AtaTest(249, 1), AtaTest(241, 1), AtaTest(0, 2)]);
+    Check("Autoteste: SATA passa, começa uma vez só e não cancela", good is { R: { Passed: true, Full: false }, Sent: ["-t short"] } && good.Pct.Count == 2 && good.Pct.All(p => p <= 99));
+    Check("Autoteste: falha de leitura reprova e diz onde", (await Self(true, [AtaTest(0, 1), AtaTest(249, 1, 2), AtaTest(0x79, 2, 2)])).R is { Passed: false, Full: true, FailedAt: 777 });
+    Check("Autoteste: interrompido não vira resultado", (await Self(false, [AtaTest(0, 1), AtaTest(249, 1), AtaTest(0x29, 2)])).R is { Passed: null });
+    Check("Autoteste: adaptador que ignora o comando é avisado", (await Self(false, [AtaTest(0, 1)])).Error.Contains("não começou"));
+    Check("Autoteste: parar manda o disco parar", await Self(false, [AtaTest(0, 1), AtaTest(249, 1)], cancelAt: 4) is { Error: "parou", Sent: ["-t short", "-X"] });
+    Check("Autoteste: já rodando, só acompanha", await Self(false, [AtaTest(245, 1, 2), AtaTest(0, 2, 2)]) is { R: { Passed: true, Full: true }, Sent: [] });
+    Check("Autoteste: quente demais, para", await Self(false, [AtaTest(0, 1), AtaTest(249, 1)], hot: 40) is { Sent: ["-t short", "-X"] } h && h.Error.Contains("40"));
+    Check("Autoteste: NVMe passa e reprova", (await Self(true, [NvmeTest(0, 0, null), NvmeTest(2, 50, null), NvmeTest(0, 0, 0)])) is { R: { Passed: true }, Pct: [50] } && (await Self(true, [NvmeTest(0, 0, null), NvmeTest(2, 50, null), NvmeTest(0, 0, 7)])).R is { Passed: false });
+    Check("Autoteste reprovado é vermelho", VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd, selfTest: new() { Passed = false }).Level == Level.Ruim);
+}
+
+// Resgate, com discos de memória
+{
+    const int mb = 1 << 20;
+    (RescueResult? R, FakeRescue D, RescueState S, string Error) Save(FakeRescue d, RescueState? s = null, int stopAt = -1)
+    {
+        using var stop = new CancellationTokenSource(); d.OnRead = n => { if (n == stopAt) stop.Cancel(); }; s ??= new();
+        try { return (Rescuer.Run(d, s, _ => { }, (i, c) => d.Map[i] = c, stop.Token, x => d.Saved = System.Text.Json.JsonSerializer.Serialize(x)), d, s, ""); }
+        catch (Exception e) when (e is AppException or RescueLostException) { return (null, d, s, e.GetType().Name + e.Message); }
+    }
+    bool Same(FakeRescue d) { for (var i = 0; i < d.Source.Length; i += 4096) { var bad = d.Bad.Any(b => b >= i && b < i + 4096); var got = d.Target.AsSpan(i, 4096); if (bad ? got.ContainsAnyExcept((byte)0) : !got.SequenceEqual(d.Source.AsSpan(i, 4096))) return false; } return true; }
+    var clean = Save(new(100 * mb));
+    Check("Resgate: disco bom sai idêntico e conferido", clean.R is { Lost: 0, Wrong: 0, Checked: > 10 } && clean.R.Copied == 100 * mb && Same(clean.D));
+    long[] holes = [5 * mb + 100, 5 * mb + 9000, 61 * mb, 100 * mb - 1];
+    var hurt = Save(new(100 * mb, holes));
+    Check("Resgate: perde só os pedaços de 4 KB com defeito, e eles ficam em zeros", hurt.R is { Lost: 4 * 4096, Wrong: 0 } && Same(hurt.D) && hurt.D.Map[20] == "bad" && hurt.D.Map[200] == "ok" && !hurt.D.Map.Contains("slow"));
+    var sameEnd = true;
+    foreach (var halfway in Enumerable.Range(1, 12).Select(i => 1 + i * (hurt.D.Reads - 1) / 13).Append(hurt.D.Reads))
+    {
+        var cut = Save(new(100 * mb, holes), null, halfway);
+        var fromFile = System.Text.Json.JsonSerializer.Deserialize<RescueState>(cut.D.Saved)!;
+        var end = Save(new(100 * mb, holes) { Target = cut.D.Target }, fromFile);
+        sameEnd &= cut.R is { Stopped: true } && end.R is { Stopped: false, Lost: 4 * 4096, Wrong: 0 } && Same(end.D);
+        if (!sameEnd) Console.WriteLine($"  parada {halfway}: {cut.R?.Stopped} {end.R?.Lost} {end.R?.Wrong} {Same(end.D)}");
+        if (!sameEnd) break;
+    }
+    Check("Resgate: parar em qualquer passada e continuar dá o mesmo resultado", sameEnd);
+    var gone = Save(new(100 * mb) { GoneAt = 12 });
+    Check("Resgate: disco ruim desconectou, guarda o ponto", gone.Error.StartsWith("RescueLost") && System.Text.Json.JsonSerializer.Deserialize<RescueState>(gone.D.Saved)!.Next > 20 * mb);
+    Check("Resgate: erro no destino para na hora", Save(new(100 * mb) { TargetBadAt = 40 * mb }).Error.Contains("destino deu erro"));
+    Check("Resgate: destino que grava errado é pego", Save(new(100 * mb) { Lies = true }).R is { Wrong: > 0 });
+    DiskInfo Dk(int n, long size, bool sys = false) => new($"{n}|M{n}|S{n}|{size}", n, "M" + n, "S" + n, size, "SATA", DiskKind.Hdd, sys, []);
+    bool Denied(DiskInfo a, DiskInfo b, bool sure = true, RescueState? s = null) { try { Rescuer.Check(a, b, sure, s); return false; } catch (AppException) { return true; } }
+    Check("Resgate: travas do destino", !Denied(Dk(1, 100), Dk(2, 100)) && Denied(Dk(1, 100), Dk(1, 100)) && Denied(Dk(1, 100), Dk(2, 99)) && Denied(Dk(1, 100), Dk(2, 100, true)) && Denied(Dk(1, 100, true), Dk(2, 100)) && Denied(Dk(1, 100), Dk(2, 100), false)
+        && Denied(Dk(1, 100), Dk(2, 100), true, new() { Size = 100, Target = "M3|S3|100" }) && !Denied(Dk(1, 100), Dk(7, 100) with { Id = "7|M2|S2|100" }, false, new() { Size = 100, Target = "M2|S2|100" }));
+}
+
 // QR code
 {
     var full = Rep("0", 3); full.Smart!.Hours = 25381; var text = LabelQr.Text(full, "PS4 do João");
@@ -420,4 +506,35 @@ sealed class MemoryDisk : IRawDisk
         return 0;
     }
     public int Read(long offset, int count, out bool allZero) { Reads++; OnRead?.Invoke(Reads); allZero = !Data.AsSpan((int)offset, count).ContainsAnyExcept((byte)0); return 0; }
+}
+
+/// <summary>Disco ruim e destino na memória. O destino começa cheio de lixo, pra pegar área esquecida.</summary>
+sealed class FakeRescue : IRescue
+{
+    private readonly byte[] _buffer = new byte[4 << 20]; private int _reads;
+    public byte[] Source { get; }
+    public byte[] Target { get; set; }
+    public long[] Bad { get; }
+    public Action<int>? OnRead { get; set; }
+    public int GoneAt { get; init; } = -1;
+    public long TargetBadAt { get; init; } = -1;
+    public bool Lies { get; init; }
+    public int Reads => _reads;
+    public string Saved { get; set; } = "";
+    public string?[] Map { get; } = new string?[400];
+    public FakeRescue(int size, params long[] bad) { Source = new byte[size]; new Random(7).NextBytes(Source); Target = new byte[size]; Array.Fill(Target, (byte)0xEE); Bad = bad; }
+    public long Size => Source.Length;
+    public int Read(long at, int count, out double ms)
+    {
+        ms = 1; OnRead?.Invoke(++_reads);
+        if (_reads == GoneAt) return 1167;
+        if (Bad.Any(b => b >= at && b < at + count)) return 1117;
+        Source.AsSpan((int)at, count).CopyTo(_buffer); return 0;
+    }
+    public ulong Hash(int count) => Sum(_buffer.AsSpan(0, count));
+    public int Write(long at, int count) { if (TargetBadAt >= at && TargetBadAt < at + count) return 1117; if (!Lies) _buffer.AsSpan(0, count).CopyTo(Target.AsSpan((int)at)); return 0; }
+    public int Zero(long at, int count) { Target.AsSpan((int)at, count).Clear(); return 0; }
+    public int Flush() => 0;
+    public int ReadBack(long at, int count, out ulong hash) { hash = Sum(Target.AsSpan((int)at, count)); return 0; }
+    private static ulong Sum(ReadOnlySpan<byte> d) { var h = 17ul; foreach (var x in System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ulong>(d)) h = h * 31 + x; return h; }
 }

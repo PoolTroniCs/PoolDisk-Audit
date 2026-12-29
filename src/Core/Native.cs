@@ -46,6 +46,8 @@ internal static unsafe partial class Native
             return DeviceIoControl(h, code, i, input.Length, o, outputSize, out _, 0) ? output : null;
     }
 
+    public static int SectorSize(SafeFileHandle disk) => Ioctl(disk, 0x700A0, [], 256) is { } g ? BitConverter.ToInt32(g, 20) : 0;
+
     /// <summary>Lê ou grava num ponto exato. Devolve 0 se deu certo, ou o código de erro do Windows.</summary>
     public static int Transfer(SafeFileHandle h, void* buffer, int count, long offset, bool write)
     {

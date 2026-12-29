@@ -41,9 +41,11 @@
       <button id="pdf" class="ghost">Salvar PDF</button>
       <button id="label" class="ghost">Etiqueta</button>
       <button id="stable" class="ghost">Estabilidade</button>
+      <button id="self" class="ghost">Autoteste</button>
       <button id="read" class="ghost">Teste completo</button>
       <button id="write" class="ghost">Testar gravação</button>
       <button id="capacity" class="ghost">É falso?</button>
+      <button id="rescue" class="ghost">Resgatar</button>
       <button id="erase" class="ghost danger">Zerar disco</button>
       <button id="prepare" class="ghost">Preparar disco</button>
       <button id="wrong" class="ghost">Veredito errado</button>
@@ -144,6 +146,26 @@
   </fieldset>
   <p>Dica: se o disco não tiver nada importante, mexa de leve no cabo de dados durante o teste. Se der erro ou desconectar, achou o problema.</p>
   <div class="actions"><button id="stableNo" class="ghost">Cancelar</button><button id="stableYes" class="primary">Começar</button></div>
+</dialog>
+<dialog id="selfBox" aria-labelledby="selfTitle">
+  <h3 id="selfTitle">Autoteste do disco</h3>
+  <p id="selfDisk"></p>
+  <p>O disco se testa por dentro, sem depender do cabo nem do Windows. <b>Não apaga nada.</b></p>
+  <fieldset class="options"><legend>Qual teste</legend>
+    <label><input type="radio" name="selfMode" value="short" checked><span><b>Rápido</b><small>Uns 2 minutos. Testa a parte elétrica, a mecânica e um pedaço da superfície.</small></span></label>
+    <label><input type="radio" name="selfMode" value="long"><span><b>Completo</b><small>Testa a superfície toda. Leva horas num HD grande, e bem menos num SSD.</small></span></label>
+  </fieldset>
+  <p>Evite usar o disco durante o teste. Se já tiver um autoteste rodando nele, eu só acompanho.</p>
+  <div class="actions"><button id="selfNo" class="ghost">Cancelar</button><button id="selfYes" class="primary">Começar</button></div>
+</dialog>
+<dialog id="rescueBox" aria-labelledby="rescueTitle">
+  <h3 id="rescueTitle">Resgatar este disco</h3>
+  <p id="rescueDisk"></p>
+  <p>Copio tudo que der pra outro disco. Primeiro o que lê bem, pulando os defeitos, e depois volto insistindo neles. <b>No disco ruim eu só leio.</b></p>
+  <fieldset class="options"><legend>Pra onde copiar</legend><div id="rescueList"></div></fieldset>
+  <p id="rescueWarn" class="warn">O disco de destino vai ser apagado por inteiro.</p>
+  <ul class="plain"><li id="rescueNoResume">Sem o serial desse disco, não dá pra continuar depois se parar no meio.</li><li>Dá pra parar e continuar depois. Num disco muito ruim, pode levar dias.</li><li>Se ele faz barulho de estalo e tem algo insubstituível, desligue e procure uma empresa de recuperação: insistir pode piorar.</li></ul>
+  <div class="actions"><button id="rescueNo" class="ghost">Cancelar</button><button id="rescueYes" class="primary">Resgatar</button></div>
 </dialog>
 <dialog id="readBox" aria-labelledby="readTitle">
   <h3 id="readTitle">Teste completo de leitura</h3>
