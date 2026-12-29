@@ -146,14 +146,14 @@ pre{max-height:210px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;b
 @keyframes hot{to{box-shadow:0 0 22px #ff476680}}
 @media (prefers-reduced-motion:reduce){#heat.critico{animation:none}}
 /* Modos de apagar */
-#eraseModes{border:0;padding:0;margin:0 0 4px;display:grid;gap:8px}
-#eraseModes legend{padding:0 0 6px;color:var(--dim)}
-#eraseModes label{display:flex;gap:12px;align-items:flex-start;margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
-#eraseModes label[hidden]{display:none}
-#eraseModes label:has(:checked){border-color:var(--cyan);background:#19e3ff12}
-#eraseModes input{margin-top:5px}
-#eraseModes b,#eraseModes small{display:block}
-#eraseModes small{color:var(--dim);font-size:13px;line-height:1.4}
+.options{border:0;padding:0;margin:0 0 4px;display:grid;gap:8px}
+.options legend{padding:0 0 6px;color:var(--dim)}
+.options label{display:flex;gap:12px;align-items:flex-start;margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
+.options label[hidden]{display:none}
+.options label:has(:checked){border-color:var(--cyan);background:#19e3ff12}
+.options input{margin-top:5px}
+.options b,.options small{display:block}
+.options small{color:var(--dim);font-size:13px;line-height:1.4}
 
 /* Tem certeza? O desenho e o nome piscam devagar, sem sumir */
 #sureDisk{display:grid;justify-items:center;gap:10px;text-align:center;padding:22px 16px;margin:4px 0 14px;border:2px solid var(--bad);border-radius:10px;background:var(--bg);animation:hot .7s ease-in-out infinite alternate}
@@ -181,4 +181,6 @@ pre{max-height:210px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;b
 #nick{padding:2px 0}
 #nick:disabled{display:none}
 #name{overflow-wrap:anywhere}
-#nickName{width:100%;font:18px "Segoe UI",sans-serif;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px 12px}
+#nickName,#prepareName{width:100%;font:18px "Segoe UI",sans-serif;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px 12px}
+.legend .skip{background:#3d4f80}
+#message.good{color:var(--good)}

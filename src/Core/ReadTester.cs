@@ -1,0 +1,81 @@
+namespace PoolDiskAudit.Core;
+
+/// <summary>Lê o disco do primeiro ao último setor. Nunca grava: o disco é aberto só pra leitura.</summary>
+public static class ReadTester
+{
+    public const int Cells = 400;
+    private const int Block = RawIo.Size, Piece = Block / 64, MaxBad = 64;
+
+    /// <param name="read">Lê (posição, tamanho) e devolve o erro do Windows, ou 0, e quanto demorou em ms.</param>
+    /// <param name="cell">Avisa cada pedaço do mapa que terminou: ok, slow, bad ou skip (vazio, sem leitura de verdade).</param>
+    public static ReadResult Run(long size, DiskKind kind, Func<long, int, (int Error, double Ms)> read, Action<Live> report, Action<int, string> cell,
+        CancellationToken ct, HeatPause? rest = null)
+    {
+        var result = new ReadResult { Size = size };
+        var map = Enumerable.Repeat('-', Cells).ToArray();
+        var slowMs = kind == DiskKind.Hdd ? 1000 : 500;
+        var meter = new Meter(report, "Lendo tudo", size, 0, 100);
+        var (current, cellMs, cellBytes, cellBad, cellSlow) = (0, 0d, 0L, false, false);
+
+        void Close()
+        {
+            if (cellBytes == 0) return;
+            // Nenhum HD lê o prato a mais de 300 MB/s: a área está vazia e ele respondeu direto.
+            var skip = kind == DiskKind.Hdd && !cellBad && cellBytes / 1e6 / Math.Max(1e-6, cellMs / 1000) > 300;
+            if (skip) result.SkippedBytes += cellBytes;
+            var state = cellBad ? "bad" : cellSlow ? "slow" : skip ? "skip" : "ok";
+            map[current] = state switch { "bad" => 'x', "slow" => 'l', "skip" => 'v', _ => 'o' };
+            cell(current, state);
+        }
+
+        for (long at = 0; at < size && result.Bad < MaxBad; at += Block)
+        {
+            if (rest is not null) meter.Skip(rest.Wait(ct));
+            if (ct.IsCancellationRequested) { result.Stopped = true; break; }
+            var index = (int)((double)at / size * Cells);
+            if (index != current) { Close(); (current, cellMs, cellBytes, cellBad, cellSlow) = (index, 0, 0, false, false); }
+
+            var count = (int)Math.Min(Block, size - at);
+            var (error, ms) = read(at, count);
+            if (ct.IsCancellationRequested) { result.Stopped = true; break; }
+            Alive(error);
+            if (error != 0)
+            {
+                // Acha em quais pedacinhos está o defeito, sem culpar o bloco todo.
+                var before = result.Bad;
+                for (var p = 0; p < count && result.Bad < MaxBad && !ct.IsCancellationRequested; p += Piece)
+                {
+                    var (again, _) = read(at + p, Math.Min(Piece, count - p));
+                    if (ct.IsCancellationRequested) break;
+                    Alive(again);
+                    if (again == 0) continue;
+                    result.Bad++;
+                    if (result.BadAt.Count < 20) result.BadAt.Add(at + p);
+                }
+                if (ct.IsCancellationRequested) { result.Stopped = true; break; }
+                if (result.Bad > before) cellBad = true; else { result.Slow++; cellSlow = true; } // leu na segunda vez: é aviso, não defeito
+            }
+            else if (ms > slowMs) { result.Slow++; cellSlow = true; }
+            cellMs += ms; cellBytes += count;
+            result.Read = at + count;
+            meter.Tick(at + count);
+        }
+        Close();
+        result.Mbps = meter.Average; result.Min = meter.Min; result.Max = meter.Max;
+        result.StoppedEarly = !result.Stopped && result.Read < size;
+        result.Map = new string(map);
+        return result;
+    }
+
+    private static void Alive(int error)
+    {
+        if (Native.IsDisconnected(error)) throw new AppException("O disco desconectou no meio do teste. Confira o cabo ou o adaptador.");
+    }
+
+    public static ReadResult RunOnDisk(DiskInfo disk, Action<Live> report, Action<int, string> cell, CancellationToken ct, HeatPause? rest = null)
+    {
+        using var handle = DiskTester.OpenDisk(disk);
+        using var io = new RawIo(ct);
+        return Run(disk.Size, disk.Kind, (at, count) => (io.Transfer(handle, at, count, out var ms), ms), report, cell, ct, rest);
+    }
+}

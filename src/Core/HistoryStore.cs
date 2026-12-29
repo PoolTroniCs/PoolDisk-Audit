@@ -107,12 +107,14 @@ public sealed partial class HistoryStore(string folder)
     }
 
     /// <summary>
-    /// Quando foi o último zeramento completo que passou. Deixa de valer se apareceu defeito novo depois dele.
+    /// Quando foi o último teste do disco inteiro que passou: zeramento completo ou leitura completa. Deixa de valer se apareceu defeito novo depois dele.
     /// O modo rápido não conta, porque não grava o disco todo.
     /// </summary>
     public static DateTime? Proven(IEnumerable<Report> list, Report now)
     {
-        var full = list.Append(now).Where(r => r.When <= now.When && r.Erase is { Passed: true, Quick: false, Stopped: false } e && e.Erased == e.Size && e.Size == now.Disk.Size).MaxBy(r => r.When);
+        static bool Whole(Report r, long size) => r.FullRead is { Clean: true } f && f.Size == size
+            || r.Erase is { Passed: true, Quick: false, Stopped: false } e && e.Erased == e.Size && e.Size == size;
+        var full = list.Append(now).Where(r => r.When <= now.When && Whole(r, now.Disk.Size)).MaxBy(r => r.When);
         return full is null || Compare(full, now).Any(c => c.Level == Level.Ruim) ? null : full.When;
     }
 

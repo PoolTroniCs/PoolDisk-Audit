@@ -4,7 +4,7 @@ const post = m => host ? host.postMessage(m) : window.demo?.(m);
 const state = new Map(); // id do disco -> situação na tela
 let disks = [], current = null, admin = true, viewing = false, past = [], pastNicks = {};
 
-const colors = { ok: '#19e3ff', slow: '#ffc02e', bad: '#ff4766', wipe: '#8a5cff' };
+const colors = { ok: '#19e3ff', slow: '#ffc02e', bad: '#ff4766', wipe: '#8a5cff', skip: '#3d4f80' };
 const of = id => { if (!state.has(id)) state.set(id, { busy: null, pct: 0, stage: '', cells: [], total: 400, report: null, changes: [], rows: [], message: '' }); return state.get(id); };
 
 function receive(m) {
@@ -14,7 +14,8 @@ function receive(m) {
     disks = m.disks;
     for (const id of state.keys()) if (!disks.some(d => d.id === id)) state.delete(id);
     if (!disks.some(d => d.id === current)) current = disks[0]?.id ?? null;
-    if (target && !disks.some(d => d.id === target)) { target = null; closeErase(); } // tiraram o disco com a janela aberta
+    if (target && !disks.some(d => d.id === target)) { target = null; closeErase(); }
+    if (asking && !disks.some(d => d.id === asking)) { asking = null; for (const x of ['readBox', 'prepareBox']) if ($(x).open) $(x).close(); } // tiraram o disco com a janela aberta
     drawList(); drawView(); return;
   }
   if (m.type === 'history') { past = m.disks; pastNicks = m.nicks ?? {}; drawPast(); return; }
@@ -53,10 +54,11 @@ function receive(m) {
       s.pause = m.on ? m : null; if (!m.on) chime('desconhecido');
       updateItem(m.id); if (m.id === current && s.live) { drawLive(s); drawHeat(s); } return;
     case 'resume': s.resume = m.resume; break;
-    case 'result': s.fresh = s.busy !== 'write'; if (s.fresh) chime(m.report.verdict.level); Object.assign(s, { report: m.report, changes: m.changes, rows: m.rows, message: m.warning ?? '', busy: null });
+    case 'result': s.fresh = s.busy !== 'write'; if (s.fresh) chime(m.report.verdict.level); Object.assign(s, { report: m.report, changes: m.changes, rows: m.rows, message: m.warning ?? '', good: false, busy: null });
       if (viewing) post({ cmd: 'history' }); break;
-    case 'canceled': s.busy = null; s.failed = false; s.message = 'Você parou o teste.'; break;
-    case 'error': s.busy = null; s.message = m.message; s.failed = !!m.unexpected; break;
+    case 'prepared': s.busy = null; s.resume = null; s.good = true; s.failed = false; s.message = `Disco pronto pra usar: letra ${m.letter}:, em ${m.system}.`; chime('bom'); break;
+    case 'canceled': s.busy = null; s.failed = s.good = false; s.message = 'Você parou o teste.'; break;
+    case 'error': s.busy = null; s.good = false; s.message = m.message; s.failed = !!m.unexpected; break;
   }
   if (!s.busy || m.type === 'progress') s.pause = null;
   updateItem(m.id);
@@ -188,18 +190,23 @@ function drawView() {
   $('nick').title = !$('nick').disabled ? '' : r ? 'Não consegui ler o serial desse disco, então não dá pra lembrar o apelido' : 'Analise o disco primeiro, pra eu ler o serial dele';
   $('meta').textContent = [s.nick && (r?.smart?.model ?? d.model), size(d.size), d.bus, 'serial ' + (r?.smart?.serial ?? (d.serial || 'não informado'))].filter(Boolean).join(' · ');
   $('go').textContent = s.busy ? 'Parar' : r ? 'Analisar de novo' : 'Analisar';
-  $('go').classList.toggle('stop', !!s.busy);
+  $('go').classList.toggle('stop', !!s.busy); $('go').disabled = s.busy === 'prepare';
   $('pdf').disabled = !!s.busy || !r;
   $('write').disabled = !!s.busy || !r || v.level === 'ruim' || !d.letters.length;
   $('write').title = !r ? 'Analise o disco primeiro' : v.level === 'ruim' ? 'Bloqueado: gravar pode terminar de matar um disco ruim'
     : !d.letters.length ? 'O disco não tem partição com letra no Windows' : 'Cria um arquivo temporário de até 2 GB e apaga no final';
+  $('read').disabled = !!s.busy || !r || !admin;
+  $('read').title = !admin ? 'Abra o app como administrador' : 'Lê o disco inteiro sem apagar nada';
+  $('prepare').disabled = !!s.busy || !r || !admin || d.isSystem || !!d.letters.length || v.level === 'ruim';
+  $('prepare').title = d.isSystem ? 'O disco do Windows já está em uso' : d.letters.length ? 'Já tem partição e letra. Pra refazer, zere antes' : !admin ? 'Abra o app como administrador'
+    : v?.level === 'ruim' ? 'Bloqueado: disco em vermelho pode perder seus arquivos' : 'Cria a partição e formata, só em disco limpo';
   $('capacity').disabled = $('write').disabled || d.isSystem;
   $('capacity').title = d.isSystem ? 'Não faço esse teste no disco do Windows' : $('write').disabled ? $('write').title : 'Confere se o disco guarda mesmo o tamanho que promete';
   $('erase').textContent = s.resume && !s.busy ? `Continuar zerando (${pctText(s.resume)})` : 'Zerar disco';
   $('erase').disabled = !!s.busy || !r || d.isSystem || !admin || [...state.values()].some(x => x.busy === 'erase');
   $('erase').title = d.isSystem ? 'O disco do Windows nunca pode ser apagado' : !admin ? 'Abra o app como administrador' : 'Apaga dados e partições do disco inteiro';
   $('wrong').disabled = $('label').disabled = $('pdf').disabled; $('tools').hidden = !r;
-  $('messageText').textContent = s.message; $('report1').hidden = !s.failed; $('message').hidden = !s.message;
+  $('messageText').textContent = s.message; $('message').classList.toggle('good', !!s.good); $('report1').hidden = !s.failed; $('message').hidden = !s.message;
 
   const box = $('verdict');
   box.className = 'verdict ' + (v && !s.busy ? tones[v.level] : '');
@@ -363,7 +370,7 @@ function chip(s, t, now, tone) {
   g.globalAlpha = 1; s.busy ? percent(s, tone) : pulse(t, tone, 70);
 }
 function percent(s, tone) { // no meio do desenho: o que está rodando e quanto já foi
-  const name = s.pause ? 'PAUSADO' : s.live ? { Zerando: 'ZERANDO', Conferindo: 'CONFERINDO', Gravando: 'GRAVANDO' }[s.live.stage] ?? 'GRAVAÇÃO' : { write: 'GRAVAÇÃO', capacity: 'PREPARANDO', erase: s.pct ? 'ANALISANDO' : 'PREPARANDO' }[s.busy] ?? 'ANALISANDO';
+  const name = s.pause ? 'PAUSADO' : s.live ? { Zerando: 'ZERANDO', Conferindo: 'CONFERINDO', Gravando: 'GRAVANDO', 'Lendo tudo': 'LENDO' }[s.live.stage] ?? 'GRAVAÇÃO' : { write: 'GRAVAÇÃO', read: 'PREPARANDO', prepare: 'FORMATANDO', capacity: 'PREPARANDO', erase: s.pct ? 'ANALISANDO' : 'PREPARANDO' }[s.busy] ?? 'ANALISANDO';
   g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = tone; g.shadowBlur = 18; g.fillStyle = '#ffffff';
   g.font = '700 82px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(Math.floor(s.pct) + '%', 0, 24);
   g.shadowBlur = 0; g.fillStyle = tone; g.font = '600 25px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(name, 0, 62);
@@ -381,6 +388,32 @@ $('write').onclick = () => { const s = of(current); Object.assign(s, { busy: 'wr
 $('all').onclick = () => disks.forEach(d => analyze(d.id));
 $('pdf').onclick = () => savePdf({ id: current });
 $('label').onclick = () => savePdf({ id: current }, 'label');
+// Teste completo de leitura e preparo. Guarda o disco escolhido: a lista pode mudar com a janela aberta.
+let asking = null;
+const about = id => { const d = disks.find(x => x.id === id), r = of(id).report; return [of(id).nick, r.smart?.model ?? d.model, size(d.size), 'serial ' + (r.smart?.serial ?? (d.serial || 'não informado'))].filter(Boolean).join(' · '); };
+function begin(id, busy, stage) { Object.assign(of(id), { busy, heat: null, pause: null, pct: 0, live: null, stage, message: '', failed: false, good: false }); updateItem(id); drawView(); }
+$('read').onclick = () => {
+  asking = current; const d = disks.find(x => x.id === asking), r = of(asking).report, real = r.speed.map(p => p.mbps).filter(x => r.disk.kind !== 'hdd' || x <= 300);
+  const h = d.size / 1e6 / (real.length ? real.reduce((a, b) => a + b) / real.length : r.disk.kind === 'hdd' ? 130 : 400) / 3600;
+  $('readDisk').textContent = about(asking); $('readBad').hidden = r.verdict.level !== 'ruim';
+  $('readTime').textContent = 'Estimativa: ' + (h < 1 ? `uns ${Math.max(1, Math.round(h * 60))} minutos` : `umas ${nf(h, 1)} horas`) + '. Pode variar bastante.';
+  $('readBox').showModal();
+};
+$('readNo').onclick = () => $('readBox').close();
+$('readYes').onclick = () => { $('readBox').close(); of(asking).cells = []; begin(asking, 'read', 'Preparando a leitura'); post({ cmd: 'read', id: asking }); };
+$('prepare').onclick = () => {
+  asking = current; const d = disks.find(x => x.id === asking);
+  $('prepareDisk').textContent = about(asking); $('prepareResume').hidden = !of(asking).resume;
+  document.querySelector('[name=prepareSystem][value=NTFS]').checked = true; $('prepareName').maxLength = 32;
+  $('prepareName').value = (of(asking).nick || '').slice(0, 32); $('prepareMbr').checked = false; $('prepareMbrBox').hidden = d.size > 2 ** 41;
+  $('prepareBox').showModal();
+};
+for (const x of document.getElementsByName('prepareSystem')) x.onchange = () => { const n = $('prepareName'); n.maxLength = x.value === 'exFAT' ? 11 : 32; n.value = n.value.slice(0, n.maxLength); }; // limite do próprio formato
+$('prepareNo').onclick = () => $('prepareBox').close();
+$('prepareYes').onclick = () => {
+  $('prepareBox').close(); begin(asking, 'prepare', 'Preparando o disco');
+  post({ cmd: 'prepare', id: asking, system: document.querySelector('[name=prepareSystem]:checked').value, mbr: $('prepareMbr').checked, name: $('prepareName').value });
+};
 $('capacity').onclick = () => { $('capacityName').textContent = $('name').textContent; $('capacityBox').showModal(); };
 $('capacityNo').onclick = () => $('capacityBox').close();
 $('capacityYes').onclick = () => {

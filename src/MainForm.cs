@@ -161,6 +161,35 @@ internal sealed class MainForm : Form
                     SaveAndSend(id, report);
                 });
                 break;
+            case "read" when id is not null:
+                await RunAsync(id, async ct =>
+                {
+                    if (!_reports.TryGetValue(id, out var report)) throw new AppException("Analise o disco antes do teste completo.");
+                    var disk = DiskDetector.Require(id) with { Kind = report.Disk.Kind };
+                    var (read, heat) = await WatchedAsync(id, disk, report, "writeProgress", (tick, rest) => ReadTester.RunOnDisk(disk, tick,
+                        (index, state) => Send(new { type = "surface", id, index, total = ReadTester.Cells, state }), ct, rest), true);
+                    // Parou sem achar nada: não prova nada, então não entra no resultado. Defeito achado sempre entra.
+                    if (read is { Stopped: true, Bad: 0 }) throw new AppException($"Você parou em {100.0 * read.Read / read.Size:0.#}%. Até ali, nenhum defeito. Esse teste não continua de onde parou.");
+                    report.FullRead = read;
+                    Judge(report, heat);
+                    SaveAndSend(id, report);
+                });
+                break;
+            case "prepare" when id is not null:
+                var system = doc.RootElement.GetProperty("system").GetString()!;
+                var mbr = doc.RootElement.GetProperty("mbr").GetBoolean();
+                var label = doc.RootElement.GetProperty("name").GetString();
+                await RunAsync(id, async _ =>
+                {
+                    if (!_reports.TryGetValue(id, out var report)) throw new AppException("Analise o disco antes de preparar.");
+                    if (report.Verdict.Level == Level.Ruim) throw new AppException("Esse disco está em vermelho. Não vou preparar pra uso um disco que pode perder seus arquivos.");
+                    var disk = DiskDetector.Require(id);
+                    var letter = await Preparer.RunAsync(disk, system, mbr, label);
+                    if (HistoryStore.KeyOf(report) is { } key) _erases.Delete(key); // com partição nova, não dá mais pra continuar o zeramento
+                    await SendDisksAsync();
+                    Send(new { type = "prepared", id, letter, system });
+                });
+                break;
             case "history": await SendHistoryAsync(); break;
             case "capacity" when id is not null:
                 await RunAsync(id, async ct =>
@@ -206,7 +235,7 @@ internal sealed class MainForm : Form
                         >= 100 => "Modo rápido: as partições sumiram e todos os pontos sorteados voltaram zerados. É amostra: só o completo confere o disco inteiro.",
                         var p => $"Modo rápido: as partições sumiram, mas {100 - p:0.#}% dos pontos sorteados ainda têm dado antigo, que pode ser recuperado. Pra apagar de verdade, use o completo."
                     });
-                    else if (erase.Passed) report.Notes.Insert(0, $"Disco zerado em {erase.When:dd/MM/yyyy HH:mm}, com conferência {(erase.FullCheck ? "completa" : "por amostragem")} sem erro. Pra usar de novo, crie uma partição no Windows.");
+                    else if (erase.Passed) report.Notes.Insert(0, $"Disco zerado em {erase.When:dd/MM/yyyy HH:mm}, com conferência {(erase.FullCheck ? "completa" : "por amostragem")} sem erro. Pra usar no PC, clique em Preparar disco.");
                     _reports[id] = report;
                     SaveAndSend(id, report);
                 });
@@ -312,6 +341,7 @@ internal sealed class MainForm : Form
             try { using var old = Process.GetProcessById(from.OldPid); old.WaitForExit(20000); } catch (ArgumentException) { } // já saiu
         }
         if (!_updating) Updater.Clean(AppContext.BaseDirectory);
+        Updater.TellWindows(AppContext.BaseDirectory, Application.ProductVersion);
     }
 
     /// <summary>Diz pra tela se tem um zeramento parado nesse disco.</summary>
@@ -329,7 +359,7 @@ internal sealed class MainForm : Form
         DateTime? proven = null;
         try { proven = HistoryStore.Proven(HistoryStore.KeyOf(report) is { } key ? _history.Load(key) : [], report); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // sem histórico, só não tem a prova
-        report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity, report.Erase, report.Thermal, proven, report.When);
+        report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity, report.Erase, report.Thermal, proven, report.When, report.FullRead);
     }
 
     /// <summary>Roda um trabalho longo acompanhando a temperatura. Se a leitura falhar, o trabalho segue igual.</summary>

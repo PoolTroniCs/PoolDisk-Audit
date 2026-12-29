@@ -103,7 +103,7 @@ public static class DiskTester
         return done == 0 ? null : done / 1e6 / clock.Elapsed.TotalSeconds;
     }
 
-    private static SafeFileHandle OpenDisk(DiskInfo disk)
+    internal static SafeFileHandle OpenDisk(DiskInfo disk)
     {
         try
         {

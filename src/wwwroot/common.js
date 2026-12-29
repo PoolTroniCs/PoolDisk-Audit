@@ -19,6 +19,7 @@ function metricItems(r) {
     ['Reserva', m.spare != null && m.spare + '%'], ['Conexão', m.linkSpeed],
     ['Apagamento', r.erase && (!r.erase.passed ? 'Com falhas' : r.erase.quick ? 'Rápido' : 'Zerado e conferido')],
     ['Capacidade', r.capacity && (r.capacity.passed ? 'Confere' : 'Não confere')],
+    ['Leitura completa', r.fullRead && (r.fullRead.bad ? nf(r.fullRead.bad) + ' com defeito' : 'Sem defeito')],
     ['Pontos lidos', r.surface && `${r.surface.tested} de ${r.surface.planned}`]
   ].filter(x => x[1]).map(([k, x]) => { const e = el('div'); e.append(el('dt', k), el('dd', x)); return e; });
 }
@@ -46,6 +47,7 @@ function speedItems(r) {
   if (r.erase?.writeMbps && !r.erase.quick) bars.push(['Zerando', r.erase.writeMbps, ' w']);
   if (r.erase?.readMbps) bars.push(['Conferindo', r.erase.readMbps, '']);
   if (r.writeMbps) bars.push(['Gravação', r.writeMbps, ' w']);
+  if (r.fullRead) bars.push(['Disco inteiro', r.fullRead.mbps, '']);
   const max = Math.max(...bars.map(b => b[1]), 1);
   return bars.length ? bars.map(([k, x, c]) => {
     const e = el('div', null, 'speed' + c), t = el('div'), i = el('i'); i.style.width = 100 * x / max + '%'; t.append(i);

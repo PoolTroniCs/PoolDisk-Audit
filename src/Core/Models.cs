@@ -55,6 +55,29 @@ public sealed class SurfaceResult
     public string Map { get; set; } = "";
 }
 
+/// <summary>Resultado da leitura do disco inteiro.</summary>
+public sealed class ReadResult
+{
+    public DateTime When { get; set; } = DateTime.Now;
+    public long Size { get; set; }
+    public long Read { get; set; }
+    /// <summary>Áreas vazias que o HD respondeu sem ler o prato.</summary>
+    public long SkippedBytes { get; set; }
+    /// <summary>Pedaços de 64 KB que não leram.</summary>
+    public int Bad { get; set; }
+    public List<long> BadAt { get; set; } = [];
+    public int Slow { get; set; }
+    public bool Stopped { get; set; }
+    public bool StoppedEarly { get; set; }
+    public double Mbps { get; set; }
+    public double Min { get; set; }
+    public double Max { get; set; }
+    /// <summary>Uma letra por pedaço: o = bom, l = lento, x = falhou, v = vazio, - = não testado.</summary>
+    public string Map { get; set; } = "";
+    /// <summary>Leu o disco todo, de verdade e sem falha.</summary>
+    [JsonIgnore] public bool Clean => Bad == 0 && Size > 0 && Read == Size && SkippedBytes * 10 <= Size;
+}
+
 /// <summary>Resultado do teste de capacidade real (disco falso).</summary>
 public sealed class CapacityResult
 {
@@ -103,6 +126,7 @@ public sealed class Report
     public SurfaceResult? Surface { get; set; }
     public List<SpeedPoint> Speed { get; set; } = [];
     public double? WriteMbps { get; set; }
+    public ReadResult? FullRead { get; set; }
     public CapacityResult? Capacity { get; set; }
     public EraseResult? Erase { get; set; }
     public ThermalResult? Thermal { get; set; }

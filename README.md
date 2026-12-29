@@ -17,6 +17,8 @@ By **PoolTroniCs**
 
 - Lê o SMART e mostra nota de saúde, motivos e, em SSD, a vida restante.
 - Testa a superfície por amostragem e a velocidade de leitura.
+- Tem um teste completo de leitura, opcional, que lê o disco inteiro sem apagar nada e mostra no mapa onde estão os defeitos.
+- Prepara o disco pra uso: cria a partição e formata em NTFS ou exFAT. Só aceita disco limpo, então nunca formata por engano um disco de console ou com partição.
 - Testa a gravação só quando você pede, com um arquivo temporário apagado no final.
 - Analisa vários discos ao mesmo tempo e percebe quando um é ligado ou retirado.
 - Guarda o histórico por serial e avisa o que piorou.
@@ -44,14 +46,19 @@ Ao abrir, o app consulta o GitHub pra saber se tem versão nova. Nada do seu PC 
 ## Limites
 
 - Nenhum programa prevê com certeza quando um disco vai falhar. **Mantenha sempre um backup.**
-- O teste de superfície é por amostragem e pode não encontrar um defeito pequeno.
+- O teste de superfície da análise é por amostragem e pode não encontrar um defeito pequeno. Pra ter certeza, use o teste completo de leitura.
 - Zerar não apaga o SMART e não conserta disco ruim. Em SSD, pode não alcançar as áreas reservadas.
 - HD do tipo SMR vazio pode responder sem ler o prato. O app avisa quando isso acontece.
 - Alguns adaptadores USB bloqueiam o SMART. Nesse caso, o app não diz que o disco está bom.
 
 ## Baixar
 
-Pegue o `PoolDiskAudit-x.y.z.zip` em [Releases](https://github.com/PoolTroniCs/PoolDisk-Audit/releases), extraia numa pasta e abra o `PoolDiskAudit.exe`. Precisa do [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0). Como o app não tem assinatura digital paga, o Windows pode mostrar o aviso de editor desconhecido.
+Em [Releases](https://github.com/PoolTroniCs/PoolDisk-Audit/releases) tem duas formas, com o mesmo app e a mesma atualização com um clique:
+
+- **Instalador** (`PoolDiskAudit-x.y.z-Instalador.exe`): instala no PC, com atalho no Menu Iniciar. Pra remover, use Aplicativos Instalados do Windows. O histórico não é apagado.
+- **Sem instalar** (`PoolDiskAudit-x.y.z.zip`): extraia numa pasta e abra o `PoolDiskAudit.exe`.
+
+Precisa do [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0). Como o app não tem assinatura digital paga, o Windows pode mostrar o aviso de editor desconhecido.
 
 ## Compilar
 

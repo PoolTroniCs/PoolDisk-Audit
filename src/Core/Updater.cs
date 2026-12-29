@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.Win32;
 
 namespace PoolDiskAudit.Core;
 
@@ -116,6 +117,22 @@ public sealed class Updater(string api = Updater.Api, string downloads = Updater
         }
         catch { Undo(); throw; }
         return Undo;
+    }
+
+    /// <summary>Se o app veio pelo instalador, acerta a versão que aparece em Aplicativos Instalados.</summary>
+    public static void TellWindows(string app, string version)
+    {
+        try
+        {
+            using var hive = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+            const string path = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PoolDiskAudit";
+            using (var now = hive.OpenSubKey(path))
+                if (now?.GetValue("InstallLocation") is not string where || !Path.TrimEndingDirectorySeparator(app).Equals(where, StringComparison.OrdinalIgnoreCase)
+                    || now.GetValue("DisplayVersion") as string == version) return;
+            using var key = hive.OpenSubKey(path, true);
+            key?.SetValue("DisplayVersion", version);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
     }
 
     /// <summary>Apaga as sobras. Se algo ainda estiver em uso, fica pra próxima abertura.</summary>

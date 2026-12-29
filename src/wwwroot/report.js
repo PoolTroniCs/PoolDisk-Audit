@@ -10,13 +10,13 @@ host.addEventListener('message', async e => {
   $('score').textContent = v.score ?? '–'; $('lifeBox').hidden = v.lifePercent == null; $('life').textContent = v.lifePercent + '%';
   $('metrics').append(...metricItems(r)); $('reasons').append(...reasonItems(v.reasons)); $('speed').append(...speedItems(r));
   $('heatBox').hidden = !r.thermal; $('heatDone').append(...heatItems(r));
-  const map = r.surface?.map ?? '';
+  const map = r.fullRead?.map ?? r.surface?.map ?? '', whole = !!r.fullRead;
   $('mapBox').hidden = !map;
-  if (map) $('map').append(...Array.from({ length: r.surface.planned }, (_, i) => el('i', null, { o: 'ok', l: 'slow', x: 'fail' }[map[i]] ?? '')));
+  if (map) $('map').append(...Array.from({ length: whole ? map.length : r.surface.planned }, (_, i) => el('i', null, { o: 'ok', l: 'slow', x: 'fail', v: 'skip' }[map[i]] ?? '')));
   $('changes').append(...reasonItems(changes)); $('rows').append(...rows.slice(0, 12).map(historyRow)); $('historyBox').hidden = rows.length < 2;
   $('notes').append(...r.notes.map(n => el('li', n))); $('notesBox').hidden = !r.notes.length;
   $('attrs').append(...attrRows(r)); $('attrsBox').hidden = !r.smart;
-  $('foot').textContent = `Gerado pelo PoolDisk Audit ${version}, by PoolTroniCs. Teste de superfície por amostragem: um resultado bom não garante que o disco nunca vai falhar. Mantenha backup.`;
+  $('foot').textContent = `Gerado pelo PoolDisk Audit ${version}, by PoolTroniCs. ${whole ? 'Mapa do disco inteiro' : 'Teste de superfície por amostragem'}: um resultado bom não garante que o disco nunca vai falhar. Mantenha backup.`;
   await $('logo').decode().catch(() => {});
   await document.fonts.ready;
   host.postMessage('rendered');

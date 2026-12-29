@@ -9,10 +9,10 @@ public static class VerdictEngine
     /// <summary>Por quanto tempo um zeramento completo vale como teste da superfície.</summary>
     public const int ProofDays = 7;
 
-    /// <param name="proven">Último zeramento completo que passou, se ainda serve de prova.</param>
+    /// <param name="proven">Último teste do disco inteiro que passou, se ainda serve de prova.</param>
     /// <param name="when">Data da análise. Sem ela, vale agora.</param>
     public static Verdict Evaluate(SmartData? s, SurfaceResult? surface, DiskKind kind, CapacityResult? capacity = null, EraseResult? erase = null, ThermalResult? thermal = null,
-        DateTime? proven = null, DateTime? when = null)
+        DateTime? proven = null, DateTime? when = null, ReadResult? fullRead = null)
     {
         var reasons = new List<Reason>();
         var score = 100;
@@ -72,14 +72,24 @@ public static class VerdictEngine
         if (surface is { StoppedEarly: true, Bad: < 2 })
             Add(Level.Cuidado, 31, "Teste de superfície incompleto", "O disco respondeu devagar demais e o tempo acabou.");
 
+        if (fullRead is { Bad: > 0 })
+            Add(fullRead.Bad >= 2 ? Level.Ruim : Level.Cuidado, fullRead.Bad >= 2 ? 80 : 45, fullRead.Bad == 1 ? "1 trecho com defeito no disco inteiro" : $"{fullRead.Bad} trechos com defeito no disco inteiro",
+                $"Não consegui ler esses pedaços de 64 KB. O primeiro fica em {fullRead.BadAt[0] / 1e9:0.#} GB." + (fullRead.StoppedEarly ? " Parei antes do fim pra não forçar o disco." : ""));
+        else if (fullRead is { } f && f.Read == f.Size)
+        {
+            if (f.SkippedBytes * 10 > f.Size) Add(Level.Bom, 0, "Leitura completa sem falha, mas com áreas vazias", $"Em {100.0 * f.SkippedBytes / f.Size:0}% do disco o HD respondeu sem ler o prato. Só um zeramento completo testa essas áreas.");
+            else Add(Level.Bom, 0, "Disco inteiro lido sem defeito", "Todos os setores responderam na leitura completa.");
+        }
+        if (fullRead is { Slow: > 0 } && fullRead.Slow * 200L > fullRead.Read / RawIo.Size)
+            Add(Level.Cuidado, 31, $"{fullRead.Slow} trechos lentos na leitura completa", "Demoraram bem mais que o normal. Se outro programa estava usando o disco, repita o teste.");
         if (surface is { Instant: > 0 } && surface.Instant * 10 > surface.Tested)
         {
             var skipped = $"Em {surface.Instant} de {surface.Tested} pontos o HD respondeu sem ler o prato, porque a área está vazia.";
             var age = (when ?? DateTime.Now) - proven;
             if (age >= TimeSpan.Zero && age < TimeSpan.FromDays(ProofDays))
-                Add(Level.Bom, 0, "Superfície já provada no zeramento completo", $"{skipped} Não descontei nada, porque o completo de {proven:dd/MM/yyyy HH:mm} gravou o disco inteiro sem erro. Vale até {proven!.Value.AddDays(ProofDays):dd/MM/yyyy HH:mm}.");
+                Add(Level.Bom, 0, "Superfície já provada num teste completo", $"{skipped} Não descontei nada, porque o teste do disco inteiro de {proven:dd/MM/yyyy HH:mm} passou sem erro. Vale até {proven!.Value.AddDays(ProofDays):dd/MM/yyyy HH:mm}.");
             else if (age >= TimeSpan.Zero)
-                Add(Level.Bom, 5, "Teste completo já ficou velho", $"{skipped} O último zeramento completo foi em {proven:dd/MM/yyyy}, há {(int)age.Value.TotalDays} dias. Pra recuperar os 5 pontos, faça outro completo.");
+                Add(Level.Bom, 5, "Teste completo já ficou velho", $"{skipped} O último teste do disco inteiro foi em {proven:dd/MM/yyyy}, há {(int)age.Value.TotalDays} dias. Pra recuperar os 5 pontos, faça outro completo.");
             else
                 Add(Level.Bom, 5, "Superfície testada só em parte", $"{skipped} Pra testar de verdade, faça um zeramento completo.");
         }

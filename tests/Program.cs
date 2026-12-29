@@ -155,6 +155,24 @@ if (Array.IndexOf(args, "--vhd") is >= 0 and var at)
         for (var i = 0; i < all; i++) { RandomAccess.Read(raw, piece, (long)i << 23); if (piece.AsSpan().ContainsAnyExcept((byte)0)) dirty++; }
         return 100.0 * dirty / all;
     }
+    if (args[at + 2] == "preparar")
+    {
+        async Task<string> Prep(string fs, bool mbr, string name) { try { return await Preparer.RunAsync(DiskDetector.Virtual(vhd.Number), fs, mbr, name); } catch (AppException e) { return e.Message; } }
+        var secret = $@"{vhd.Letters[0]}:\segredo.txt";
+        Check("VHD: preparar recusa disco com partição", (await Prep("NTFS", false, "X")).Contains("já tem partição") && File.Exists(secret));
+        var whole2 = ReadTester.RunOnDisk(vhd, _ => { }, (_, _) => { }, default);
+        Check($"VHD: leitura completa passou a {whole2.Mbps:0} MB/s e não mexeu nos arquivos", whole2 is { Bad: 0, StoppedEarly: false } && whole2.Read == vhd.Size && File.Exists(secret));
+        foreach (var (fs, mbr, name, want) in new[] { ("NTFS", false, "PS4 do João $(calc)", "PS4 do João $(calc)"), ("exFAT", true, "Disco do Pool grande", "Disco do Po") })
+        {
+            Eraser.RunOnDisk(DiskDetector.Virtual(vhd.Number), true, false, _ => { }, default, EraseMode.Rapido);
+            var clock = System.Diagnostics.Stopwatch.StartNew(); var got = await Prep(fs, mbr, name);
+            if (got.Length != 1) { Check($"VHD: preparar {fs}: {got}", false); continue; }
+            var drive = new DriveInfo(got); var file = $@"{got}:\teste.txt"; File.WriteAllText(file, "ok");
+            Check($"VHD: preparou {drive.DriveFormat} \"{drive.VolumeLabel}\" em {clock.Elapsed.TotalSeconds:0.#} s, {drive.TotalSize >> 20} MB, e gravou um arquivo",
+                drive.DriveFormat == fs && drive.VolumeLabel == want && drive.TotalSize > vhd.Size * .95 && File.ReadAllText(file) == "ok" && DiskDetector.Virtual(vhd.Number).Letters is [var l] && l == got);
+        }
+        return failed;
+    }
     if (args[at + 2] == "parar")
     {
         var busy = false;
@@ -231,6 +249,43 @@ Check("Apelido: arquivo danificado é guardado, não apagado", broken2.All().Cou
 string Ident(string protocol, string serial) => $$"""{"device":{"protocol":"{{protocol}}"},"model_name":"WD 10","serial_number":"{{serial}}"}""";
 Check("Apelido: não confia no serial do adaptador USB", SmartReader.ParseIdentity(Ident("SCSI", "123")) is null && SmartReader.ParseIdentity(Ident("ATA", "")) is null && SmartReader.ParseIdentity("x") is null);
 Check("Apelido: mesma chave da análise", SmartReader.ParseIdentity(Ident("ATA", "S-1")) == HistoryStore.KeyOf(new Report { Disk = r1.Disk, Verdict = r1.Verdict, Smart = new() { Model = "WD 10", Serial = "S-1" } }));
+
+// Teste completo de leitura
+{
+    const long gb = 100L * (4 << 20); // 100 blocos
+    ReadResult Full(Func<long, int, (int, double)> read, DiskKind kind = DiskKind.Hdd, List<string>? cells = null, CancellationToken stop = default, HeatPause? cool = null, long size = gb + 512) =>
+        ReadTester.Run(size, kind, read, _ => { }, (i, s) => cells?.Add($"{i}{s}"), stop, cool);
+    var asked = 0L; var good = Full((_, n) => { asked += n; return (0, 25); });
+    Check("Leitura: passa por todos os bytes, até o último setor", good is { Clean: true, Bad: 0, StoppedEarly: false } && good.Read == gb + 512 && asked == gb + 512);
+    var bads = new List<string>(); long hole = 50L * (4 << 20) + 3 * 65536;
+    var one = Full((at, n) => at <= hole && at + n > hole ? (23, 900) : (0, 25), cells: bads);
+    Check("Leitura: acha o pedaço exato do defeito e marca no mapa", one is { Bad: 1, Clean: false } && one.BadAt[0] == hole && one.Map.Count(c => c == 'x') == 1 && bads.Count(c => c.EndsWith("bad")) == 1);
+    var dead = 0; var gone = Full((_, _) => { dead++; return (1117, 900); });
+    Check("Leitura: disco morto para cedo pra não forçar", gone is { StoppedEarly: true, Bad: 64 } && dead == 65);
+    Check("Leitura: falha que passa na segunda vez é lentidão, não defeito", Full((_, n) => n > 65536 ? (121, 900) : (0, 1)) is { Bad: 0, Slow: 100 });
+    var blank = Full((at, _) => (0, at < gb / 2 ? 25 : 2));
+    Check("Leitura: área vazia do HD não conta como testada", blank is { Clean: false, Bad: 0 } && blank.SkippedBytes > gb * .45 && Full((_, _) => (0, 2), DiskKind.Ssd).Clean);
+    using var halt2 = new CancellationTokenSource(); var step2 = 0;
+    Check("Leitura: parar funciona", Full((_, _) => { if (++step2 == 10) halt2.Cancel(); return (0, 25); }, stop: halt2.Token) is { Stopped: true, Clean: false } && step2 == 10);
+    var lost = false; try { Full((_, _) => (1167, 1)); } catch (AppException) { lost = true; } Check("Leitura: desconectar não vira defeito", lost);
+    Verdict With(ReadResult f, SurfaceResult? s = null) => VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), s ?? ok, DiskKind.Hdd, fullRead: f);
+    Check("Leitura: 1 defeito é cuidado, 2 é ruim, limpo não tira ponto", With(one).Level == Level.Cuidado && With(gone).Level == Level.Ruim && With(good).Score == 100);
+    var read1 = Rep("0", 1); read1.FullRead = good; good.Size = good.Read = read1.Disk.Size;
+    Check("Leitura: disco inteiro lido vale como prova por 7 dias", HistoryStore.Proven([read1], Wiped(2, true)) == read1.When);
+}
+
+// Preparar disco
+{
+    bool No(Action a) { try { a(); return false; } catch (AppException) { return true; } }
+    var free = new DiskInfo("x", 9, "T", "S", 1L << 40, "SATA", DiskKind.Hdd, false, []);
+    Preparer.Check(free, "NTFS", false);
+    Check("Preparar: recusa Windows, disco com partição, formato estranho e MBR acima de 2 TB", No(() => Preparer.Check(free with { IsSystem = true }, "NTFS", false)) && No(() => Preparer.Check(free with { Letters = ["E"] }, "NTFS", false))
+        && No(() => Preparer.Check(free, "FAT", false)) && No(() => Preparer.Check(free with { Size = 3L << 40 }, "NTFS", true)));
+    var raw = new byte[64 << 20]; bool IsZero(long at, int n) => !raw.AsSpan((int)at, n).ContainsAnyExcept((byte)0);
+    Preparer.RequireEmpty(raw.Length, IsZero); raw[^1] = 1; var tail = No(() => Preparer.RequireEmpty(raw.Length, IsZero)); raw[^1] = 0; raw[600] = 1;
+    Check("Preparar: recusa disco que parece vazio mas tem dado nas pontas", tail && No(() => Preparer.RequireEmpty(raw.Length, IsZero)));
+    Check("Preparar: nome sai limpo e no tamanho certo", Preparer.Label(" Jogos: do \"João\" ", "NTFS") == "Jogos do João" && Preparer.Label("PS4 do João Pedro", "exFAT") == "PS4 do João" && Preparer.Label(null, "NTFS") == "");
+}
 
 // Atualização
 string Rel(string tag, string? digest = null, string? url = null, string? file = null) => $$"""{"tag_name":"{{tag}}","body":"novidade","assets":[{"name":"{{file ?? $"PoolDiskAudit-{tag.TrimStart('v')}.zip"}}","size":10,"digest":"{{digest ?? "sha256:" + new string('a', 64)}}","browser_download_url":"{{url ?? Updater.Downloads + "v/x.zip"}}"}]}""";

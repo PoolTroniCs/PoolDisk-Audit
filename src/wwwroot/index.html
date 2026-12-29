@@ -40,9 +40,11 @@
     <div class="tools" id="tools">
       <button id="pdf" class="ghost">Salvar PDF</button>
       <button id="label" class="ghost">Etiqueta</button>
+      <button id="read" class="ghost">Teste completo</button>
       <button id="write" class="ghost">Testar gravação</button>
       <button id="capacity" class="ghost">É falso?</button>
       <button id="erase" class="ghost danger">Zerar disco</button>
+      <button id="prepare" class="ghost">Preparar disco</button>
       <button id="wrong" class="ghost">Veredito errado</button>
     </div>
     <section class="stage">
@@ -63,7 +65,7 @@
           <div id="lifeBox"><b id="life"></b><span>vida restante</span></div>
         </div>
         <p id="lifeText"></p>
-        <p class="legend"><i class="ok"></i>bom <i class="slow"></i>lento <i class="bad"></i>falhou</p>
+        <p class="legend"><i class="ok"></i>bom <i class="slow"></i>lento <i class="bad"></i>falhou <i class="skip"></i>vazio</p>
       </div>
     </section>
 
@@ -91,7 +93,7 @@
 <dialog id="eraseBox" class="danger" aria-labelledby="eraseTitle">
   <h3 id="eraseTitle">Apagar este disco?</h3>
   <dl id="eraseDisk"></dl>
-  <fieldset id="eraseModes"><legend>Como apagar</legend>
+  <fieldset id="eraseModes" class="options"><legend>Como apagar</legend>
     <label id="modeResume"><input type="radio" name="eraseMode" value="continuar"><span><b id="resumeTitle"></b><small id="resumeText"></small></span></label>
     <label><input type="radio" name="eraseMode" value="completo"><span><b>Completo</b><small>Em 2 estágios: 1) o rápido, que some com as partições; 2) zeros no disco inteiro. Leva horas em disco grande, e dá pra parar e continuar depois.</small></span></label>
     <label><input type="radio" name="eraseMode" value="rapido"><span><b>Rápido</b><small>Leva segundos. Some com as partições, mas em HD quase todos os dados continuam lá e podem ser recuperados. Pra PS4 e PS5, use o completo.</small></span></label>
@@ -117,6 +119,28 @@
   <pre id="preview" tabindex="0"></pre>
   <p id="feedbackNote" class="warn" hidden></p>
   <div class="actions"><button id="feedbackNo" class="ghost">Cancelar</button><button id="feedbackCopy" class="ghost">Copiar texto</button><button id="feedbackYes" class="primary">Abrir no GitHub</button></div>
+</dialog>
+<dialog id="readBox" aria-labelledby="readTitle">
+  <h3 id="readTitle">Teste completo de leitura</h3>
+  <p id="readDisk"></p>
+  <p>Lê o disco do começo ao fim e mostra no mapa onde tem defeito. <b>Não apaga nem grava nada.</b></p>
+  <p id="readBad" class="warn">Esse disco está em vermelho. Ler tudo força ele: copie antes o que for importante.</p>
+  <ul class="plain"><li id="readTime"></li><li>Dá pra parar quando quiser, mas ele não continua de onde parou.</li></ul>
+  <div class="actions"><button id="readNo" class="ghost">Cancelar</button><button id="readYes" class="primary">Começar</button></div>
+</dialog>
+<dialog id="prepareBox" aria-labelledby="prepareTitle">
+  <h3 id="prepareTitle">Preparar disco pra uso</h3>
+  <p id="prepareDisk"></p>
+  <p id="prepareResume" class="warn">Tem um zeramento parado nesse disco. Se preparar agora, não dá mais pra continuar, e o que não foi zerado pode ser recuperado.</p>
+  <fieldset class="options"><legend>Formato</legend>
+    <label><input type="radio" name="prepareSystem" value="NTFS" checked><span><b>NTFS</b><small>Pra usar só no Windows. É a melhor escolha no PC.</small></span></label>
+    <label><input type="radio" name="prepareSystem" value="exFAT"><span><b>exFAT</b><small>Pra levar entre Windows, Mac e TV. Pra jogos de PS4 e PS5, deixe o próprio console formatar.</small></span></label>
+  </fieldset>
+  <label for="prepareName">Nome que aparece no Explorador</label>
+  <input id="prepareName" type="text" maxlength="32" autocomplete="off" spellcheck="false">
+  <label id="prepareMbrBox"><input type="checkbox" id="prepareMbr"> Usar MBR: só pra aparelho antigo que não reconhece o disco</label>
+  <p>Leva poucos segundos. Só funciona em disco limpo, sem partição: se não estiver, eu aviso e não mexo em nada.</p>
+  <div class="actions"><button id="prepareNo" class="ghost">Cancelar</button><button id="prepareYes" class="primary">Preparar</button></div>
 </dialog>
 <dialog id="nickBox" aria-labelledby="nickTitle">
   <h3 id="nickTitle">Apelido do disco</h3>
