@@ -122,22 +122,39 @@ Check("Zerar: bloqueia o disco do Windows e o do app", DiskDetector.List().Where
 Check("Zerar: falha vira vermelho", VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd, null, new EraseResult { WriteErrors = 2 }).Level == Level.Ruim);
 Check("HD que responde sem ler é avisado", VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), new() { Tested = 400, Instant = 300 }, DiskKind.Hdd).Reasons.Any(r => r.Title.Contains("só em parte")));
 
-// Teste de verdade, só em disco virtual: --vhd <número>
+// Teste de verdade, só em disco virtual cheio de dados: --vhd <número> parar|rapido
 if (Array.IndexOf(args, "--vhd") is >= 0 and var at)
 {
     var vhd = DiskDetector.Virtual(int.Parse(args[at + 1])); // recusa qualquer disco que não seja virtual
     Console.WriteLine($"VHD {vhd.Number}: {vhd.Size >> 20} MB, letras {string.Join(",", vhd.Letters)}");
-    var busy = false;
-    using (File.Create($@"{vhd.Letters[0]}:\aberto.txt"))
-        try { Eraser.RunOnDisk(vhd, "APAGAR", true, _ => { }, default); } catch (AppException e) { busy = e.Message.Contains("programa usando"); }
-    Check("VHD: recusa com arquivo aberto, sem apagar nada", busy && File.Exists($@"{vhd.Letters[0]}:\segredo.txt"));
-    var fast = Eraser.RunOnDisk(vhd, "APAGAR", false, _ => { }, default, EraseMode.Rapido);
-    Check($"VHD: rápido passou, {fast.ZeroPercent:0.#}% da amostra zerada", fast is { Passed: true, Quick: true });
-    using var halt = new CancellationTokenSource(); EraseState? mark = null;
-    var cut = Eraser.RunOnDisk(vhd, "APAGAR", true, l => { if (l.Pct > 15) halt.Cancel(); }, halt.Token, EraseMode.Completo, null, s => mark = s);
-    Check($"VHD: parou em {mark?.Pct:0.#}%", cut.Stopped && mark is not null);
-    var r = Eraser.RunOnDisk(vhd, "APAGAR", true, _ => { }, default, EraseMode.Continuar, mark);
-    Check($"VHD: continuou, zerou e conferiu ({r.WriteMbps:0} MB/s)", r is { Passed: true } && r.Erased == vhd.Size);
+    double Dirty() // quanto do disco ainda tem dado, lendo direto
+    {
+        using var raw = File.OpenHandle($@"\\.\PhysicalDrive{vhd.Number}", FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        var piece = new byte[1 << 20]; var dirty = 0; var all = (int)(vhd.Size >> 20) / 8;
+        for (var i = 0; i < all; i++) { RandomAccess.Read(raw, piece, (long)i << 23); if (piece.AsSpan().ContainsAnyExcept((byte)0)) dirty++; }
+        return 100.0 * dirty / all;
+    }
+    if (args[at + 2] == "parar")
+    {
+        var busy = false;
+        using (File.Create($@"{vhd.Letters[0]}:\aberto.txt"))
+            try { Eraser.RunOnDisk(vhd, "APAGAR", true, _ => { }, default); } catch (AppException e) { busy = e.Message.Contains("programa usando"); }
+        Check("VHD: recusa com arquivo aberto, sem apagar nada", busy && File.Exists($@"{vhd.Letters[0]}:\segredo.txt"));
+        var full = Dirty();
+        using var halt = new CancellationTokenSource(); EraseState? mark = null;
+        var cut = Eraser.RunOnDisk(vhd, "APAGAR", true, _ => halt.Cancel(), halt.Token, EraseMode.Completo, null, s => mark = s);
+        var left = Dirty();
+        Check($"VHD: parou em {mark?.Pct:0.#}%, com dado antes em {full:0}% e depois em {left:0}% do disco", cut.Stopped && mark is { Checking: false, Pct: > 0 and < 50 } && full > 70 && left > 10 && left < full);
+        var r = Eraser.RunOnDisk(vhd, "APAGAR", true, _ => { }, default, EraseMode.Continuar, mark);
+        Check($"VHD: continuou, zerou e conferiu, sobrou {Dirty():0.#}%", r is { Passed: true } && r.Erased == vhd.Size && Dirty() == 0);
+    }
+    else
+    {
+        var full = Dirty();
+        var fast = Eraser.RunOnDisk(vhd, "APAGAR", false, _ => { }, default, EraseMode.Rapido);
+        var left = 100 - Dirty();
+        Check($"VHD: rápido passou, tinha dado em {full:0}%, app diz {fast.ZeroPercent:0.#}% zerado e a leitura direta {left:0.#}%", fast is { Passed: true, Quick: true } && full > 70 && Math.Abs(fast.ZeroPercent!.Value - left) < 12);
+    }
     Check("VHD: partição e letra sumiram", DiskDetector.Virtual(vhd.Number).Letters.Length == 0);
 }
 
