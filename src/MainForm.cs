@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text.Json;
@@ -28,8 +30,19 @@ internal sealed class MainForm : Form
     private CoreWebView2Environment? _env;
     private string? _lastPdf, _lastError;
 
-    public MainForm()
+    private static readonly Updater Updates =
+#if DEBUG
+        Environment.GetEnvironmentVariable("POOLDISK_ATUALIZA") is { Length: > 0 } fake ? new(fake + "latest", fake) :
+#endif
+        new();
+    private readonly (string Signal, int OldPid)? _updated;
+    private readonly bool _wentBack;
+    private NewVersion? _next;
+    private volatile bool _updating;
+
+    public MainForm((string, int)? updated = null, bool wentBack = false)
     {
+        (_updated, _wentBack) = (updated, wentBack);
         Text = "PoolDisk Audit";
         BackColor = Color.FromArgb(8, 10, 18);
         ClientSize = new Size(1280, 820);
@@ -99,7 +112,12 @@ internal sealed class MainForm : Form
                 using (var user = WindowsIdentity.GetCurrent())
                     Send(new { type = "hello", version = Application.ProductVersion, sound = !File.Exists(MuteFile), admin = new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator) });
                 await SendDisksAsync();
+                _ = Task.Run(FinishUpdate);
+                if (_wentBack) Send(new { type = "update", state = "error", message = "A versão nova não abriu direito, então voltei pra que estava funcionando." });
+                await CheckUpdateAsync(false);
                 break;
+            case "checkUpdate": await CheckUpdateAsync(true); break;
+            case "update": await UpdateAsync(); break;
             case "refresh": await SendDisksAsync(); break;
             case "cancel" when id is not null: if (_running.TryGetValue(id, out var c)) c.Cancel(); break;
             case "analyze" when id is not null:
@@ -202,6 +220,81 @@ internal sealed class MainForm : Form
         }
     }
 
+    private async Task CheckUpdateAsync(bool asked)
+    {
+        try
+        {
+            _next = await Updates.CheckAsync(Version.Parse(Application.ProductVersion));
+            if (_next is not null) Send(new { type = "update", state = "available", version = _next.Version.ToString(), _next.Notes, _next.Size, asked });
+            else if (asked) Send(new { type = "update", state = "none" });
+        }
+        catch (Exception) { if (asked) Send(new { type = "update", state = "error", message = "Não consegui consultar o GitHub. Veja a internet e tente de novo." }); } // sozinho, falha calado
+    }
+
+    /// <summary>Baixa, confere, troca e abre a versão nova. Se ela não der sinal de vida, devolve a antiga.</summary>
+    private async Task UpdateAsync()
+    {
+        if (_next is not { } next || _updating) return;
+        _updating = true; // a partir daqui nenhum trabalho começa
+        var app = AppContext.BaseDirectory;
+        try
+        {
+            if (!_running.IsEmpty) throw new AppException("Tem um disco trabalhando. Espere terminar pra atualizar.");
+            var last = -1;
+            var fresh = await Task.Run(() => Updater.DownloadAsync(next, app, pct => { if ((int)pct != last) Send(new { type = "update", state = "progress", pct = last = (int)pct }); }));
+            Send(new { type = "update", state = "opening" });
+            var undo = await Task.Run(() => Updater.Swap(app, fresh));
+            if (await OpensAsync(Path.Combine(app, Updater.Exe))) { Close(); return; }
+            await Task.Run(undo);
+            Process.Start(new ProcessStartInfo(Path.Combine(app, Updater.Exe), "--voltou"));
+            Close();
+        }
+        catch (Exception e)
+        {
+            _updating = false;
+            if (e is not AppException) _lastError = e.ToString();
+            Send(new { type = "update", state = "error", message = e switch
+            {
+                AppException => e.Message,
+                HttpRequestException or OperationCanceledException => "O download falhou. Nada foi trocado, tente de novo.",
+                _ => "Não consegui atualizar, e a versão atual continua valendo: " + e.Message
+            } });
+        }
+    }
+
+    /// <summary>Abre a versão nova e espera a tela dela carregar.</summary>
+    private static async Task<bool> OpensAsync(string exe)
+    {
+        var name = "PoolDiskAudit." + Guid.NewGuid().ToString("N");
+        using var signal = new EventWaitHandle(false, EventResetMode.ManualReset, name);
+        Program.ReleaseSingle();
+        Process? started = null;
+        try
+        {
+            started = Process.Start(new ProcessStartInfo(exe, $"--atualizado {name} {Environment.ProcessId}"));
+            if (started is null) return false;
+            for (var i = 0; i < 200; i++)
+            {
+                if (await Task.Run(() => signal.WaitOne(200))) return true;
+                if (started.HasExited) return false;
+            }
+        }
+        catch (Win32Exception) { return false; }
+        try { started.Kill(true); await started.WaitForExitAsync(); } catch (Exception e) when (e is InvalidOperationException or Win32Exception) { }
+        return false;
+    }
+
+    /// <summary>Avisa a versão antiga que deu certo, espera ela sair e apaga as sobras.</summary>
+    private void FinishUpdate()
+    {
+        if (_updated is { } from)
+        {
+            if (EventWaitHandle.TryOpenExisting(from.Signal, out var signal)) using (signal) signal.Set();
+            try { using var old = Process.GetProcessById(from.OldPid); old.WaitForExit(20000); } catch (ArgumentException) { } // já saiu
+        }
+        if (!_updating) Updater.Clean(AppContext.BaseDirectory);
+    }
+
     /// <summary>Diz pra tela se tem um zeramento parado nesse disco.</summary>
     private void SendResume(string id, Report report)
     {
@@ -283,6 +376,12 @@ internal sealed class MainForm : Form
     {
         using var source = new CancellationTokenSource();
         if (!_running.TryAdd(id, source)) return;
+        if (_updating)
+        {
+            _running.TryRemove(id, out _);
+            Send(new { type = "error", id, message = "O app está se atualizando. Espere ele abrir de novo." });
+            return;
+        }
         _ = SetThreadExecutionState(0x80000001); // não deixa o PC dormir no meio do teste
         try { await Task.Run(() => work(source.Token)); }
         catch (OperationCanceledException) { Send(new { type = "canceled", id }); }

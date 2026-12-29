@@ -13,7 +13,8 @@
     <img src="logo.svg" alt="" width="52" height="52">
     <div><h1>PoolDisk Audit</h1><span id="version"></span><small>By PoolTroniCs</small></div>
   </header>
-  <div class="rail-head"><h2>Discos</h2><button id="refresh" class="link">Atualizar</button></div>
+  <button id="update" class="link">Procurar versão nova</button>
+  <div class="rail-head"><h2>Discos</h2><button id="refresh" class="link">Recarregar</button></div>
   <nav id="disks" aria-label="Discos conectados"></nav>
   <button id="all" class="ghost">Analisar todos</button>
   <button id="history" class="ghost">Histórico</button>
@@ -115,6 +116,13 @@
   <pre id="preview" tabindex="0"></pre>
   <p id="feedbackNote" class="warn" hidden></p>
   <div class="actions"><button id="feedbackNo" class="ghost">Cancelar</button><button id="feedbackCopy" class="ghost">Copiar texto</button><button id="feedbackYes" class="primary">Abrir no GitHub</button></div>
+</dialog>
+<dialog id="updateBox" aria-labelledby="updateTitle">
+  <h3 id="updateTitle"></h3>
+  <p id="updateText" role="status"></p>
+  <pre id="updateNotes" tabindex="0"></pre>
+  <div id="updateBar" class="bar"><i></i></div>
+  <div class="actions"><button id="updateNo" class="ghost">Agora não</button><button id="updateYes" class="primary">Atualizar</button></div>
 </dialog>
 <script src="common.js"></script>
 <script src="app.js"></script>

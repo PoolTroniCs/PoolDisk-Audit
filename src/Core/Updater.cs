@@ -1,0 +1,127 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace PoolDiskAudit.Core;
+
+public sealed record NewVersion(Version Version, string Notes, string Url, long Size, string Sha256);
+
+/// <summary>
+/// Procura, baixa e troca a versão do app. Só aceita o pacote do próprio projeto no GitHub e só troca os arquivos
+/// se o SHA-256 informado pelo GitHub bater com o que foi baixado.
+/// </summary>
+public sealed class Updater(string api = Updater.Api, string downloads = Updater.Downloads)
+{
+    public const string Api = "https://api.github.com/repos/PoolTroniCs/PoolDisk-Audit/releases/latest";
+    public const string Downloads = "https://github.com/PoolTroniCs/PoolDisk-Audit/releases/download/";
+    public const string Exe = "PoolDiskAudit.exe", WorkFolder = "_atualizacao";
+    private const long MaxSize = 200L << 20;
+
+    // Só o nome do app vai na consulta: nada do PC nem dos discos.
+    private static readonly HttpClient Web = new() { Timeout = Timeout.InfiniteTimeSpan, DefaultRequestHeaders = { { "User-Agent", "PoolDiskAudit" } } };
+
+    /// <summary>Devolve null se já está na versão mais nova ou se ainda não tem nenhuma publicada.</summary>
+    public async Task<NewVersion?> CheckAsync(Version current)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var answer = await Web.GetAsync(api, limit.Token);
+        if (answer.StatusCode == HttpStatusCode.NotFound) return null;
+        answer.EnsureSuccessStatusCode();
+        return Parse(await answer.Content.ReadAsStringAsync(limit.Token), current, downloads);
+    }
+
+    public static NewVersion? Parse(string json, Version current, string downloads = Downloads)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        if (!Version.TryParse(root.GetProperty("tag_name").GetString()?.TrimStart('v'), out var version) || version <= current) return null;
+        foreach (var file in root.GetProperty("assets").EnumerateArray())
+        {
+            if (file.GetProperty("name").GetString() != $"PoolDiskAudit-{version}.zip") continue;
+            var (url, size) = (file.GetProperty("browser_download_url").GetString() ?? "", file.GetProperty("size").GetInt64());
+            var digest = file.TryGetProperty("digest", out var d) ? d.GetString() : null;
+            if (!url.StartsWith(downloads, StringComparison.Ordinal) || size is <= 0 or > MaxSize || digest is not { Length: 71 } || !digest.StartsWith("sha256:")) return null;
+            var notes = root.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "";
+            return new(version, notes.Length > 3000 ? notes[..3000] + "…" : notes, url, size, digest[7..]);
+        }
+        return null;
+    }
+
+    /// <summary>Baixa, confere e abre o pacote numa pasta ao lado. Não mexe em nada do app atual.</summary>
+    public static async Task<string> DownloadAsync(NewVersion next, string app, Action<double> progress)
+    {
+        var work = Path.Combine(app, WorkFolder);
+        if (Directory.Exists(work)) Directory.Delete(work, true);
+        Directory.CreateDirectory(work);
+        var zip = Path.Combine(work, "pacote.zip");
+        using (var idle = new CancellationTokenSource())
+        using (var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
+        {
+            idle.CancelAfter(TimeSpan.FromSeconds(30));
+            using var answer = await Web.GetAsync(next.Url, HttpCompletionOption.ResponseHeadersRead, idle.Token);
+            answer.EnsureSuccessStatusCode();
+            await using var from = await answer.Content.ReadAsStreamAsync(idle.Token);
+            await using (var to = File.Create(zip))
+            {
+                var buffer = new byte[1 << 16]; long done = 0; int n;
+                while ((n = await from.ReadAsync(buffer, idle.Token)) > 0)
+                {
+                    idle.CancelAfter(TimeSpan.FromSeconds(30)); // só desiste se a internet parar
+                    done += n;
+                    if (done > next.Size) break;
+                    hash.AppendData(buffer, 0, n);
+                    await to.WriteAsync(buffer.AsMemory(0, n), idle.Token);
+                    progress(100.0 * done / next.Size);
+                }
+                if (done != next.Size) throw new AppException("O download veio incompleto. Nada foi trocado, tente de novo.");
+            }
+            if (!Convert.ToHexString(hash.GetHashAndReset()).Equals(next.Sha256, StringComparison.OrdinalIgnoreCase))
+                throw new AppException("O arquivo baixado não confere com o do GitHub. Nada foi trocado.");
+        }
+        var fresh = Path.Combine(work, "novo");
+        ZipFile.ExtractToDirectory(zip, fresh); // recusa sozinho arquivo que tente sair da pasta
+        var exe = Path.Combine(fresh, Exe);
+        if (!File.Exists(exe) || !Version.TryParse(FileVersionInfo.GetVersionInfo(exe).ProductVersion, out var inside) || inside != next.Version)
+            throw new AppException("O pacote não tem a versão prometida. Nada foi trocado.");
+        return fresh;
+    }
+
+    /// <summary>
+    /// Troca os arquivos e devolve como desfazer. O Windows deixa renomear arquivo em uso, então o app pode estar aberto.
+    /// Se um arquivo falhar, tudo volta como estava.
+    /// </summary>
+    public static Action Swap(string app, string fresh)
+    {
+        var old = Path.Combine(app, WorkFolder, "velho");
+        var moves = new Stack<(string From, string To)>();
+        void Move(string from, string to)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+            for (var tries = 0; ; tries++)
+                try { File.Move(from, to); break; }
+                catch (IOException) when (tries < 10) { Thread.Sleep(100); } // antivírus costuma segurar o arquivo por um instante
+            moves.Push((from, to));
+        }
+        void Undo() { while (moves.TryPop(out var m)) File.Move(m.To, m.From, true); }
+        try
+        {
+            foreach (var file in Directory.GetFiles(fresh, "*", SearchOption.AllDirectories))
+            {
+                var name = Path.GetRelativePath(fresh, file); var target = Path.Combine(app, name);
+                if (File.Exists(target)) Move(target, Path.Combine(old, name));
+                Move(file, target);
+            }
+        }
+        catch { Undo(); throw; }
+        return Undo;
+    }
+
+    /// <summary>Apaga as sobras. Se algo ainda estiver em uso, fica pra próxima abertura.</summary>
+    public static void Clean(string app)
+    {
+        try { if (Directory.Exists(Path.Combine(app, WorkFolder))) Directory.Delete(Path.Combine(app, WorkFolder), true); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+}

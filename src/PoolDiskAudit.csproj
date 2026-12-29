@@ -11,7 +11,10 @@
     <RootNamespace>PoolDiskAudit</RootNamespace>
     <Product>PoolDisk Audit</Product>
     <Company>PoolTroniCs</Company>
-    <Version>0.6.3</Version>
+    <Version>0.7.0</Version>
+    <!-- Sem isso, o app compilado leva dentro o caminho da pasta de quem compilou. -->
+    <PathMap>$(MSBuildProjectDirectory)=/src</PathMap>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <SatelliteResourceLanguages>pt-BR</SatelliteResourceLanguages>

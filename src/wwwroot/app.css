@@ -163,3 +163,10 @@ pre{max-height:210px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;b
 #sureInfo{color:var(--dim);overflow-wrap:anywhere}
 #sureYes{font-variant-numeric:tabular-nums}
 @keyframes sure{from{opacity:1}to{opacity:.35}}
+
+/* Atualização */
+#update{align-self:flex-start;margin:-14px 0 0;text-align:left}
+#update.new{align-self:stretch;margin:0;text-align:center;padding:9px 12px;border:1px solid var(--cyan);background:#19e3ff18;font-size:14px;font-weight:600}
+#updateNotes{margin-top:10px}
+#updateBar{height:8px;margin-top:14px;border-radius:4px;background:var(--line);overflow:hidden}
+#updateBar i{display:block;height:100%;background:linear-gradient(90deg,var(--cyan),var(--violet));transform-origin:left;transition:transform .2s}

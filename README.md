@@ -27,6 +27,7 @@ By **PoolTroniCs**
 - Mostra velocidade e temperatura ao vivo nos trabalhos longos, com gráfico e alerta quando o disco esquenta demais. A temperatura também conta na nota.
 - Lembra do último zeramento completo: por 7 dias ele vale como teste da superfície, mesmo que o HD responda áreas vazias sem ler o prato.
 - Avisa com som quando a análise termina.
+- Avisa quando sai versão nova e atualiza com um clique. Confere o arquivo antes de trocar e volta pra versão anterior se a nova não abrir.
 
 ## Relatar um erro ou um veredito errado
 
@@ -36,6 +37,8 @@ Use **Relatar problema** ou **Veredito errado** no app. Ele mostra todo o texto 
 
 A análise só lê: ela não grava nada no disco testado. O histórico e os relatórios ficam no seu PC, em `Documentos\PoolDisk Audit`.
 
+Ao abrir, o app consulta o GitHub pra saber se tem versão nova. Nada do seu PC nem dos seus discos vai nessa consulta.
+
 ## Limites
 
 - Nenhum programa prevê com certeza quando um disco vai falhar. **Mantenha sempre um backup.**
@@ -43,6 +46,10 @@ A análise só lê: ela não grava nada no disco testado. O histórico e os rela
 - Zerar não apaga o SMART e não conserta disco ruim. Em SSD, pode não alcançar as áreas reservadas.
 - HD do tipo SMR vazio pode responder sem ler o prato. O app avisa quando isso acontece.
 - Alguns adaptadores USB bloqueiam o SMART. Nesse caso, o app não diz que o disco está bom.
+
+## Baixar
+
+Pegue o `PoolDiskAudit-x.y.z.zip` em [Releases](https://github.com/PoolTroniCs/PoolDisk-Audit/releases), extraia numa pasta e abra o `PoolDiskAudit.exe`. Precisa do [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0). Como o app não tem assinatura digital paga, o Windows pode mostrar o aviso de editor desconhecido.
 
 ## Compilar
 
@@ -62,3 +69,5 @@ A leitura do SMART usa o `smartctl` 7.5, do projeto [smartmontools](https://www.
 - Licença: [smartmontools-COPYING.txt](src/tools/smartmontools-COPYING.txt)
 - Autores: [smartmontools-AUTHORS.txt](src/tools/smartmontools-AUTHORS.txt)
 - Código-fonte: [smartmontools 7.5](https://github.com/smartmontools/smartmontools/releases/tag/RELEASE_7_5)
+
+A tela usa o Microsoft Edge WebView2: [licença](src/tools/WebView2-LICENSE.txt).

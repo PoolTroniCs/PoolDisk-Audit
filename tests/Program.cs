@@ -203,6 +203,21 @@ if (Array.IndexOf(args, "--historico") is >= 0 and var from) // cópia do histó
     } }
 }
 
+// Atualização
+string Rel(string tag, string? digest = null, string? url = null, string? file = null) => $$"""{"tag_name":"{{tag}}","body":"novidade","assets":[{"name":"{{file ?? $"PoolDiskAudit-{tag.TrimStart('v')}.zip"}}","size":10,"digest":"{{digest ?? "sha256:" + new string('a', 64)}}","browser_download_url":"{{url ?? Updater.Downloads + "v/x.zip"}}"}]}""";
+var v070 = new Version(0, 7, 0);
+Check("Atualização: acha a mais nova, comparando número e não texto", Updater.Parse(Rel("v0.10.0"), v070) is { Notes: "novidade", Size: 10 } && Updater.Parse(Rel("v0.7.0"), v070) is null && Updater.Parse(Rel("v0.6.9"), v070) is null);
+Check("Atualização: recusa sem SHA-256, de outro endereço ou com outro nome", Updater.Parse(Rel("v0.8.0", ""), v070) is null && Updater.Parse(Rel("v0.8.0", null, "https://github.com/outro/x.zip"), v070) is null && Updater.Parse(Rel("v0.8.0", null, null, "x.zip"), v070) is null && Updater.Parse(Rel("teste"), v070) is null);
+var up = Directory.CreateTempSubdirectory("PoolDiskAtualiza-").FullName; var novo = Path.Combine(up, Updater.WorkFolder, "novo");
+void Seed() { Updater.Clean(up); Directory.CreateDirectory(Path.Combine(novo, "sub")); File.WriteAllText(Path.Combine(up, "a.txt"), "velho"); File.WriteAllText(Path.Combine(up, "b.txt"), "velho"); File.WriteAllText(Path.Combine(novo, "a.txt"), "novo"); File.WriteAllText(Path.Combine(novo, "b.txt"), "novo"); File.WriteAllText(Path.Combine(novo, "sub", "c.txt"), "novo"); }
+string Is(string f) => File.ReadAllText(Path.Combine(up, f)); Seed();
+var back2 = Updater.Swap(up, novo); var swapped = Is("a.txt") == "novo" && Is("sub/c.txt") == "novo"; back2();
+Check("Atualização: troca os arquivos e sabe desfazer", swapped && Is("a.txt") == "velho" && Is("b.txt") == "velho" && !File.Exists(Path.Combine(up, "sub", "c.txt")));
+Seed(); var failedSwap = false;
+using (File.Open(Path.Combine(up, "b.txt"), FileMode.Open, FileAccess.Read, FileShare.None)) try { Updater.Swap(up, novo); } catch (IOException) { failedSwap = true; }
+Check("Atualização: se um arquivo travar, volta tudo", failedSwap && Is("a.txt") == "velho" && Is("b.txt") == "velho");
+Directory.Delete(up, true);
+
 // Velocidade ao vivo: 100 MB/s por 60 s e depois 50 MB/s, com o mesmo tanto ainda por conferir
 Live last = null!; var meter = new Meter(l => last = l, "Zerando", 10_000_000_000, 0, 50, 10_000_000_000);
 long sent = 0; for (var sec = 1; sec <= 100; sec++) { sent += sec <= 60 ? 100_000_000 : 50_000_000; meter.Tick(sent, sec); }

@@ -9,6 +9,7 @@ const of = id => { if (!state.has(id)) state.set(id, { busy: null, pct: 0, stage
 
 function receive(m) {
   if (m.type === 'hello') { $('version').textContent = 'versão ' + m.version; admin = m.admin; $('admin').hidden = admin; setSound(m.sound); return; }
+  if (m.type === 'update') { onUpdate(m); return; }
   if (m.type === 'disks') {
     disks = m.disks;
     for (const id of state.keys()) if (!disks.some(d => d.id === id)) state.delete(id);
@@ -424,6 +425,34 @@ function startErase() {
   Object.assign(s, { busy: 'erase', heat: null, pct: 0, live: null, stage: 'Preparando o disco', message: '', cells: [], failed: false });
   updateItem(id); drawView(); post({ cmd: 'erase', id, confirmed: true, mode: eraseMode(), full: $('eraseFull').checked });
 }
+// Atualização do app
+let next = null;
+function onUpdate(m) {
+  if (m.state === 'available') {
+    next = m; $('update').textContent = `Nova versão ${m.version}: atualizar`; $('update').classList.add('new');
+    if (m.asked) showUpdate();
+  }
+  else if (m.state === 'none') updateScreen('Você já está na versão mais nova');
+  else if (m.state === 'progress') updateScreen(`Baixando a versão ${next.version}`, `${m.pct}% de ${nf(next.size / 1e6, 1)} MB`, m.pct, true);
+  else if (m.state === 'opening') updateScreen('Trocando de versão', 'O app vai fechar e abrir de novo sozinho.', 100, true);
+  else if (m.state === 'error') updateScreen('Não atualizou', m.message);
+}
+function updateScreen(title, text = '', pct = null, locked = false) {
+  $('updateTitle').textContent = title; $('updateText').textContent = text; $('updateNotes').hidden = true;
+  $('updateBar').hidden = pct === null; $('updateBar').firstElementChild.style.transform = `scaleX(${(pct ?? 0) / 100})`;
+  $('updateYes').hidden = true; $('updateNo').hidden = locked; $('updateNo').textContent = 'Fechar'; $('updateBox').dataset.locked = locked || '';
+  if (!$('updateBox').open) $('updateBox').showModal();
+}
+function showUpdate() {
+  const busy = [...state.values()].some(s => s.busy);
+  updateScreen(`Versão ${next.version} disponível`, busy ? 'Tem um disco trabalhando. Espere terminar pra atualizar.' : `São ${nf(next.size / 1e6, 1)} MB. O app fecha e abre de novo sozinho. O histórico e os relatórios continuam no lugar.`);
+  $('updateNotes').textContent = next.notes; $('updateNotes').hidden = !next.notes;
+  $('updateYes').hidden = false; $('updateYes').disabled = busy; $('updateNo').textContent = 'Agora não';
+}
+$('update').onclick = () => { if (next) showUpdate(); else post({ cmd: 'checkUpdate' }); };
+$('updateNo').onclick = () => $('updateBox').close();
+$('updateBox').oncancel = e => { if ($('updateBox').dataset.locked) e.preventDefault(); };
+$('updateYes').onclick = () => { updateScreen(`Baixando a versão ${next.version}`, '', 0, true); post({ cmd: 'update' }); };
 $('wrong').onclick = () => openFeedback(true);
 $('report1').onclick = $('report2').onclick = () => openFeedback(false);
 $('feedbackNo').onclick = () => $('feedbackBox').close();
