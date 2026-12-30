@@ -18,6 +18,9 @@ public sealed class SpeedScore
     /// <summary>A melhor velocidade que esse mesmo disco já teve aqui.</summary>
     public double? Best { get; set; }
     public DateTime? BestWhen { get; set; }
+    /// <summary>A nota contando também a gravação e as travadas. Nulo quando não muda nada.</summary>
+    public int? Overall { get; set; }
+    public string? Why { get; set; }
 }
 
 public static class SpeedGrade
@@ -57,6 +60,30 @@ public static class SpeedGrade
         var expected = Expected(kind, s, size); var score = (int)Math.Clamp(Math.Round(100 * mbps / expected), 0, 100);
         var adapter = bus == "USB" && score < 80;
         return new() { Points = adapter || busy && score < 80 ? null : score, Mbps = mbps, Expected = expected, Busy = busy, Adapter = adapter, Dips = busy ? [] : Dips(kind, points) };
+    }
+
+    /// <summary>Ler rápido em 5 pontos não basta: se ele trava ou grava devagar, a velocidade de verdade é outra.</summary>
+    public static void Settle(SpeedScore? score, QuickResult? quick, TwoWayResult? both)
+    {
+        if (score is null) return;
+        (score.Overall, score.Why) = (null, null);
+        if (score.Points is not { } points) return;
+        var now = points; var why = new List<string>();
+        if (both is { Busy: false, Slow: "gravacao" or "leitura" } b && b.Percent < now) { now = (int)b.Percent; why.Add(b.Slow == "gravacao" ? $"grava a só {b.Percent}% da velocidade de leitura" : $"no disco inteiro, lê a só {b.Percent}% da velocidade de gravação"); }
+        if (quick is { Disconnected: true } or { Stalls: >= 3 })
+        {
+            var awful = quick.Disconnected || quick.Stalls >= 10 || quick.WorstMs >= 10_000;
+            now = Math.Min(now, awful ? 10 : 40); why.Add(quick.Disconnected ? "sumiu no meio do diagnóstico" : $"travou {quick.Stalls} vezes no diagnóstico, e a pior durou {quick.WorstMs / 1000:0.#} s");
+        }
+        if (now < points) (score.Overall, score.Why) = (now, string.Join(", e ", why));
+    }
+
+    /// <summary>O último diagnóstico rápido do disco. Se achou problema, vale até outro diagnóstico passar limpo: analisar de novo não apaga.</summary>
+    public static (QuickResult? Result, DateTime? When) LastQuick(Report now, IEnumerable<Report> past)
+    {
+        if (now.Quick is not null) return (now.Quick, null);
+        var last = past.Where(r => r.Quick is not null && r.When < now.When && now.When - r.When < TimeSpan.FromDays(VerdictEngine.ProofDays)).MaxBy(r => r.When);
+        return last?.Quick is { Clean: false } ? (last.Quick, last.When) : (null, null);
     }
 
     /// <summary>Compara o disco com ele mesmo, na mesma ligação.</summary>

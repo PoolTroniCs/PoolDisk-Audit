@@ -54,6 +54,7 @@ function receive(m) {
     case 'waiting':
       if (!s.busy) return;
       if (m.seconds > 0) s.waiting = m.seconds; else { s.waiting = 0; s.waits = [...(s.waits ?? []), -m.seconds]; }
+      if (s.busy === 'quick' && s.live && m.seconds > 0) { s.pct = Math.min(99, s.live.pct + 1e5 * m.seconds / s.live.total); updateItem(m.id); } // o teste conta o tempo, mesmo com o disco parado
       if (m.id === current) drawWaiting(s); return;
     case 'trace': s.trace = m; return;
     case 'goal': s.aim = m; return;
@@ -909,6 +910,7 @@ const goals = [
 ];
 // Novidades de cada versão, em português simples. Toda versão nova entra aqui: os testes conferem.
 const news = [
+  ['0.22.1', ['A nota de velocidade agora conta a gravação e as travadas, e não só a leitura.', 'Se o Diagnóstico rápido terminar antes, eu explico o motivo.']],
   ['0.22.0', ['O Diagnóstico rápido testa leitura e gravação em 5 ou 10 minutos, em 100 regiões do disco.', 'Quando o disco trava, eu aviso na hora que estou esperando ele.']],
   ['0.21.0', ['O Teste completo agora continua de onde parou, com o mapa e o gráfico. Vale também se o disco cair ou faltar luz.']],
   ['0.20.0', ['Agora eu mapeio os trechos lentos do disco inteiro. Volto em cada um pra confirmar, e o Dar sobrevida consegue isolar.']],

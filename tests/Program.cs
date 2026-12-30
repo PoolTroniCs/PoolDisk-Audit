@@ -346,6 +346,18 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
         QuickResult[] shaky = [frozen, patch]; var said = shaky.Select(x => VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd, quick: x)).ToArray();
         Check("Rápido: veredito fica amarelo e explica a causa", said.All(v => v.Level == Level.Cuidado) && said[0].Reasons.Any(r => r.Text.Contains("vai e volta")) && said[1].Reasons.Any(r => r.Text.Contains("pontos fixos")));
 
+        // O caso real do HD de 1 TB: lê a 173 MB/s, mas travou 14 vezes
+        QuickResult real14 = new() { Seconds = 300, Ran = 239.2, Wrote = true, Visits = 64, Regions = 64, ReadMbps = 120, WriteMbps = 140, Stalls = 14, WriteStalls = 2, StallSeconds = 78.8, WorstMs = 19021, Gone = 14, Enough = true };
+        SpeedScore Fast() => new() { Points = 100, Mbps = 173, Expected = 100 };
+        var pace141 = Fast(); SpeedGrade.Settle(pace141, real14, null); var pace142 = Fast(); SpeedGrade.Settle(pace142, null, new TwoWayResult { Read = 137, Write = 105, Slow = "gravacao", Percent = 76 }); var pace143 = Fast(); SpeedGrade.Settle(pace143, healthy, null);
+        Check("Velocidade: travando não tira 100, gravando devagar também não", pace141 is { Overall: <= 20 } && pace142.Overall == 76 && pace143.Overall is null);
+        SpeedGrade.Settle(pace141, null, null); Check("Velocidade: refazer a conta não acumula", pace141 is { Overall: null, Points: 100 }); SpeedGrade.Settle(pace141, real14, null);
+        var told14 = VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd, speed: pace141, quick: real14);
+        Check("Velocidade: o veredito explica a parada antes da hora", told14.Reasons[0].Title.StartsWith("Travou") && told14.Reasons[0].Text.Contains("Terminei antes, aos 4 min") && told14.Reasons[0].Text.Contains("33%") && told14.Reasons.Any(r => r.Title == "Velocidade 10/100"));
+        Report At(double h, QuickResult? x) { var r = With(null, null); r.When = d0.AddHours(h); r.Quick = x; return r; }
+        Check("Velocidade: analisar de novo não apaga as travadas, passar limpo apaga", SpeedGrade.LastQuick(At(5, null), [At(1, healthy), At(2, real14)]) is { Result: not null, When: not null } && SpeedGrade.LastQuick(At(5, null), [At(1, real14), At(2, healthy)]).Result is null
+            && SpeedGrade.LastQuick(At(24 * 9, null), [At(1, real14)]).Result is null);
+
         // Batida de agulha
         SmartData Mech(string model, long seek, long spin = 0, long timeout = 24) => new() { Model = model, Passed = true, Kind = DiskKind.Hdd, Attributes = [new(7, "Seek_Error_Rate", 89, 60, 45, seek.ToString(), false), new(10, "Spin_Retry_Count", 100, 100, 97, spin.ToString(), false), new(188, "Command_Timeout", 100, 100, 0, timeout.ToString(), false)] };
         Report Hd(SmartData s, int day = 5, int hangs = 0, bool? heard = null) { var r = Rep("0", day); r.Disk = r.Disk with { Kind = DiskKind.Hdd }; r.Smart = s; r.Heard = heard; if (hangs > 0) r.Erase = new() { Pace = new() { Hangs = hangs } }; return r; }

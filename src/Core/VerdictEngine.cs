@@ -12,7 +12,7 @@ public static class VerdictEngine
     /// <param name="proven">Último teste do disco inteiro que passou, se ainda serve de prova.</param>
     /// <param name="when">Data da análise. Sem ela, vale agora.</param>
     public static Verdict Evaluate(SmartData? s, SurfaceResult? surface, DiskKind kind, CapacityResult? capacity = null, EraseResult? erase = null, ThermalResult? thermal = null,
-        DateTime? proven = null, DateTime? when = null, ReadResult? fullRead = null, StabilityResult? stability = null, SelfTestResult? selfTest = null, RescueResult? rescue = null, SpeedScore? speed = null, ReviveResult? revive = null, KnockResult? knock = null, TwoWayResult? twoWay = null, QuickResult? quick = null)
+        DateTime? proven = null, DateTime? when = null, ReadResult? fullRead = null, StabilityResult? stability = null, SelfTestResult? selfTest = null, RescueResult? rescue = null, SpeedScore? speed = null, ReviveResult? revive = null, KnockResult? knock = null, TwoWayResult? twoWay = null, QuickResult? quick = null, DateTime? quickWhen = null)
     {
         var reasons = new List<Reason>();
         var score = 100;
@@ -23,6 +23,21 @@ public static class VerdictEngine
             if (n is > 0) Add(n >= bad ? Level.Ruim : Level.Cuidado, n >= bad ? 70 : 35, $"{n:N0} {title}", text);
         }
 
+        if (quick is { } q)
+        {
+            const string trade = "Desligue o PC, troque o cabo de dados, a porta e o cabo de energia, e repita. Se continuar com tudo trocado, é o disco.";
+            var day = quickWhen is { } seenAt ? $" de {seenAt:dd/MM HH:mm}" : ""; // veio de uma análise anterior
+            string N(int n, string one, string many) => n == 1 ? "1 " + one : $"{n:N0} {many}";
+            var where = q.Again > 0 && q.Again >= q.Gone ? "Voltei nos lugares e continuaram ruins: parece defeito em pontos fixos do disco. O Teste completo mostra onde."
+                : q.Again + q.Gone == 0 ? trade : "Voltei nos lugares e a maioria respondeu bem: é algo que vai e volta, como cabo, energia, porta ou a placa do disco. " + trade;
+            if (q.Disconnected) Add(Level.Cuidado, 45, $"Sumiu do Windows no diagnóstico rápido{day}", trade);
+            if (q.Errors > 0) Add(Level.Cuidado, 45, $"{N(q.Errors, "erro", "erros")} no diagnóstico rápido{day}", $"{q.ReadErrors} lendo e {q.WriteErrors} gravando. " + where);
+            if (q.Mismatches > 0) Add(Level.Cuidado, 45, $"Gravei uma coisa e li outra {N(q.Mismatches, "vez", "vezes")}", "Não guarde nada nele. " + trade);
+            if (q.CrcAdded > 0) Add(Level.Cuidado, 31, $"+{q.CrcAdded} erros de comunicação no diagnóstico rápido{day}", "Quase sempre é cabo. " + trade);
+            if (q.Stalls > 0) Add(q.Stalls >= 3 ? Level.Cuidado : Level.Bom, q.Stalls >= 3 ? 35 : 8, $"Travou ou caiu muito {N(q.Stalls, "vez", "vezes")} no diagnóstico rápido{day}",
+                $"{q.Stalls - q.WriteStalls} lendo e {q.WriteStalls} gravando, com o PC livre. A pior demorou {q.WorstMs / 1000:0.#} s{(q.Ran > 0 ? $", e o disco passou {100 * Math.Min(1, q.StallSeconds / q.Ran):0}% do teste parado" : "")}. " + (q.Enough ? $"Terminei antes, aos {q.Ran / 60:0.#} min, porque isso já bastava. " : "") + where);
+            if (q.Clean) Add(Level.Bom, 0, $"Passou no diagnóstico rápido{day}", $"{q.Visits:N0} paradas em {q.Regions} regiões, {(q.Wrote ? "lendo e gravando" : "só lendo")}, em {q.Ran / 60:0.#} min. É uma amostra: não garante o disco inteiro.");
+        }
         if (s is not null)
         {
             var hdd = kind == DiskKind.Hdd;
@@ -97,20 +112,6 @@ public static class VerdictEngine
             if (st.Hangs > 0) Add(st.Hangs >= 3 ? Level.Cuidado : Level.Bom, st.Hangs >= 3 ? 31 : 3, $"Travou {st.Hangs} {(st.Hangs == 1 ? "vez" : "vezes")} no teste de estabilidade", $"A pior demorou {st.WorstMs / 1000:0.#} s pra responder. " + swap);
             if (st.Clean) Add(Level.Bom, 0, $"Conexão estável por {time}", $"{st.Reads:N0} leituras aleatórias, sem erro, travada nem queda.");
         }
-        if (quick is { } q)
-        {
-            const string trade = "Desligue o PC, troque o cabo de dados, a porta e o cabo de energia, e repita. Se continuar com tudo trocado, é o disco.";
-            string N(int n, string one, string many) => n == 1 ? "1 " + one : $"{n:N0} {many}";
-            var where = q.Again > 0 && q.Again >= q.Gone ? "Voltei nos lugares e continuaram ruins: parece defeito em pontos fixos do disco. O Teste completo mostra onde."
-                : q.Again + q.Gone == 0 ? trade : "Voltei nos lugares e a maioria respondeu bem: é algo que vai e volta, como cabo, energia, porta ou a placa do disco. " + trade;
-            if (q.Disconnected) Add(Level.Cuidado, 45, "Sumiu do Windows no diagnóstico rápido", trade);
-            if (q.Errors > 0) Add(Level.Cuidado, 45, $"{N(q.Errors, "erro", "erros")} no diagnóstico rápido", $"{q.ReadErrors} lendo e {q.WriteErrors} gravando. " + where);
-            if (q.Mismatches > 0) Add(Level.Cuidado, 45, $"Gravei uma coisa e li outra {N(q.Mismatches, "vez", "vezes")}", "Não guarde nada nele. " + trade);
-            if (q.CrcAdded > 0) Add(Level.Cuidado, 31, $"+{q.CrcAdded} erros de comunicação no diagnóstico rápido", "Quase sempre é cabo. " + trade);
-            if (q.Stalls > 0) Add(q.Stalls >= 3 ? Level.Cuidado : Level.Bom, q.Stalls >= 3 ? 35 : 8, $"Travou ou caiu muito {N(q.Stalls, "vez", "vezes")} no diagnóstico rápido",
-                $"{q.Stalls - q.WriteStalls} lendo e {q.WriteStalls} gravando, com o PC livre. A pior demorou {q.WorstMs / 1000:0.#} s. " + where);
-            if (q.Clean) Add(Level.Bom, 0, "Passou no diagnóstico rápido", $"{q.Visits:N0} paradas em {q.Regions} regiões, {(q.Wrote ? "lendo e gravando" : "só lendo")}, em {q.Ran / 60:0.#} min. É uma amostra: não garante o disco inteiro.");
-        }
         if (surface is { Instant: > 0 } && surface.Instant * 10 > surface.Tested)
         {
             var skipped = $"Em {surface.Instant} de {surface.Tested} pontos o HD respondeu sem ler o prato, porque a área está vazia.";
@@ -129,6 +130,7 @@ public static class VerdictEngine
             else if (v.Adapter) Add(Level.Bom, 0, "Lento pelo USB", $"{got} Pode ser a porta ou o adaptador, então não descontei. Pra saber, ligue direto no SATA.");
             else if (v.Points is < 20) Add(Level.Cuidado, 31, $"Muito lento: velocidade {v.Points}/100", $"{got} Medi duas vezes.");
             else if (v.Points is < 80 and var p) Add(Level.Bom, p < 40 ? 15 : p < 60 ? 8 : 3, $"Abaixo do normal: velocidade {p}/100", $"{got} Medi duas vezes, sem outro programa atrapalhando.");
+            else if (v.Overall is { } real) Add(Level.Bom, 0, $"Velocidade {real}/100", $"{got} Mas {v.Why}."); // o desconto já entrou no motivo de cada problema
             else if (v.Points is { } full) Add(Level.Bom, 0, $"Velocidade {full}/100", got);
             if (!v.Busy && v.Best is { } best && v.Mbps < best * .65)
                 Add(v.Mbps < best * .4 ? Level.Cuidado : Level.Bom, v.Mbps < best * .4 ? 31 : 8, $"Ficou {100 - 100 * v.Mbps / best:0}% mais lento que ele mesmo", $"Já leu a {best:N0} MB/s aqui, em {v.BestWhen:dd/MM/yyyy}. Agora leu a {v.Mbps:N0}.");

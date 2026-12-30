@@ -51,8 +51,9 @@ const reasonItems = list => list.map(x => { const e = el('li', null, tones[x.lev
 // Nota de velocidade, com o motivo quando a medida não serve pra julgar
 function speedGrade(r) {
   const s = r.speedScore; if (!s) return [];
-  const e = el('div', null, 'grade' + (s.points == null ? '' : s.points >= 80 ? ' bom' : s.points >= 20 ? ' cuidado' : ' ruim'));
-  e.append(el('b', s.points == null ? '–' : nf(s.points)), el('span', s.points != null ? 'de 100 em velocidade' : s.busy ? 'Sem nota: o PC estava ocupado' : 'Sem nota: pode ser o USB')); return [e];
+  const n = s.overall ?? s.points;
+  const e = el('div', null, 'grade' + (n == null ? '' : n >= 80 ? ' bom' : n >= 20 ? ' cuidado' : ' ruim'));
+  e.append(el('b', s.points == null ? '–' : nf(n)), el('span', n != null ? 'de 100 em velocidade' + (s.why ? `: lê bem quando responde, mas ${s.why}` : '') : s.busy ? 'Sem nota: o PC estava ocupado' : 'Sem nota: pode ser o USB')); return [e];
 }
 // Leitura e gravação do disco inteiro, lado a lado. Só em HD, que devia fazer as duas quase iguais.
 function twoWayItems(r) {
@@ -69,6 +70,7 @@ function speedItems(r) {
   const bars = r.speed.map(p => [p.position === 0 ? 'Início' : p.position === 100 ? 'Final' : p.position + '% do disco', p.mbps, '']);
   if (r.erase?.writeMbps && !r.erase.quick) bars.push(['Zerando', r.erase.writeMbps, ' w']);
   if (r.erase?.readMbps) bars.push(['Conferindo', r.erase.readMbps, '']);
+  if (r.quick?.realMbps && !r.quick.busyStalls) bars.push(['Real, com paradas', r.quick.realMbps, '']);
   if (r.writeMbps) bars.push(['Gravação', r.writeMbps, ' w']);
   if (r.fullRead) bars.push(['Disco inteiro', r.fullRead.mbps, '']);
   if (r.rescue?.mbps) bars.push(['Resgate', r.rescue.mbps, '']);

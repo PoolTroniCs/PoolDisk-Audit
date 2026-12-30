@@ -886,7 +886,8 @@ internal sealed class MainForm : Form
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // sem histórico, só não tem a prova
         knock = Knock.Look(report, past); report.TwoWay = TwoWay.Of(report, past);
-        report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity, report.Erase, report.Thermal, proven, report.When, report.FullRead, report.Stability, report.SelfTest, report.Rescue, report.SpeedScore, report.Revive, knock, report.TwoWay, report.Quick);
+        var (quick, quickWhen) = SpeedGrade.LastQuick(report, past); SpeedGrade.Settle(report.SpeedScore, quick, report.TwoWay);
+        report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity, report.Erase, report.Thermal, proven, report.When, report.FullRead, report.Stability, report.SelfTest, report.Rescue, report.SpeedScore, report.Revive, knock, report.TwoWay, quick, quickWhen);
     }
 
     private readonly ConcurrentDictionary<string, CruiseResult> _cruises = new();

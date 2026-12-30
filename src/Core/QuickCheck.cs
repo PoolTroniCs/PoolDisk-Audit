@@ -28,6 +28,8 @@ public sealed class QuickResult
     /// <summary>As mesmas quedas, mas com outro programa disputando: não contam contra o disco.</summary>
     public int BusyStalls { get; set; }
     public double StallSeconds { get; set; }
+    /// <summary>Tudo que leu e gravou dividido pelo tempo que o disco levou, com as paradas dentro.</summary>
+    public double RealMbps { get; set; }
     public double WorstMs { get; set; }
     /// <summary>Voltando no lugar das quedas: quantas continuaram ruins e quantas responderam bem.</summary>
     public int Again { get; set; }
@@ -78,7 +80,7 @@ public static class QuickCheck
         var hang = kind == DiskKind.Hdd ? 1500 : 700;
         var states = new Dictionary<int, string>(); var seen = new HashSet<int>(); var marks = new List<(long At, bool Hang)>();
         var reads = new List<double>(); var writes = new List<double>(); Pending? pending = null;
-        double start = disk.Clock, skipped = 0, told = 0, latest = 0; var wrote = 0;
+        double start = disk.Clock, skipped = 0, told = 0, latest = 0, spent = 0; long moved = 0; var wrote = 0;
 
         void Paint(int zone, string state)
         {
@@ -104,7 +106,7 @@ public static class QuickCheck
         // Um bloco: conta erro, queda e travada. Devolve falso se não deu pra usar.
         bool Step(long at, bool isWrite, out double ms)
         {
-            var error = isWrite ? disk.Write(at, Block, out ms) : disk.Read(at, Block, out ms); Tell();
+            var error = isWrite ? disk.Write(at, Block, out ms) : disk.Read(at, Block, out ms); Tell(); spent += ms; if (error == 0) moved += Block;
             if (error == 0) { if (ms > hang) Stall(at, ms, true, isWrite); return true; }
             if (Native.IsDisconnected(error)) { r.Disconnected = true; Paint((int)Math.Min(Regions - 1, at / region), "bad"); return false; }
             if (error == 995) { Stall(at, ms, true, isWrite); return false; } // não respondeu a tempo: trava, e não setor ruim
@@ -138,7 +140,7 @@ public static class QuickCheck
                 var back = 1;
                 for (var t = 0; t < 3 && back != 0 && !r.Disconnected; t++)
                 {
-                    p.Old[i].CopyTo(disk.Data); back = disk.Write(p.At + i * (long)Block, Block, out _);
+                    p.Old[i].CopyTo(disk.Data); back = disk.Write(p.At + i * (long)Block, Block, out var took); if (took > hang) Stall(p.At + i * (long)Block, took, true, true);
                     if (Native.IsDisconnected(back)) r.Disconnected = true;
                 }
                 if (back != 0) r.Dirty = true;
@@ -185,6 +187,8 @@ public static class QuickCheck
         r.Regions = seen.Count; r.Ran = Math.Min(Now(), seconds); r.Stopped = ct.IsCancellationRequested;
         r.Enough = !r.Stopped && !r.Disconnected && r.Ran < seconds - .5;
         r.ReadMbps = reads.Count == 0 ? 0 : reads.Average(); r.WriteMbps = writes.Count == 0 ? 0 : writes.Average();
+
+        r.RealMbps = spent > 0 ? moved / 1e3 / spent : 0;
 
         // Volta nas quedas: se o lugar continua ruim, é aquele ponto do disco. Se não, é algo que vai e volta.
         var normal = reads.Count == 0 ? 100 : reads.Order().ElementAt(reads.Count / 2); var began = disk.Clock;
