@@ -291,7 +291,7 @@ internal sealed class MainForm : Form
                     if (!_reports.TryGetValue(id, out var report)) throw new AppException("Analise o disco antes de testar a gravação.");
                     if (report.Verdict.Level == Level.Ruim) throw new AppException("Não vou gravar num disco em vermelho: isso pode terminar de matar ele.");
                     var disk = DiskDetector.Require(id);
-                    (report.WriteMbps, var heat) = await WatchedAsync(id, disk, report, "writeProgress", (tick, _) => DiskTester.WriteSpeed(disk, tick, ct), false);
+                    (report.WriteMbps, var heat) = await WatchedAsync(id, disk, report, "writeProgress", (tick, _) => DiskTester.WriteSpeed(disk, tick, ct), false, CruiseWork.Gravacao);
                     Judge(report, heat);
                     SaveAndSend(id, report);
                 });
@@ -302,7 +302,7 @@ internal sealed class MainForm : Form
                     if (!_reports.TryGetValue(id, out var report)) throw new AppException("Analise o disco antes do teste completo.");
                     var disk = DiskDetector.Require(id) with { Kind = report.Disk.Kind };
                     var (read, heat) = await WatchedAsync(id, disk, report, "writeProgress", (tick, rest) => ReadTester.RunOnDisk(disk, tick,
-                        (index, state) => Send(new { type = "surface", id, index, total = ReadTester.Cells, state }), ct, rest), true);
+                        (index, state) => Send(new { type = "surface", id, index, total = ReadTester.Cells, state }), ct, rest), true, CruiseWork.Leitura);
                     // Parou sem achar nada: não prova nada, então não entra no resultado. Defeito achado sempre entra.
                     if (read is { Stopped: true, Bad: 0 }) throw new AppException($"Você parou em {100.0 * read.Read / read.Size:0.#}%. Até ali, nenhum defeito. Esse teste não continua de onde parou.");
                     report.FullRead = read;
@@ -354,7 +354,7 @@ internal sealed class MainForm : Form
                     if (!_reports.TryGetValue(id, out var report)) throw new AppException("Analise o disco antes de testar a capacidade.");
                     if (report.Verdict.Level == Level.Ruim) throw new AppException("Não vou gravar num disco em vermelho: isso pode terminar de matar ele.");
                     var disk = DiskDetector.Require(id);
-                    (report.Capacity, var heat) = await WatchedAsync(id, disk, report, "writeProgress", (tick, rest) => CapacityTester.RunOnDisk(disk, tick, ct, rest), true);
+                    (report.Capacity, var heat) = await WatchedAsync(id, disk, report, "writeProgress", (tick, rest) => CapacityTester.RunOnDisk(disk, tick, ct, rest), true, CruiseWork.Gravacao);
                     Judge(report, heat);
                     SaveAndSend(id, report);
                 });
@@ -371,6 +371,7 @@ internal sealed class MainForm : Form
                     var key = HistoryStore.KeyOf(before);
                     var state = key is null || mode != EraseMode.Continuar ? null : _erases.Load(key);
                     var canResume = state is not null;
+                    if (state is not null) Send(new { type = "trace", id, zerando = state.WriteTrace, conferindo = state.ReadTrace });
                     Eraser.Check(disk, confirmed, mode);
                     _found.TryRemove(id, out _); // a lista de arquivos deixa de valer
                     if (key is not null) _scans.Delete(key);
@@ -380,7 +381,7 @@ internal sealed class MainForm : Form
                         try { _erases.Save(key, s); canResume = true; }
                         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { canResume = false; } // o zeramento segue igual
                     };
-                    var (erase, heat) = await WatchedAsync(id, disk, before, "eraseProgress", (tick, rest) => Eraser.RunOnDisk(disk, confirmed, full, tick, ct, mode, state, save, rest), mode != EraseMode.Rapido);
+                    var (erase, heat) = await WatchedAsync(id, disk, before, "eraseProgress", (tick, rest) => Eraser.RunOnDisk(disk, confirmed, full, tick, ct, mode, state, save, rest), mode != EraseMode.Rapido, mode == EraseMode.Rapido ? null : CruiseWork.Zerar);
                     if (erase is { Stopped: true, Quick: true })
                         throw new AppException(mode == EraseMode.Rapido ? "Você parou o modo rápido. A tabela de partições já foi apagada, e isso não volta."
                             : "Você parou no estágio 1. A tabela de partições já foi apagada, e isso não volta. O disco inteiro ainda não foi zerado: comece o completo de novo.");
@@ -827,6 +828,7 @@ internal sealed class MainForm : Form
     private void Judge(Report report, ThermalResult? heat)
     {
         if (heat is not null && (report.Thermal is null || heat.Max >= report.Thermal.Max)) report.Thermal = heat;
+        if (_cruises.TryRemove(report.Disk.Id, out var pace)) { report.Cruise = pace; if (pace.Tell() is { } slow) report.Notes.Insert(0, slow); }
         DateTime? proven = null;
         try
         {
@@ -839,14 +841,30 @@ internal sealed class MainForm : Form
         report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity, report.Erase, report.Thermal, proven, report.When, report.FullRead, report.Stability, report.SelfTest, report.Rescue, report.SpeedScore, report.Revive);
     }
 
-    /// <summary>Roda um trabalho longo acompanhando a temperatura. Se a leitura falhar, o trabalho segue igual.</summary>
-    private async Task<(T, ThermalResult?)> WatchedAsync<T>(string id, DiskInfo disk, Report last, string type, Func<Action<Live>, HeatPause?, T> work, bool canPause)
+    private readonly ConcurrentDictionary<string, CruiseResult> _cruises = new();
+    private SpeedGoal? GoalOf(DiskInfo disk, Report last)
     {
+        List<Report> own = [last], twins = [];
+        try
+        {
+            var key = HistoryStore.KeyOf(last); if (key is not null) own.AddRange(_history.Load(key).Where(r => r.When != last.When));
+            if (last.Smart?.Model is { Length: > 0 } model) twins = _history.Same(model, key);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // sem histórico, usa a ficha ou o tipo
+        return SpeedGoal.For(last.Disk.Kind, disk.Bus, last.Smart, last.Smart?.Model ?? disk.Model, disk.Size, own, twins);
+    }
+
+    /// <summary>Roda um trabalho longo acompanhando a temperatura. Se a leitura falhar, o trabalho segue igual.</summary>
+    private async Task<(T, ThermalResult?)> WatchedAsync<T>(string id, DiskInfo disk, Report last, string type, Func<Action<Live>, HeatPause?, T> work, bool canPause, CruiseWork? pace = null)
+    {
+        var cruise = pace is { } way && GoalOf(disk, last) is { } goal ? new Cruise(goal, last.Disk.Kind, disk.Bus, disk.Size, way) : null;
+        _cruises.TryRemove(id, out _);
+        if (cruise is not null) Send(new { type = "goal", id, curve = GoalOf(disk, last)!.Curve, mapped = pace != CruiseWork.Gravacao && (pace != CruiseWork.Zerar || last.Disk.Kind == DiskKind.Hdd) });
         var limit = VerdictEngine.HeatLimit(last.Disk.Kind, last.Smart);
         HeatPause? rest = null;
         rest = canPause ? new HeatPause(limit, on => Send(new { type = "pause", id, on, pauseAt = rest!.PauseAt, resumeAt = rest.ResumeAt })) : null;
         if (rest is not null) _rests[id] = rest;
-        var watch = new ThermalWatch(limit, heat => { Send(new { type = "temp", id, heat }); rest?.See(heat.C); });
+        var watch = new ThermalWatch(limit, heat => { if (cruise is not null) cruise.Hot = heat.Level != HeatLevel.Normal; Send(new { type = "temp", id, heat }); rest?.See(heat.C); });
         var readable = last.Smart?.Temperature is not null;
         if (!readable && disk.Number >= 0) Send(new { type = "temp", id, heat = new Heat(null, 0, 0, HeatLevel.Normal, false, []) });
         try
@@ -855,10 +873,12 @@ internal sealed class MainForm : Form
             {
                 // Só começa depois que o disco já está trabalhando, pra não atrapalhar o preparo.
                 if (readable) watch.Start(ct => SmartReader.TemperatureAsync(disk.Number, last.Smart!.Adapter, ct), TimeSpan.FromSeconds(30));
+                if (cruise is not null) live = cruise.Tell(live);
                 Send(new { type, id, live.Pct, live });
             }, rest), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             var heated = await watch.StopAsync();
             if (heated is not null && rest is not null) (heated.Pauses, heated.PausedSeconds) = (rest.Pauses, rest.Seconds);
+            if (cruise is not null) _cruises[id] = cruise.Result;
             return (result, heated);
         }
         finally { _rests.TryRemove(id, out _); await watch.StopAsync(); }

@@ -262,6 +262,49 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
         using (var real = new LoadWatch(DiskDetector.List().First(d => d.IsSystem))) { var look = real.Look(); Check("Ritmo: contadores do Windows respondem", look.Cpu is >= 0 and <= 1 && look.OtherMbps >= 0 && real.Resets() >= 0); }
     }
     {
+        // Velocidade esperada ao vivo, com as curvas reais de dois HDs
+        double[] two = [226, 227, 201, 164, 107], oneTb = [179, 169, 148, 124, 84];
+        Report Seen(string model, double[] c, int day, string bus = "SATA", string serial = "A") => new() { When = new(2026, 1, day), Disk = new("x", 1, model, serial, 2_000_398_934_016, bus, DiskKind.Hdd, false, []), Smart = new() { Model = model, Serial = serial }, Speed = [.. c.Select((v, i) => new SpeedPoint(i * 25, v))], Verdict = VerdictEngine.Evaluate(null, null, DiskKind.Hdd) };
+        SpeedGoal Goal(string model, Report[] own, Report[]? twin = null, string bus = "SATA") => SpeedGoal.For(DiskKind.Hdd, bus, new() { Model = model }, model, 2_000_398_934_016, own, twin ?? [])!;
+        const string bigHd = "ST2000DM008-2FR102"; var mineGoal = Goal(bigHd, [Seen(bigHd, two, 1), Seen(bigHd, [228, 427, 341, 428, 430], 2), Seen(bigHd, two, 3)]);
+        Check("Esperada: aprende com o próprio disco e ignora a leitura sem prato", mineGoal is { Source: "disco" } && mineGoal.At(.75) == 164 && mineGoal.At(1) == 107 && Math.Abs(mineGoal.At(.625) - 182.5) < .1);
+        Check("Esperada: sem histórico usa a ficha do fabricante", Goal(bigHd, []) is { Source: "fabricante", Top: 220 } && Goal("HD QUALQUER", []).Source == "tipo");
+        Check("Esperada: outro igual testado aqui vale mais que a ficha", Goal(bigHd, [], [Seen(bigHd, two, 1, serial: "B")]).Source == "modelo");
+        Check("Esperada: disco que já chegou cansado não vira a própria régua", Goal(bigHd, [Seen(bigHd, [.. two.Select(v => v * .6)], 1)]).Source == "fabricante");
+        Check("Esperada: medida no USB não cobra o SATA", Goal(bigHd, [Seen(bigHd, [40, 40, 40, 40, 40], 1, "USB")]).Source == "fabricante");
+        const long gb2 = 2_000_398_934_016;
+        // Percorre o disco inteiro na velocidade pedida e devolve tudo que foi dito
+        (List<(double Place, Rhythm R)> Said, CruiseResult Sum) Walk(SpeedGoal goal, Func<double, double> speed, CruiseWork work = CruiseWork.Zerar, string stage = "Zerando", string bus = "SATA", bool crowd = false, bool hot = false, DiskKind kind = DiskKind.Hdd, long total = gb2)
+        {
+            var c = new Cruise(goal, kind, bus, gb2, work) { Hot = hot }; var said = new List<(double, Rhythm)>(); double clock = 0, done = 0;
+            while (done < total) { clock += 2; done += speed(done / gb2) * 2e6; if (c.Tell(new(stage, 0, 0, 0, (long)Math.Min(done, total), total, 0) { Phase = 2, Clock = clock, Crowded = crowd }).Rhythm is { } r) said.Add((done / gb2, r)); }
+            return (said, c.Result);
+        }
+        var well = Walk(mineGoal, x => mineGoal.At(x) * .97);
+        Check("Ao vivo: HD bom do começo ao fim nunca é acusado", well.Said.Count > 4000 && well.Said.All(x => x.R.Level == "ok") && well.Sum.Tell() is null && well.Said[^1].R.Text.Contains("perto do final"));
+        Check("Ao vivo: a curva genérica também não acusa HD bom", Walk(new() { Curve = [220, 204.6, 180.4, 147.4, 105.6], Source = "fabricante" }, x => mineGoal.At(x)).Said.All(x => x.R.Level == "ok"));
+        var tired = Walk(mineGoal, x => mineGoal.At(x) * .8, CruiseWork.Leitura, "Lendo tudo");
+        Check("Ao vivo: 80% do que ele fazia é um pouco abaixo, e vai pro relatório", tired.Said.SkipLast(1).All(x => x.R is { Level: "pouco", Percent: 79 or 80 }) && tired.Said[^1].R.Percent >= 70 && tired.Sum.Tell()!.Contains("100% do tempo"));
+        Check("Ao vivo: leitura a 180 num disco que fazia 200 é sinalizada", Walk(new() { Curve = [200, 200, 200, 200, 200], Source = "disco", Tolerance = .92 }, _ => 180, CruiseWork.Leitura, "Lendo tudo").Said.SkipLast(1).All(x => x.R is { Level: "pouco", Percent: 90 or 89 }));
+        var pit = Walk(mineGoal, x => x is > .4 and < .5 ? 40 : mineGoal.At(x));
+        Check("Ao vivo: trecho ruim no meio acende e apaga", pit.Said.Where(x => x.Place is > .42 and < .49).All(x => x.R.Level == "muito") && pit.Said.Where(x => x.Place is < .39 or > .52).All(x => x.R.Level == "ok"));
+        var peak = 0; var blip = Walk(mineGoal, x => x > .3 && peak++ < 1 ? 5 : mineGoal.At(x));
+        Check("Ao vivo: engasgo de 2 segundos não vira alarme", blip.Said.All(x => x.R.Level == "ok"));
+        Check("Ao vivo: PC ocupado é dito, e não conta contra o disco", Walk(mineGoal, x => mineGoal.At(x) * .4, crowd: true) is var cr && cr.Said.All(x => x.R.Level == "pc") && cr.Sum is { Below: 0, Crowded: > 1000 } && cr.Sum.Tell() is null);
+        Check("Ao vivo: calor e USB aparecem no motivo", Walk(mineGoal, x => mineGoal.At(x) * .5, hot: true).Said[0].R.Text.Contains("quente") && Walk(mineGoal, x => mineGoal.At(x) * .5, bus: "USB").Said[0].R.Text.Contains("adaptador"));
+        Check("Ao vivo: SSD gravando não é cobrado, por causa do cache", Walk(new() { Curve = [500, 500, 500, 500, 500] }, _ => 90, kind: DiskKind.Ssd).Said.Count == 0);
+        Check("Ao vivo: conferência sorteada não é julgada", Walk(mineGoal, _ => 60, stage: "Conferindo", total: 40_000_000_000).Said.Count == 0);
+        Check("Ao vivo: gravar arquivo só cobra o mínimo do disco", Walk(mineGoal, _ => 110, CruiseWork.Gravacao, "Gravando", total: 90_000_000_000).Said.All(x => x.R.Level == "ok") && Walk(mineGoal, _ => 40, CruiseWork.Gravacao, "Gravando", total: 90_000_000_000).Said.All(x => x.R.Level == "muito"));
+
+        // O gráfico volta ao continuar
+        using var pauseIt = new CancellationTokenSource(); EraseState? left1 = null; var graphDisk = new MemoryDisk(400 << 20, -1, false) { OnWrite = n => { if (n == 60) pauseIt.Cancel(); Thread.Sleep(12); } };
+        Eraser.Run(graphDisk, false, _ => { }, pauseIt.Token, null, x => left1 = x); var back1 = System.Text.Json.JsonSerializer.Deserialize<EraseState>(System.Text.Json.JsonSerializer.Serialize(left1, AppJson.Options), AppJson.Options)!;
+        var had = back1.WriteTrace!.Count.Sum(); var firstLive = (Live?)null; Eraser.Run(graphDisk, false, l => { if (l.Stage == "Zerando") firstLive ??= l; }, default, back1, _ => { });
+        Check("Continuar: gráfico, mínima, máxima e média não recomeçam", had > 0 && back1.WriteTrace.Count.Sum() > had && back1.WriteTrace.Max > 0 && firstLive is not null && Math.Abs(firstLive.Average - firstLive.Done / 1e6 / (left1!.WriteSeconds + firstLive.Clock)) < 5);
+        var older = System.Text.Json.JsonSerializer.Deserialize<EraseState>("{\"size\":419430400,\"done\":104857600,\"writeSeconds\":3}", AppJson.Options)!;
+        Check("Continuar: ponto salvo por versão antiga ainda funciona", Eraser.Run(new MemoryDisk(400 << 20, -1, false), false, _ => { }, default, older, _ => { }).Erased == 400 << 20);
+    }
+    {
         // Resgate pra arquivo: disco que falha, trava, cai e some
         var dying = new byte[(40 << 20) + 5 * 512]; new Random(9).NextBytes(dying); Array.Clear(dying, 8 << 20, 3 << 20);
         var bench = Path.Combine(temp, "copia"); Directory.CreateDirectory(bench);

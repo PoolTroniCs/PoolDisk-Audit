@@ -140,6 +140,9 @@ public static class Eraser
     {
         state ??= new EraseState { Size = disk.Size };
         fullCheck |= state.Checking;
+        if (state.WriteTrace is not { Valid: true }) state.WriteTrace = new();
+        if (state.ReadTrace is not { Valid: true }) state.ReadTrace = new();
+        var tell = report; report = l => { (l.Stage == "Zerando" ? state.WriteTrace : state.ReadTrace).Add(l); tell(l); };
         state.FullCheck = fullCheck;
         var result = new EraseResult
         {
@@ -165,7 +168,7 @@ public static class Eraser
             WipeEdges(disk, result, ct);
             // Ao continuar, volta um pouco: os últimos MB podiam estar só no cache do disco.
             var from = Math.Max(0, state.Done - Margin) / Block * Block;
-            var writing = new Meter(report, "Zerando", disk.Size, 0, share, fullCheck ? disk.Size : 0, from);
+            var writing = new Meter(report, "Zerando", disk.Size, 0, share, fullCheck ? disk.Size : 0, from) { Before = writeBefore };
             void Measure()
             {
                 state.WriteSeconds = writeBefore + writing.Seconds;
@@ -201,7 +204,7 @@ public static class Eraser
         var samples = fullCheck ? blocks : Math.Min(blocks, 1000);
         var first = state.Checking ? state.Done / Block : 0;
         result.Checked = first;
-        var reading = new Meter(report, "Conferindo", samples * Block, share, 100 - share, 0, first * Block);
+        var reading = new Meter(report, "Conferindo", samples * Block, share, 100 - share, 0, first * Block) { Before = readBefore };
         for (var i = first; i < samples && result.ReadErrors < MaxErrors; i++)
         {
             if (rest is not null) { var place = Math.Min(i * Block, disk.Size); reading.Skip(rest.Wait(ct, () => { if (state.Checking) Save(place); })); }

@@ -24,6 +24,9 @@ public sealed class EraseState
     public double WriteMin { get; set; }
     public double WriteMax { get; set; }
     public double ReadSeconds { get; set; }
+    /// <summary>Gráfico de velocidade até aqui, pra ele não recomeçar vazio ao continuar.</summary>
+    public SpeedTrace? WriteTrace { get; set; }
+    public SpeedTrace? ReadTrace { get; set; }
 
     [JsonIgnore] public double Pct => Size == 0 ? 0 : (Checking ? 50 : 0) + (FullCheck ? 50.0 : 95.0) * Done / Size;
 }

@@ -23,7 +23,7 @@ public sealed class SpeedScore
 public static class SpeedGrade
 {
     // O HD perde velocidade do começo pro final do disco. Isto traz cada região pro equivalente do começo.
-    private static readonly Dictionary<int, double> Curve = new() { [0] = 1, [25] = .93, [50] = .82, [75] = .67, [100] = .48 };
+    internal static readonly Dictionary<int, double> Curve = new() { [0] = 1, [25] = .93, [50] = .82, [75] = .67, [100] = .48 };
 
     /// <summary>Um número só por disco. No HD, ignora o que ele respondeu sem ler o prato.</summary>
     public static double? Measure(DiskKind kind, IReadOnlyList<SpeedPoint> points)

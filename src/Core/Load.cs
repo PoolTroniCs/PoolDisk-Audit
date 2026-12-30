@@ -118,10 +118,10 @@ public sealed class PaceResult
 public sealed class Pace(ILoad? load = null)
 {
     private const int Window = 32, Enough = 8, Most = 400, Retest = 60; private const double Floor = 300, Times = 4; private const long Near = 16L << 20;
-    private readonly Queue<double> _recent = []; private int _row; private long _last = -1, _looked = Stopwatch.GetTimestamp();
+    private readonly Queue<double> _recent = []; private bool _busy; private int _row; private long _last = -1, _looked = Stopwatch.GetTimestamp();
     public List<SlowSpot> Spots { get; init; } = [];
 
-    public Live Tell(Live l) => l with { Slow = Spots.Count, SlowBusy = Spots.Count(s => s.Busy) };
+    public Live Tell(Live l) => l with { Crowded = _busy, Slow = Spots.Count, SlowBusy = Spots.Count(s => s.Busy) };
 
     /// <summary>Mudou de gravar pra ler: o normal é outro.</summary>
     public void Restart() { _recent.Clear(); _row = 0; }
@@ -135,8 +135,8 @@ public sealed class Pace(ILoad? load = null)
         // Se ficou lento e assim continua, vira o novo normal: é uma área mais lenta, não uma fila de defeitos.
         if (slow && ++_row > 12) { _recent.Clear(); _row = 0; _recent.Enqueue(each); _last = at; return; }
         if (!slow) { _recent.Enqueue(each); if (_recent.Count > Window) _recent.Dequeue(); }
-        if (!slow) { _row = 0; if (Stopwatch.GetElapsedTime(_looked).TotalSeconds >= 1) { load?.Look(); _looked = Stopwatch.GetTimestamp(); } return; }
-        var busy = load?.Look().Busy ?? false; _looked = Stopwatch.GetTimestamp();
+        if (!slow) { _row = 0; if (Stopwatch.GetElapsedTime(_looked).TotalSeconds >= 1) { _busy = load?.Look().Busy ?? false; _looked = Stopwatch.GetTimestamp(); } return; }
+        var busy = _busy = load?.Look().Busy ?? false; _looked = Stopwatch.GetTimestamp();
         if (Spots.Count > 0 && Spots[^1] is { Again: null } last && at >= last.At && at - _last < Near) { _last = at; last.Busy |= busy; if (ms > last.Ms) (last.At, last.Count, last.Ms, last.Normal) = (at, count, ms, normal * count); return; }
         _last = at;
         if (Spots.Count < Most) Spots.Add(new() { At = at, Count = count, Ms = ms, Normal = normal * count, Busy = busy });

@@ -183,6 +183,8 @@ public sealed class Report
     public SurfaceResult? Surface { get; set; }
     public List<SpeedPoint> Speed { get; set; } = [];
     public SpeedScore? SpeedScore { get; set; }
+    /// <summary>Velocidade do último trabalho longo contra a esperada.</summary>
+    public CruiseResult? Cruise { get; set; }
     public ReviveResult? Revive { get; set; }
     public double? WriteMbps { get; set; }
     public ReadResult? FullRead { get; set; }

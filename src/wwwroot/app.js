@@ -51,6 +51,8 @@ function receive(m) {
       for (let i = s.cells.length, end = Math.floor(s.total * m.pct / 100); i < end; i++) s.cells[i] = { state: 'wipe', at: performance.now() };
       break;
     }
+    case 'trace': s.trace = m; return;
+    case 'goal': s.aim = m; return;
     case 'temp':
       if (!s.busy) return;
       s.heat = m.heat; if (m.heat.alarm) chime('calor');
@@ -142,7 +144,12 @@ function updateItem(id) {
 /* Velocidade ao vivo: guarda um ponto por fatia do trabalho pra desenhar o gráfico */
 const slices = 200;
 function track(s, live) {
-  if (s.live?.stage !== live.stage || s.live.phase !== live.phase) { s.graph = []; s.range = null; }
+  if (s.live?.stage !== live.stage || s.live.phase !== live.phase) {
+    const old = live.phase === 1 ? null : s.trace?.[live.stage.toLowerCase()], kept = old?.count.some(n => n); // continuando: o gráfico volta de onde parou
+    s.graph = kept ? old.count.map((n, i) => n ? { sum: old.sum[i], n } : undefined) : []; s.range = kept ? [old.min, old.max] : null;
+  }
+  if (live.rhythm?.level === 'muito' && !s.warned) { s.warned = true; chime('cuidado'); }
+  if (live.rhythm?.level === 'ok') s.warned = false;
   s.live = live; s.stage = live.phase ? `Estágio ${live.phase} de 2: ${live.phase === 1 ? 'apagando rápido' : live.stage.toLowerCase()}` : live.stage;
   const i = Math.min(slices - 1, Math.floor(slices * live.done / live.total)), g = s.graph[i] ??= { sum: 0, n: 0 };
   g.sum += live.mbps; g.n++;
@@ -153,7 +160,7 @@ const speedText = n => nf(n, n < 10 ? 1 : 0);
 function drawLive(s) {
   const l = s.live;
   $('stageName').textContent = s.stage;
-  drawPause(s);
+  drawPause(s); drawRhythm(s);
   if (s.pause) $('headline').textContent = 'Pausado'; else $('headline').replaceChildren(speedText(l.mbps), el('small', 'MB/s'));
   $('bar').firstElementChild.style.transform = `scaleX(${s.pct / 100})`;
   $('liveStats').replaceChildren(...[
@@ -162,10 +169,12 @@ function drawLive(s) {
   ].map(([k, x]) => { const e = el('div'); e.append(el('dt', k), el('dd', x)); return e; }));
   const c = $('graph').getContext('2d'), W = 1000, H = 260, base = 226, top = 22;
   const points = s.graph.map((p, i) => p && [i * W / (slices - 1), p.sum / p.n]).filter(Boolean);
-  const max = Math.max(...points.map(p => p[1]), 1) * 1.1, y = v => base - (base - top) * v / max;
+  const aim = s.aim?.mapped && l.phase !== 1 && l.rhythm ? s.aim.curve : null;
+  const max = Math.max(...points.map(p => p[1]), ...(aim ?? []), 1) * 1.1, y = v => base - (base - top) * v / max;
   c.clearRect(0, 0, W, H); c.strokeStyle = '#1f2945'; c.lineWidth = 2; c.fillStyle = '#93a1c4'; c.font = '22px "Segoe UI"';
   for (const v of [0, max / 2, max]) { c.beginPath(); c.moveTo(0, y(v)); c.lineTo(W, y(v)); c.stroke(); if (v) { c.textAlign = 'right'; c.fillText(speedText(v), W - 4, y(v) + 24); } }
   c.textAlign = 'left'; c.fillText(l.reads != null || (l.missing != null && l.stage !== 'Copiando') ? 'Começo' : 'Início do disco', 0, H - 6); c.textAlign = 'right'; c.fillText('Final', W, H - 6);
+  if (aim) { c.beginPath(); aim.forEach((v, i) => c[i ? 'lineTo' : 'moveTo'](i * W / 4, y(v))); c.setLineDash([14, 10]); c.strokeStyle = '#93a1c4'; c.lineWidth = 3; c.stroke(); c.setLineDash([]); c.textAlign = 'center'; c.fillText('- - esperado', W / 2, H - 6); }
   if (!points.length) return;
   c.beginPath(); points.forEach(([x, v], i) => c[i ? 'lineTo' : 'moveTo'](x, y(v)));
   c.strokeStyle = '#19e3ff'; c.lineWidth = 5; c.lineJoin = 'round'; c.shadowColor = '#19e3ff'; c.shadowBlur = 14; c.stroke(); c.shadowBlur = 0;
@@ -174,6 +183,12 @@ function drawLive(s) {
   c.beginPath(); c.arc(Math.min(W - 9, Math.max(9, x)), y(v), 9, 0, 7); c.fillStyle = '#eef4ff'; c.fill();
 }
 
+function drawRhythm(s) {
+  const r = s.pause ? null : s.live?.rhythm; $('rhythm').hidden = !r; if (!r) return;
+  $('rhythm').className = r.level; $('rhythmNow').textContent = Math.min(r.percent, 100) + '%';
+  if ($('rhythmTitle').textContent !== r.title) $('rhythmTitle').textContent = r.title;
+  $('rhythmText').textContent = r.text;
+}
 function drawPause(s) {
   const p = s.pause, c = s.heat?.c; $('pause').hidden = !p; $('verdict').classList.toggle('paused', !!p); if (!p) return;
   $('pauseText').textContent = c == null ? 'Perdi a leitura da temperatura. Confira se o disco esfriou e clique em continuar.'
@@ -473,7 +488,7 @@ $('labelYes').onclick = () => { $('labelBox').close(); savePdf({ items: labelIte
 // Teste completo de leitura e preparo. Guarda o disco escolhido: a lista pode mudar com a janela aberta.
 let asking = null;
 const about = id => { const d = disks.find(x => x.id === id), r = of(id).report; return [of(id).nick, r?.smart?.model ?? d.model, size(d.size), 'serial ' + (r?.smart?.serial ?? (d.serial || 'não informado'))].filter(Boolean).join(' · '); };
-function begin(id, busy, stage) { Object.assign(of(id), { busy, heat: null, pause: null, pct: 0, live: null, stage, message: '', failed: false, good: false }); updateItem(id); drawView(); }
+function begin(id, busy, stage) { Object.assign(of(id), { busy, trace: null, aim: null, heat: null, pause: null, pct: 0, live: null, stage, message: '', failed: false, good: false }); updateItem(id); drawView(); }
 $('read').onclick = () => {
   asking = current; const d = disks.find(x => x.id === asking), r = of(asking).report, real = r.speed.map(p => p.mbps).filter(x => r.disk.kind !== 'hdd' || x <= 300);
   const h = d.size / 1e6 / (real.length ? real.reduce((a, b) => a + b) / real.length : r.disk.kind === 'hdd' ? 130 : 400) / 3600;

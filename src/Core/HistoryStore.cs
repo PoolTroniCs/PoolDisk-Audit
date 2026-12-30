@@ -59,6 +59,9 @@ public sealed partial class HistoryStore(string folder)
         }
     }
 
+    public List<Report> Same(string model, string? except) => !Directory.Exists(folder) ? [] :
+        [.. Directory.EnumerateFiles(folder, Clean(model) + "_*.json").Select(f => Path.GetFileNameWithoutExtension(f)).Where(k => k != except).Take(20).SelectMany(Load).Where(r => r.Smart?.Model == model)];
+
     public List<HistoryDisk> All()
     {
         if (!Directory.Exists(folder)) return [];
