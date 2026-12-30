@@ -203,6 +203,12 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
     Check("Busca por tipo passa por cima de trecho que não lê", hurt.BadBytes > 0 && hurt.Files.Exists(f => f.Ext == "pdf") && hurt.Read == disk.Length);
     var recovery = Recoverer.Open(source, "SATAFIRM   S11", false, (_, _) => { }, default);
     Check("Controladora morta é avisada", recovery.Diagnosis.Exists(d => d.Level == Level.Ruim && d.Title.Contains("controladora")));
+    {
+        var part = new byte[2 << 20]; Array.Fill(part, (byte)7); var tries = 0; var sore = new MemorySource(part) { BadAt = 40960 }; sore.Before = at => { if (at == 40960) tries++; };
+        var four = new byte[4]; bool near = sore.Get(8192, four) && four[0] == 7 && sore.Get(45056, four) && sore.Get(36864, four), gone = sore.Get(40960, four) || sore.Get(40964, four);
+        Check("Trecho ruim não leva junto o vizinho bom", near && !gone && sore.Read(0, new byte[1 << 20]) is > 0 and <= 4096);
+        Check("Pedacinho ruim não é tentado sem parar", tries == 1);
+    }
     Check("Disco vazio é avisado", Recoverer.Open(new MemorySource(new byte[8 << 20]), "SSD BOM", false, (_, _) => { }, default).Diagnosis.Exists(d => d.Title.Contains("vazio")));
     Recoverer.Scan(source, recovery, _ => { }, (_, _) => { }, default);
     var output = Path.Combine(Path.GetTempPath(), "pda-" + Guid.NewGuid().ToString("N"));
@@ -228,7 +234,7 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
     var praia = named.Tree.List(0, "praia", false).Items[0];
     Check("Prévia lê a foto inteira e recusa arquivo grande", Recoverer.Peek(source, praia, 1 << 20, default)!.AsSpan().SequenceEqual(planted["jpg"].Data) && Recoverer.Peek(source, praia, 1000, default) is null);
     // Continuar a busca: parar em qualquer ponto e seguir dá o mesmo resultado, passando pelo arquivo guardado
-    source.BadAt = -1; var scans = new ScanStore(Path.Combine(temp, "buscas")); var equal = true;
+    source = new MemorySource(disk); var scans = new ScanStore(Path.Combine(temp, "buscas")); var equal = true;
     for (var stopAt = 1; stopAt <= 400; stopAt = stopAt < 12 ? stopAt + 1 : stopAt * 2)
     {
         using var halt = new CancellationTokenSource(); var laps = 0; var slow = new MemorySource(disk) { Before = _ => { if (++laps == stopAt) halt.Cancel(); if (stopAt % 2 == 0) halt.Token.ThrowIfCancellationRequested(); } };

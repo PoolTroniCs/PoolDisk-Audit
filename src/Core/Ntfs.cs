@@ -157,7 +157,7 @@ public sealed class Ntfs
         var entries = new Dictionary<long, Entry>();
         var extra = new List<(long Base, Entry Part)>();
         var chunk = new byte[4 << 20];
-        long number = 0;
+        long number = 0; var patient = s.Patient; var clock = System.Diagnostics.Stopwatch.StartNew();
         // A lista de trechos da MFT pode crescer durante a leitura: a continuação dela fica nela mesma.
         for (var i = 0; i < _mft.Count; i++)
         {
@@ -168,7 +168,9 @@ public sealed class Ntfs
             {
                 ct.ThrowIfCancellationRequested();
                 var n = (int)Math.Min(chunk.Length, all - at);
-                s.Read(Start + run.Lcn * Cluster + at, chunk.AsSpan(0, n));
+                // Cada pedacinho da lista vale vários arquivos: insiste nela, mas sem passar horas num disco que trava.
+                s.Patient = patient || clock.Elapsed.TotalMinutes < 5;
+                Broken += s.Read(Start + run.Lcn * Cluster + at, chunk.AsSpan(0, n)) / RecordSize;
                 for (var p = 0; p + RecordSize <= n; p += RecordSize, number++)
                 {
                     var r = chunk.AsSpan(p, RecordSize);
@@ -186,6 +188,7 @@ public sealed class Ntfs
                 foreach (var part in extra.Where(x => x.Base == 0).SelectMany(x => x.Part.Runs).OrderBy(x => x.Vcn))
                     if (part.Vcn >= _mft[^1].Vcn + _mft[^1].Count) _mft.Add(part);
         }
+        s.Patient = patient;
         foreach (var (owner, part) in extra)
         {
             if (!entries.TryGetValue(owner, out var e)) continue;
