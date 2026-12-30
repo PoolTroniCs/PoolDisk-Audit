@@ -968,6 +968,7 @@ const goals = [
 ];
 // Novidades de cada versão, em português simples. Toda versão nova entra aqui: os testes conferem.
 const news = [
+  ['0.23.1', ['O laudo não conta mais como lida a parte vazia que o HD responde sem ler o prato, e diz de quando é a prova dela.']],
   ['0.23.0', ['Auditoria Full: em até 1 hora, junta vários testes num só e gera um laudo em PDF. A etiqueta sai com o resultado.', 'Tela organizada em abas: Resultado, Testes, Salvar arquivos, Apagar e preparar, Histórico e SMART.', 'A nota de cada disco aparece na lista da esquerda.', 'Disco ou cabo? Quando um disco trava, eu mostro o que aponta pra cada lado e só confirmo depois da troca.']],
   ['0.22.1', ['A nota de velocidade agora conta a gravação e as travadas, e não só a leitura.', 'Se o Diagnóstico rápido terminar antes, eu explico o motivo.']],
   ['0.22.0', ['O Diagnóstico rápido testa leitura e gravação em 5 ou 10 minutos, em 100 regiões do disco.', 'Quando o disco trava, eu aviso na hora que estou esperando ele.']],

@@ -385,6 +385,14 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
         Check("Auditoria: diz quantos defeitos espalhados pegaria", bigHd.Spread99 is > 10 and < 45);
         var tiny = Pass(new FakeQuick(60_000_002_048), DiskKind.Ssd, 1200);
         Check("Auditoria: disco que dá tempo é lido inteiro", tiny is { Whole: true, Coverage: 1, Spread99: 1 } && tiny.Read == tiny.Size);
+        // Caso real de 30/12: HD vazio responde rápido, e só a primeira leitura depois do pulo demora
+        long after = -1; double Echo(long at, bool _, long __) { var jump = at != after; after = at + RawIo.Size; return -(RawIo.Size / 1e3 / (180 - 95.0 * at / 2_000_398_934_016)) + (jump ? 22 : 4); }
+        var ghost = Pass(new FakeQuick(2_000_398_934_016) { Delay = Echo }, DiskKind.Hdd, 1200);
+        Check("Auditoria: HD vazio não conta o pulo da cabeça como leitura", ghost is { Slices: 1000, RealSlices: 0, Read: 0, Mbps: 0, Whole: false } && ghost.Hollow > 0 && !ghost.Map.Contains('o') && ghost.Areas.Count == 0);
+        var ghostSmall = Pass(new FakeQuick(100_000_002_048) { Delay = (_, _, _) => -18 }, DiskKind.Hdd, 1200);
+        Check("Auditoria: HD vazio nunca é dado como lido inteiro", ghostSmall is { Whole: false, Slices: 1000 });
+        after = -1; var halfFull = Pass(new FakeQuick(2_000_398_934_016) { Delay = (at, w, n) => at < 1_000_000_000_000 ? 0 : Echo(at, w, n) }, DiskKind.Hdd, 1200);
+        Check("Auditoria: metade cheia conta só a metade lida, na velocidade certa", halfFull.RealSlices is > 480 and < 510 && halfFull.Mbps is > 100 and < 185);
         var badZone = Pass(new FakeQuick(1_000_204_886_016) { Fail = at => at is > 400_000_000_000 and < 402_100_000_000 ? 23 : 0 }, DiskKind.Hdd, 1200);
         Check("Auditoria: área ruim de 2 partes nunca escapa", badZone is { Bad: > 0, Failed: true } && badZone.Map.Contains('x'));
         var hitOnce = new HashSet<long>(); var weakSpot = Pass(new FakeQuick(60_000_002_048) { Fail = at => at is > 30_000_000_000 and < 30_004_000_000 && hitOnce.Add(at) ? 23 : 0 }, DiskKind.Ssd, 1200);
@@ -407,6 +415,9 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
         Check("Laudo: defeito antigo passa com ressalvas", Audited(bigHd, healthy, calm, true, null, "3").Audit!.Outcome == "ressalvas");
         Check("Laudo: PC ocupado é inconclusivo", Audited(bigHd, new() { Visits = 100, Regions = 100, Ran = 600, BusyStalls = 5 }, calm).Audit!.Outcome == "inconclusivo");
         Check("Laudo: HD vazio que não leu o prato não é aprovado", Audited(new() { Size = 1000, Read = 10, Hollow = 900, Slices = 1000 }, healthy, calm).Audit!.Outcome == "inconclusivo");
+        Report Backed(DateTime? day) { var r = Audited(ghost, healthy, calm); FullAudit.Conclude(r, day); return r; }
+        Check("Laudo: HD vazio sem prova anterior é inconclusivo", Backed(null).Audit!.Outcome == "inconclusivo");
+        Check("Laudo: HD vazio com prova diz de quando ela é e não promete área atravessada", Backed(new(2026, 12, 29)).Audit is { Outcome: "aprovado" } a3 && a3.Text.Contains("29/12/2026") && a3.Steps.Any(x => x.Text.Contains("sem ler")) && !a3.Limits.Any(x => x.Contains("99%")));
         Check("Laudo: etiqueta leva o resultado", LabelQr.Text(Audited(bigHd, healthy, calm), null).Contains("AUDITORIA FULL: Aprovado"));
 
         // Batida de agulha

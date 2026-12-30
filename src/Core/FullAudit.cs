@@ -10,6 +10,8 @@ public sealed class SweepResult
     public long Read { get; set; }
     public long Hollow { get; set; }
     public int Slices { get; set; }
+    /// <summary>Partes em que o disco leu de verdade, e não só respondeu que está vazio.</summary>
+    public int RealSlices { get; set; }
     public bool Whole { get; set; }
     /// <summary>Blocos que falharam duas vezes seguidas, e os que só falharam na primeira.</summary>
     public int Bad { get; set; }
@@ -67,7 +69,7 @@ public static class FullAudit
     {
         var dice = random ?? Random.Shared; var r = new SweepResult { Size = disk.Size }; var speeds = new SpeedMap { Size = disk.Size };
         var slice = disk.Size / Slices / 4096 * 4096; if (slice < 4096) throw new AppException("O disco é pequeno demais pra auditoria.");
-        double hang = kind == DiskKind.Hdd ? 1500 : 700, start = disk.Clock, skipped = 0, told = 0, spent = 0, latest = 0; long moved = 0;
+        double hang = kind == DiskKind.Hdd ? 1500 : 700, start = disk.Clock, skipped = 0, told = 0, spent = 0, latest = 0, realMs = 0; long moved = 0;
         var map = new char[MapCells]; Array.Fill(map, '-');
         double Now() => disk.Clock - start - skipped;
         bool Over() => ct.IsCancellationRequested || r.Disconnected || r.Bad >= 10 || r.Stalls >= 12 || r.Stalls >= 3 && r.StallSeconds >= 60;
@@ -88,7 +90,7 @@ public static class FullAudit
             long from = i * slice, end = i == Slices - 1 ? disk.Size : from + slice, length = end - from;
             var share = Math.Max(0, budget - Now()) / (Slices - i);
             var plan = r.Whole ? length : Math.Clamp((long)(rate * 1e6 * share) / Block * Block, Math.Min(Block, length), length);
-            var at = from + (plan >= length ? 0 : dice.NextInt64((length - plan) / 4096 + 1) * 4096); var stop = at + plan; var began = Now(); var tone = 'o'; bool real = false, empty = false;
+            var at = from + (plan >= length ? 0 : dice.NextInt64((length - plan) / 4096 + 1) * 4096); var stop = at + plan; var began = Now(); var tone = 'o'; long hollow = 0; var good = new List<(long At, int Count, double Ms, bool Busy)>();
             for (; at < stop && !Over(); at += Block)
             {
                 var count = (int)Math.Min(Block, stop - at);
@@ -110,20 +112,27 @@ public static class FullAudit
                 }
                 if (error != 0) continue;
                 moved += count; latest = count / 1e3 / Math.Max(ms, .001);
-                if (kind == DiskKind.Hdd && latest > 300) { r.Hollow += count; empty = true; continue; }
-                r.Read += count; real = true; speeds.Add(at, count, ms, busy);
+                if (kind == DiskKind.Hdd && latest > 300) { hollow += count; continue; }
+                good.Add((at, count, ms, busy));
                 if (!hung) rate = .98 * rate + .02 * latest;
                 var now = Now(); if (now - told < .5) continue; told = now;
                 report(new("Varrendo o disco", 100.0 * i / Slices, latest, moved / 1e3 / Math.Max(spent, .001), at, disk.Size, Math.Max(0, expected * (Slices - i) / Slices)) { Slow = r.Stalls + r.BusyStalls, SlowBusy = r.BusyStalls, Areas = speeds.Found });
                 if (!r.Whole && at + Block < stop && Now() - began > 4 * Math.Max(share, .2)) break; // não deixa um pedaço lento comer o tempo dos outros
             }
+            // O pulo da cabeça faz a primeira resposta vazia parecer leitura de verdade. Se a parte está quase toda vazia, nada nela conta como lido.
+            var solid = good.Sum(x => (long)x.Count);
+            if (hollow >= solid && hollow > 0) { r.Hollow += hollow + solid; if (tone == 'o') tone = 'v'; }
+            else if (solid > 0)
+            {
+                r.Hollow += hollow; r.Read += solid; r.RealSlices++;
+                foreach (var x in good) { speeds.Add(x.At, x.Count, x.Ms, x.Busy); realMs += x.Ms; }
+            }
             if (ct.IsCancellationRequested) break;
-            if (tone == 'o' && !real && empty) tone = 'v';
             r.Slices = i + 1; var c = (int)((long)i * MapCells / Slices);
             if ("-vol x".IndexOf(tone) > "-vol x".IndexOf(map[c])) { map[c] = tone; cell(c, tone switch { 'x' => "bad", 'l' => "slow", 'v' => "skip", _ => "ok" }); }
         }
         r.Whole &= r.Slices == Slices; r.Stopped = ct.IsCancellationRequested; r.Enough = !r.Stopped && !r.Disconnected && r.Slices < Slices && Over();
-        r.Ran = Now(); r.Mbps = spent > 0 ? moved / 1e3 / spent : 0; r.Areas = speeds.Areas(); r.Map = new string(map);
+        r.Ran = Now(); r.Mbps = realMs > 0 ? r.Read / 1e3 / realMs : 0; r.Whole &= r.Hollow <= r.Size / 100; r.Areas = speeds.Areas(); r.Map = new string(map);
 
         // Trecho lento só conta se continuar lento na volta.
         foreach (var area in r.Areas)
@@ -169,7 +178,8 @@ public static class FullAudit
         if (q is not null) steps.Add(new(q.Wrote ? "Ler e gravar em ordem sorteada" : "Ler em ordem sorteada", Culprit.Failed(q) ? "ruim" : q.Clean ? "ok" : "atencao",
             $"{q.Visits:N0} paradas em {q.Regions} regiões. " + (q.Clean ? "Nenhum erro e nenhuma travada." : $"{N(q.Stalls, "travada", "travadas")} (a pior de {q.WorstMs / 1000:0.#} s), {N(q.Errors, "erro", "erros")} e {N(q.Mismatches, "dado trocado", "dados trocados")}." + (q.Disconnected ? " O disco sumiu do Windows." : ""))));
         steps.Add(w is null ? new("Varredura do disco", "pulado", "Não precisou: o defeito já estava provado.") : new("Varredura do disco", w.Failed ? "ruim" : w.Stalls > 0 || w.Areas.Any(x => x.Again == true) || w.Slices < Slices ? "atencao" : "ok",
-            (w.Whole ? $"Li o disco inteiro, a {w.Mbps:N0} MB/s. " : $"Li {100 * w.Coverage:0.#}% do disco, passando por {w.Slices:N0} de 1.000 partes, a {w.Mbps:N0} MB/s. ")
+            (w.Whole ? $"Li o disco inteiro, a {w.Mbps:N0} MB/s. " : Empty(w) ? $"Passei por {w.Slices:N0} de 1.000 partes, mas o HD só leu o prato em {w.RealSlices:N0}: o resto está vazio e ele responde sem ler. "
+                : $"Li {100 * w.Coverage:0.#}% do disco, passando por {w.Slices:N0} de 1.000 partes, a {w.Mbps:N0} MB/s. ")
             + (w.Bad + w.Flaky + w.Stalls == 0 && !w.Disconnected ? "Nenhum ponto falhou." : $"{N(w.Bad, "ponto não leu", "pontos não leram")}, {N(w.Flaky, "leu só na segunda vez", "leram só na segunda vez")} e {N(w.Stalls, "travada", "travadas")}.")
             + (w.Areas.Count(x => x.Again == true) is > 0 and var slow ? $" {N(slow, "trecho continua lento", "trechos continuam lentos")}." : "")));
         steps.Add(st is null ? new("Pontos aleatórios sem parar", "pulado", "Não precisou: o defeito já estava provado.") : new("Pontos aleatórios sem parar", !Steady(st) ? "ruim" : st.Clean ? "ok" : "atencao",
@@ -179,8 +189,8 @@ public static class FullAudit
 
         a.Limits = [];
         if (q is { Wrote: false }) a.Limits.Add($"A gravação não foi testada{(q.ReadOnlyWhy is { } why ? $", porque {why}" : "")}.");
-        if (w is { Whole: false, Spread99: { } n }) a.Limits.Add($"Não leu tudo. Uma área ruim de {2.0 * w.Size / Slices / 1e9:0.##} GB ou mais teria sido atravessada, e {N(n, "ponto ruim espalhado", "pontos ruins espalhados")} ou mais teriam 99% de chance de aparecer. Um defeito isolado menor que isso pode ter escapado.");
-        if (w is { Hollow: > 0 } && w.Hollow > w.Size / 100) a.Limits.Add("Parte do HD está vazia, e ele responde essa área sem ler o prato." + (proven is { } day ? $" O teste do disco inteiro de {day:dd/MM/yyyy} cobre essa parte." : " Pra provar essa parte, só um zeramento completo."));
+        if (w is { Whole: false, Spread99: { } n } && !Empty(w)) a.Limits.Add($"Não leu tudo. Uma área ruim de {2.0 * w.Size / Slices / 1e9:0.##} GB ou mais teria sido atravessada, e {N(n, "ponto ruim espalhado", "pontos ruins espalhados")} ou mais teriam 99% de chance de aparecer. Um defeito isolado menor que isso pode ter escapado.");
+        if (w is not null && Empty(w)) a.Limits.Add("Hoje não deu pra testar a superfície das partes vazias, porque o HD responde sem ler o prato." + (proven is { } day ? $" Pra elas, vale o zeramento ou a leitura do disco inteiro de {day:dd/MM/yyyy}, que terminou sem erro." : " Pra provar essa parte, só um zeramento completo."));
         a.Limits.Add("O laudo vale pro momento do teste. Nenhum teste prevê toda falha: mantenha cópia do que é importante.");
 
         var failed = steps.Any(s => s.State == "ruim") || r.Verdict.Level == Level.Ruim;
@@ -193,7 +203,9 @@ public static class FullAudit
             : busy ? ("inconclusivo", "Inconclusivo", "Outros programas disputaram o disco durante o teste. Feche tudo e repita.")
             : thin ? ("inconclusivo", "Inconclusivo", "Não falhou, mas consegui ler pouco do disco de verdade. Faça o Teste completo ou zere antes.")
             : r.Verdict.Level == Level.Cuidado || steps.Any(s => s.State == "atencao") ? ("ressalvas", "Aprovado com ressalvas", "Passou nos testes de agora, mas tem sinais que pedem atenção. Não deixe nada importante só nele.")
-            : ("aprovado", "Aprovado", w!.Whole ? "Passou em todas as etapas, com o disco inteiro lido." : "Passou em todas as etapas.");
+            : ("aprovado", "Aprovado", w!.Whole ? "Passou em todas as etapas, com o disco inteiro lido."
+                : Empty(w) && proven is { } full ? $"Passou em todas as etapas. A superfície das partes vazias conta com o teste do disco inteiro de {full:dd/MM/yyyy}." : "Passou em todas as etapas.");
     }
+    private static bool Empty(SweepResult w) => w.Hollow > w.Size / 100;
     internal static bool Steady(StabilityResult s) => s is { Failed: 0, Mismatches: 0, CrcAdded: 0, Disconnected: false, Hangs: < 3 };
 }
