@@ -26,7 +26,8 @@ By **PoolTroniCs**
 - **Velocidade esperada ao vivo:** compara cada parte do disco com o que ele mesmo já fez, com outro igual ou com a ficha do fabricante, e avisa na hora se cair. Sabe que HD fica mais lento perto do final.
 - **Nota de velocidade:** de 0 a 100, comparando com discos do mesmo tipo e com o próprio disco no passado. Se o PC estava ocupado ou o limite pode ser o USB, não desconta.
 - **Disco lento ou PC congestionado:** nos testes longos, volta em cada engasgo. Se repetir no mesmo lugar é o disco; se não, foi passageiro.
-- **Dar sobrevida:** regrava os pontos ruins e cria a partição longe deles, pra usar um disco com defeito só com coisa sem importância. Não conserta peça gasta.
+- **Possível batida de agulha:** em HD, junta os sinais mecânicos do SMART e as travadas longas, avisa na hora e pede pra pessoa escutar o disco.
+- **Dar sobrevida:** regrava os pontos ruins, isola os trechos com engasgos e cria as partições longe deles, pra usar um disco com defeito só com coisa sem importância. Não conserta peça gasta.
 - Recupera arquivos de disco em RAW, só lendo ele: diz o que aconteceu, abre NTFS, exFAT e FAT32 com nome e pasta, mostra a prévia das fotos e, se a lista sumiu, busca fotos, vídeos, músicas e documentos pelo conteúdo. Salva sempre em outro disco.
 - Na recuperação, mostra também o começo de PDF, texto e Office antes de salvar, continua a busca de onde parou e gera um relatório em PDF do que voltou e do que se perdeu.
 - Verifica restos: procura no disco o que um programa de recuperação ainda acharia, por amostra ou lendo tudo. Só lê.

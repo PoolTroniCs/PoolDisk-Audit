@@ -8,7 +8,7 @@ const colors = { ok: '#19e3ff', slow: '#ffc02e', bad: '#ff4766', wipe: '#8a5cff'
 const of = id => { if (!state.has(id)) state.set(id, { busy: null, pct: 0, stage: '', cells: [], total: 400, report: null, changes: [], rows: [], message: '' }); return state.get(id); };
 
 function receive(m) {
-  if (m.type === 'hello') { $('version').textContent = 'versão ' + m.version; admin = m.admin; $('admin').hidden = admin; setSound(m.sound); if (m.first) openGuide(0); return; }
+  if (m.type === 'hello') { $('version').textContent = 'versão ' + m.version; admin = m.admin; $('admin').hidden = admin; setSound(m.sound); version = m.version.split(' ')[0]; seen = m.seen ?? ''; if (m.first) openGuide(0); else if (unseen().length) openGuide(-1); return; }
   if (m.type === 'update') { onUpdate(m); return; }
   if (m.type === 'disks') {
     disks = m.disks;
@@ -160,7 +160,7 @@ const speedText = n => nf(n, n < 10 ? 1 : 0);
 function drawLive(s) {
   const l = s.live;
   $('stageName').textContent = s.stage;
-  drawPause(s); drawRhythm(s);
+  drawPause(s); drawRhythm(s); drawKnock(s);
   if (s.pause) $('headline').textContent = 'Pausado'; else $('headline').replaceChildren(speedText(l.mbps), el('small', 'MB/s'));
   $('bar').firstElementChild.style.transform = `scaleX(${s.pct / 100})`;
   $('liveStats').replaceChildren(...[
@@ -183,6 +183,19 @@ function drawLive(s) {
   c.beginPath(); c.arc(Math.min(W - 9, Math.max(9, x)), y(v), 9, 0, 7); c.fillStyle = '#eef4ff'; c.fill();
 }
 
+// O app não escuta o disco: quando ele trava demais, pede pra pessoa escutar. Pergunta de novo só se piorar muito.
+function drawKnock(s) {
+  const n = s.live?.hangs ?? 0, d = disks.find(x => x.id === current), kind = s.report?.disk.kind ?? d?.kind;
+  const ask = kind === 'hdd' && !s.pause && n >= (s.heard ? s.heard * 4 : 3);
+  if (ask && $('knock').hidden) chime('cuidado');
+  $('knock').hidden = !ask; if (!ask) return;
+  const text = `Travou ${nf(n)} vezes por mais de 2 segundos, sem outro programa disputando. Encoste o ouvido no disco, sem mexer nele: tem um estalo repetido, tipo "clec, clec"?`;
+  if ($('knockText').textContent !== text) $('knockText').textContent = text;
+}
+for (const [id, yes] of [['knockYes', true], ['knockNo', false]]) $(id).onclick = () => {
+  const s = of(current); s.heard = s.live?.hangs || 1; $('knock').hidden = true; post({ cmd: 'heard', id: current, yes });
+  if (yes) { s.stage = 'Parando'; drawView(); }
+};
 function drawRhythm(s) {
   const r = s.pause ? null : s.live?.rhythm; $('rhythm').hidden = !r; if (!r) return;
   $('rhythm').className = r.level; $('rhythmNow').textContent = Math.min(r.percent, 100) + '%';
@@ -488,7 +501,7 @@ $('labelYes').onclick = () => { $('labelBox').close(); savePdf({ items: labelIte
 // Teste completo de leitura e preparo. Guarda o disco escolhido: a lista pode mudar com a janela aberta.
 let asking = null;
 const about = id => { const d = disks.find(x => x.id === id), r = of(id).report; return [of(id).nick, r?.smart?.model ?? d.model, size(d.size), 'serial ' + (r?.smart?.serial ?? (d.serial || 'não informado'))].filter(Boolean).join(' · '); };
-function begin(id, busy, stage) { Object.assign(of(id), { busy, trace: null, aim: null, heat: null, pause: null, pct: 0, live: null, stage, message: '', failed: false, good: false }); updateItem(id); drawView(); }
+function begin(id, busy, stage) { Object.assign(of(id), { busy, trace: null, aim: null, heard: 0, heat: null, pause: null, pct: 0, live: null, stage, message: '', failed: false, good: false }); updateItem(id); drawView(); }
 $('read').onclick = () => {
   asking = current; const d = disks.find(x => x.id === asking), r = of(asking).report, real = r.speed.map(p => p.mbps).filter(x => r.disk.kind !== 'hdd' || x <= 300);
   const h = d.size / 1e6 / (real.length ? real.reduce((a, b) => a + b) / real.length : r.disk.kind === 'hdd' ? 130 : 400) / 3600;
@@ -698,17 +711,25 @@ $('prepareYes').onclick = () => {
   post({ cmd: 'prepare', id: asking, system: document.querySelector('[name=prepareSystem]:checked').value, mbr: $('prepareMbr').checked, name: $('prepareName').value });
 };
 // Sobrevida: o mapa dos pontos ruins vem do último zeramento com conferência completa
-let reviveErase = false;
+let reviveErase = false, reviveRead = false;
 $('revive').onclick = () => post({ cmd: 'reviveSetup', id: current });
 function openRevive(m) {
-  asking = m.id; reviveErase = !!m.no && m.erase; $('reviveDisk').textContent = about(asking);
-  $('reviveInfo').textContent = m.no ?? (m.weak ? `No zeramento de ${date(m.when)} achei ${nf(m.weak)} ${m.weak === 1 ? 'ponto ruim' : 'pontos ruins'}. Leva poucos minutos.` : `O zeramento de ${date(m.when)} não achou ponto ruim. Dá pra usar Preparar disco, sem perder espaço.`);
-  $('reviveInfo').classList.toggle('warn', !!m.no); $('reviveYes').hidden = !!m.no && !reviveErase;
-  $('reviveYes').textContent = reviveErase ? 'Zerar pra achar os pontos' : 'Dar sobrevida';
+  asking = m.id; reviveErase = !!m.no && m.erase; reviveRead = !!m.no && m.read; $('reviveDisk').textContent = about(asking);
+  $('reviveInfo').textContent = m.no ?? reviveFound(m);
+  $('reviveInfo').classList.toggle('warn', !!m.no); $('reviveYes').hidden = !!m.no && !reviveErase && !reviveRead;
+  $('reviveYes').textContent = reviveRead ? 'Rodar Teste completo' : reviveErase ? 'Zerar pra achar os pontos' : 'Dar sobrevida';
   $('reviveBox').showModal(); $('reviveNo').focus();
+}
+function reviveFound(m) {
+  const hdd = of(m.id).report?.disk.kind === 'hdd', zones = hdd ? m.zones : [];
+  const where = zones.map(z => `${nf(z.from / 1e9)} a ${nf(z.to / 1e9)} GB`).join(', ');
+  const found = [m.weak && `${nf(m.weak)} ${m.weak === 1 ? 'ponto ruim' : 'pontos ruins'}`, zones.length && `${nf(zones.length)} ${zones.length === 1 ? 'trecho que engasgou' : 'trechos que engasgaram'} (${where})`].filter(Boolean).join(' e ');
+  const wide = hdd && m.scattered ? ' Os engasgos estão espalhados pelo disco todo, então não dá pra fugir deles.' : '';
+  return found ? `No teste de ${date(m.when)} achei ${found}. Leva poucos minutos.${wide}` : wide ? `No teste de ${date(m.when)} não achei ponto ruim fixo.${wide} Isolar não resolve.` : `O teste de ${date(m.when)} não achou ponto ruim. Dá pra usar Preparar disco, sem perder espaço.`;
 }
 $('reviveNo').onclick = () => $('reviveBox').close();
 $('reviveYes').onclick = () => {
+  if (reviveRead) { $('reviveBox').close(); $('read').onclick(); return; }
   if (reviveErase) { $('reviveBox').close(); $('erase').onclick(); $('eraseFull').checked = true; eraseTime(); return; }
   const id = asking;
   askSure(id, 'Regravo os pontos ruins e crio uma partição nova. O que estiver nele não volta.', () => {
@@ -837,6 +858,7 @@ const drawing = {
   plug: '<rect x="8" y="16" width="46" height="48" rx="5"/><circle cx="31" cy="38" r="13"/><path d="M54 40h22M76 30h14v20H76zM90 35h8M90 45h8"/>',
   click: '<rect x="8" y="12" width="104" height="34" rx="6"/><path d="M30 29h60M74 40l8 28 6-11 12-4z"/>',
   lights: '<circle class="g" cx="22" cy="40" r="14"/><circle class="y" cx="60" cy="40" r="14"/><circle class="r" cx="98" cy="40" r="14"/>',
+  listen: '<path d="M8 62h18l10-30 12 44 12-58 12 44 8-14h32"/><circle cx="60" cy="10" r="5"/>',
   care: '<path d="M60 10l34 58H26zM60 32v17M60 57v1"/>',
 };
 const pages = [
@@ -844,6 +866,7 @@ const pages = [
   ['plug', '1. Ligue o disco', ['Pode ser dentro do PC ou por um adaptador USB. Ele aparece sozinho na lista da esquerda.', 'Se o Windows perguntar se você quer formatar, clique em Cancelar. Formatar pode apagar seus arquivos.']],
   ['click', '2. Clique em Analisar', ['Escolha o disco na lista e clique no botão azul Analisar. Costuma levar de segundos a poucos minutos.', 'Analisar só lê. Seus arquivos ficam como estão.']],
   ['lights', '3. Olhe a cor', [['bom', 'Verde:', 'pode usar de boa.'], ['cuidado', 'Amarelo:', 'copie o que é importante pra outro lugar e fique de olho.'], ['ruim', 'Vermelho:', 'salve seus arquivos agora e troque o disco.'], 'Mesmo no verde, tenha sempre uma cópia do que você não pode perder.']],
+  ['listen', 'Enquanto ele trabalha', [['bom', 'Verde:', 'a velocidade está normal pra esse disco.'], ['cuidado', 'Amarelo ou vermelho:', 'está mais lento do que devia. Eu digo se parece o disco ou o PC ocupado.'], 'Se um HD fizer um estalo repetido, tipo "clec, clec", clique em Parar. Pode ser a peça que lê o disco falhando.']],
   ['care', 'Só um cuidado', ['Alguns botões apagam o disco inteiro, como Zerar disco. Antes de apagar, eu sempre mostro o nome do disco e pergunto se você tem certeza.', 'Na dúvida, clique em Não.']],
 ];
 const goals = [
@@ -853,12 +876,23 @@ const goals = [
   ['erase', 'Apagar tudo pra vender ou doar', 'Não tem volta: os arquivos somem.', true],
   ['prepare', 'Deixar um disco vazio pronto pra usar', 'Pra ele aparecer no Explorador do Windows.'],
   ['capacity', 'Descobrir se o disco é falso', 'Pra disco que diz ter mais espaço do que tem.'],
+  ['revive', 'Usar mais um pouco um disco com defeito', 'Só pra coisa que você pode perder. Apaga tudo.', true],
   ['stable', 'Entender por que ele cai ou desconecta', 'Procuro mau contato no cabo ou no adaptador.'],
 ];
+// Novidades de cada versão, em português simples. Toda versão nova entra aqui: os testes conferem.
+const news = [
+  ['0.18.0', ['Se um HD travar demais, eu aviso que pode ser batida de agulha e peço pra você escutar ele.', 'Dar sobrevida agora isola os trechos que engasgam e aproveita o que está bom dos dois lados.', 'Depois de cada atualização, esta tela conta o que mudou.']],
+  ['0.17.0', ['Enquanto o disco trabalha, eu mostro se a velocidade está normal pra ele.', 'Ao continuar um zeramento, o gráfico volta de onde parou.']],
+  ['0.16.0', ['O botão "Me ajuda a usar" mostra onde clicar pra cada coisa.']],
+];
+const newer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if (x[i] !== (y[i] || 0)) return x[i] > (y[i] || 0); return false; };
+let version = '', seen = '';
+const unseen = () => news.filter(([v]) => newer(v, seen || '0.0.0') && !newer(v, version));
 let page = 0, wanted = null;
-function openGuide(n) { page = n; drawGuide(); if (!$('guideBox').open) $('guideBox').showModal(); $('guideBox').scrollTop = 0; (n < pages.length ? $('guideNext') : $('guideText').querySelector('button')).focus({ preventScroll: true }); }
+function openGuide(n) { page = n; drawGuide(); if (!$('guideBox').open) $('guideBox').showModal(); $('guideBox').scrollTop = 0; (n >= 0 && n < pages.length ? $('guideNext') : n < 0 ? $('guideSkip') : $('guideText').querySelector('button')).focus({ preventScroll: true }); }
 function drawGuide() {
-  const last = page === pages.length, [art, title, lines] = last ? ['', 'O que você quer fazer?', []] : pages[page];
+  const last = page === pages.length, fresh = page < 0, shown = unseen().length ? unseen() : news;
+  const [art, title, lines] = fresh ? ['hello', 'O que mudou no app', shown.flatMap(([v, list]) => [['bom', 'Versão ' + v, ''], ...list])] : last ? ['', 'O que você quer fazer?', []] : pages[page];
   $('guideArt').hidden = last; $('guideArt').innerHTML = last ? '' : `<svg class="${art}" viewBox="0 0 120 80" aria-hidden="true">${drawing[art]}</svg>`; // desenho fixo do app
   $('guideTitle').textContent = title;
   $('guideText').replaceChildren(...lines.map(x => {
@@ -868,14 +902,15 @@ function drawGuide() {
     const b = el('button', null, 'goal' + (danger ? ' danger' : '')); b.append(el('b', name), el('span', text));
     b.onclick = () => { $('guideBox').close(); if (viewing) showPast(false); wanted = id; drawView(); showTip(); }; return b;
   })) : []));
-  $('guideDots').textContent = last ? '' : `${page + 1} de ${pages.length}`;
-  $('guideSkip').textContent = last ? 'Fechar' : 'Pular'; $('guideBack').textContent = last ? 'Ver o passo a passo' : 'Voltar'; $('guideBack').hidden = page === 0; $('guideNext').hidden = last;
+  $('guideDots').textContent = last || fresh ? '' : `${page + 1} de ${pages.length}`;
+  $('guideSkip').textContent = last || fresh ? 'Fechar' : 'Pular'; $('guideBack').textContent = last ? 'Ver o passo a passo' : 'Voltar'; $('guideBack').hidden = page <= 0; $('guideNext').hidden = last; $('guideNext').textContent = fresh ? 'Ver o passo a passo' : 'Próximo'; $('guideNews').hidden = !last;
 }
 $('guide').onclick = () => openGuide(pages.length);
 $('guideNext').onclick = () => openGuide(page + 1);
 $('guideBack').onclick = () => openGuide(page === pages.length ? 0 : page - 1);
+$('guideNews').onclick = () => openGuide(-1);
 $('guideSkip').onclick = () => $('guideBox').close();
-$('guideBox').onclose = () => post({ cmd: 'guideSeen' });
+$('guideBox').onclose = () => { seen = version; post({ cmd: 'guideSeen' }); };
 $('tipOther').onclick = () => openGuide(pages.length);
 $('tipClose').onclick = () => { wanted = null; showTip(); };
 
@@ -885,7 +920,7 @@ function nextStep(d) {
   const s = of(d.id), r = s.report, name = s.nick || d.model, other = disks.length > 1 ? ` Escolhido agora: ${name}. Se não for esse, clique no certo na lista.` : '';
   if (s.busy) return ['Estou trabalhando.', 'Espere terminar e não tire o disco. Se precisar, clique em Parar.'];
   if (!admin && wanted !== 'check') return ['Falta permissão.', 'Feche o app, clique nele com o botão direito e escolha "Executar como administrador".'];
-  if (d.isSystem && ['image', 'erase', 'prepare', 'capacity'].includes(wanted)) return ['Esse é o disco do Windows.', 'Não faço isso nele. Clique em outro disco na lista.'];
+  if (d.isSystem && ['image', 'erase', 'prepare', 'capacity', 'revive'].includes(wanted)) return ['Esse é o disco do Windows.', 'Não faço isso nele. Clique em outro disco na lista.'];
   if (wanted === 'image') return ['Não analise esse disco.', 'Vá direto em Resgate pra arquivo: cada leitura pode ser uma das últimas.' + other, 'image'];
   if (!r) return ['Clique em Analisar.', 'Só leio, não apago nada. Quando terminar, eu mostro o próximo passo.' + other, 'go'];
   const level = r.verdict.level;
@@ -899,6 +934,7 @@ function nextStep(d) {
     erase: ['Clique em Zerar disco.', 'Apaga tudo e não tem volta. Pra vender ou doar, escolha Completo.' + other],
     prepare: ['Clique em Preparar disco.', 'Crio a partição e formato. Só aceito disco vazio.' + other],
     capacity: ['Clique em "É falso?".', 'O disco precisa estar sem arquivos. Num disco grande e bom, leva horas.'],
+    revive: ['Clique em Dar sobrevida.', 'Se faltar algum teste antes, eu digo qual. Tudo que estiver nele é apagado.' + other],
     stable: ['Clique em Estabilidade.', 'Leio por alguns minutos pra achar mau contato. Não gravo nada.'],
   }[wanted];
   return $(wanted).disabled ? ['Agora não dá.', $(wanted).title || 'Esse botão está travado nesse momento. Veja se outro disco está trabalhando.'] : [...say, wanted];

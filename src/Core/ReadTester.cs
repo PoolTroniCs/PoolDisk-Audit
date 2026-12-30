@@ -50,7 +50,7 @@ public static class ReadTester
                     Alive(again);
                     if (again == 0) continue;
                     result.Bad++;
-                    if (result.BadAt.Count < 20) result.BadAt.Add(at + p);
+                    if (result.BadAt.Count < MaxBad) result.BadAt.Add(at + p);
                 }
                 if (ct.IsCancellationRequested) { result.Stopped = true; break; }
                 if (result.Bad > before) cellBad = true; else { result.Slow++; cellSlow = true; } // leu na segunda vez: é aviso, não defeito

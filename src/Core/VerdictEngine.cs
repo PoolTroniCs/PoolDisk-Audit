@@ -12,7 +12,7 @@ public static class VerdictEngine
     /// <param name="proven">Último teste do disco inteiro que passou, se ainda serve de prova.</param>
     /// <param name="when">Data da análise. Sem ela, vale agora.</param>
     public static Verdict Evaluate(SmartData? s, SurfaceResult? surface, DiskKind kind, CapacityResult? capacity = null, EraseResult? erase = null, ThermalResult? thermal = null,
-        DateTime? proven = null, DateTime? when = null, ReadResult? fullRead = null, StabilityResult? stability = null, SelfTestResult? selfTest = null, RescueResult? rescue = null, SpeedScore? speed = null, ReviveResult? revive = null)
+        DateTime? proven = null, DateTime? when = null, ReadResult? fullRead = null, StabilityResult? stability = null, SelfTestResult? selfTest = null, RescueResult? rescue = null, SpeedScore? speed = null, ReviveResult? revive = null, KnockResult? knock = null)
     {
         var reasons = new List<Reason>();
         var score = 100;
@@ -131,8 +131,11 @@ public static class VerdictEngine
                 if (pace.Mates.Count == 0) Add(Level.Cuidado, 31, $"O Windows precisou destravar o disco {pace.Resets} {(pace.Resets == 1 ? "vez" : "vezes")} {work}", "Ele estava sozinho na controladora. Troque o cabo e a porta e repita: se continuar, é o disco.");
                 else Add(Level.Bom, 3, $"A controladora travou {pace.Resets} {(pace.Resets == 1 ? "vez" : "vezes")} {work}", $"O Windows não diz qual disco causou. Na mesma controladora estava: {string.Join(", ", pace.Mates)}. Repita só com este ligado.");
         }
+        if (knock is not null)
+            Add(knock.Strong ? Level.Ruim : Level.Cuidado, knock.Strong ? 70 : 31, knock.Strong ? "Fortes sinais de batida de agulha" : "Possível batida de agulha",
+                $"Sinais: {string.Join("; ", knock.Signs)}. " + (knock.Strong ? "Pare de usar. Se tem algo importante nele, vá direto em Resgate pra arquivo." : "Eu não escuto o disco: encoste o ouvido nele trabalhando. Se ouvir estalo repetido, pare e use o Resgate pra arquivo. Cabo ou energia ruim também travam assim."));
         if (revive is { } life2)
-            Add(Level.Cuidado, 31, "Disco em sobrevida", (life2.Treated == 0 ? "Não tinha ponto ruim pra regravar. " : $"Regravei {life2.Treated} pontos ruins e {life2.Healed} voltaram. ") + $"Está usando {life2.Length / 1e9:N0} de {life2.Size / 1e9:N0} GB. Pode falhar sem avisar: só coisa que você pode perder.");
+            Add(Level.Cuidado, 31, "Disco em sobrevida", (life2.Treated == 0 ? "Não tinha ponto ruim pra regravar. " : $"Regravei {life2.Treated} pontos ruins e {life2.Healed} voltaram. ") + $"Está usando {life2.Length / 1e9:N0} de {life2.Size / 1e9:N0} GB{(life2.Parts > 1 ? $", em {life2.Parts} partições" : "")}{(life2.Zones > 0 ? ", longe dos trechos que engasgaram" : "")}. Pode falhar sem avisar: só coisa que você pode perder.");
         if (thermal is not null && thermal.Max >= thermal.Limit)
         {
             var time = thermal.SecondsOver >= 60 ? $"uns {thermal.SecondsOver / 60:0} min" : "menos de 1 min";

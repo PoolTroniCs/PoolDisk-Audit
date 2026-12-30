@@ -109,7 +109,14 @@ public sealed class PaceResult
     public int Resets { get; set; }
     public List<string> Mates { get; set; } = [];
     public List<long> ConfirmedAt { get; set; } = [];
+    /// <summary>Travadas longas com o PC livre.</summary>
+    public int Hangs { get; set; }
+    /// <summary>Regiões onde os engasgos se juntaram com o PC livre, mesmo que na volta tenham respondido bem.</summary>
+    public List<SlowZone> Zones { get; set; } = [];
 }
+
+/// <summary>Um trecho do disco com vários engasgos, em bytes.</summary>
+public sealed record SlowZone(long From, long To, int Count);
 
 /// <summary>
 /// Separa disco lento de PC congestionado. Marca cada engasgo, anota quem mais usava o disco naquela hora e, no final,
@@ -121,7 +128,19 @@ public sealed class Pace(ILoad? load = null)
     private readonly Queue<double> _recent = []; private bool _busy; private int _row; private long _last = -1, _looked = Stopwatch.GetTimestamp();
     public List<SlowSpot> Spots { get; init; } = [];
 
-    public Live Tell(Live l) => l with { Crowded = _busy, Slow = Spots.Count, SlowBusy = Spots.Count(s => s.Busy) };
+    public Live Tell(Live l) => l with { Crowded = _busy, Slow = Spots.Count, SlowBusy = Spots.Count(s => s.Busy), Hangs = Hangs };
+    private int Hangs => Spots.Count(s => !s.Busy && s.Ms >= Knock.HangMs);
+
+    /// <summary>Junta engasgos vizinhos. Com o PC ocupado não conta, e poucos soltos não formam região.</summary>
+    public static List<SlowZone> Group(IEnumerable<SlowSpot> spots)
+    {
+        const long near = 4L << 30; const int least = 5;
+        var zones = new List<SlowZone>();
+        foreach (var s in spots.Where(s => !s.Busy).OrderBy(s => s.At))
+            if (zones.Count > 0 && s.At - zones[^1].To < near) zones[^1] = zones[^1] with { To = s.At + s.Count, Count = zones[^1].Count + 1 };
+            else zones.Add(new(s.At, s.At + s.Count, 1));
+        return [.. zones.Where(z => z.Count >= least)];
+    }
 
     /// <summary>Mudou de gravar pra ler: o normal é outro.</summary>
     public void Restart() { _recent.Clear(); _row = 0; }
@@ -156,6 +175,6 @@ public sealed class Pace(ILoad? load = null)
             else { load?.Look(); ms = again(s.At, s.Count); var calm = !(load?.Look().Busy ?? false) || ms is null; s.Again = ms is null || ms > Math.Max(Floor, 3 * s.Normal) ? calm ? true : null : false; }
         }
         var sure = Spots.Where(s => s.Again == true).ToList(); var gone = Spots.Where(s => s.Again == false).ToList();
-        return new() { Slow = Spots.Count, Confirmed = sure.Count, Passed = gone.Count, Busy = gone.Count(s => s.Busy), ConfirmedAt = [.. sure.Select(s => s.At).Order().Take(100)] };
+        return new() { Slow = Spots.Count, Confirmed = sure.Count, Passed = gone.Count, Busy = gone.Count(s => s.Busy), ConfirmedAt = [.. sure.Select(s => s.At).Order().Take(100)], Hangs = Hangs, Zones = Group(Spots) };
     }
 }

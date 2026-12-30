@@ -14,6 +14,8 @@ public sealed record Live(string Stage, double Pct, double Mbps, double Average,
     /// <summary>Engasgos até agora, e em quantos o PC estava ocupado.</summary>
     public int? Slow { get; init; }
     public int SlowBusy { get; init; }
+    /// <summary>Travadas longas sem ninguém disputando: podem ser a cabeça de leitura tentando de novo.</summary>
+    public int Hangs { get; init; }
     /// <summary>Segundos trabalhando, sem contar as pausas.</summary>
     public double Clock { get; init; }
     /// <summary>Outro programa usa o disco agora, ou o processador está cheio.</summary>

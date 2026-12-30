@@ -68,6 +68,7 @@
         <div id="live" hidden>
           <div id="pause" role="alert" hidden><strong>PAUSADO: DISCO QUENTE DEMAIS</strong><span id="pauseText"></span><button id="pauseGo" class="ghost">Continuar agora</button></div>
           <div id="rhythm" role="status" hidden><b id="rhythmNow"></b><div><strong id="rhythmTitle"></strong><span id="rhythmText"></span></div></div>
+          <div id="knock" role="alert" hidden><strong>Escute o disco</strong><span id="knockText"></span><div><button id="knockYes" class="danger">Sim, parar agora</button><button id="knockNo" class="ghost">Não, está normal</button></div></div>
           <div id="heat" hidden><b id="heatNow"></b><div><strong id="heatTitle"></strong><span id="heatText"></span></div><div id="heatGraph"></div></div>
           <dl id="liveStats"></dl>
           <canvas id="graph" width="1000" height="260" role="img" aria-label="Velocidade ao longo do disco"></canvas>
@@ -259,7 +260,7 @@
   <h3 id="reviveTitle">Dar sobrevida</h3>
   <p id="reviveDisk"></p>
   <p>Pra usar um disco com defeito por mais um tempo, <b>só com coisa que você pode perder</b>. Não conserta peça gasta, e ele pode parar sem avisar.</p>
-  <ul class="plain"><li>Regravo cada ponto ruim 3 vezes, pro disco trocar os setores pela reserva dele, e leio de volta.</li><li>Em HD, crio a partição longe do que continuou ruim. Em SSD, deixo 10% livre pra controladora.</li><li>O nome no Explorador fica SOBREVIDA, e o veredito nunca volta pra verde.</li></ul>
+  <ul class="plain"><li>Preciso antes de um zeramento completo e de uma leitura do disco inteiro, pra saber onde estão os problemas.</li><li>Regravo cada ponto ruim 3 vezes, pro disco trocar os setores pela reserva dele, e leio de volta.</li><li>Em HD, isolo o que continuou ruim e os trechos que engasgaram. Se sobrar espaço bom dos dois lados, crio mais de uma partição. Em SSD, deixo 10% livre pra controladora.</li><li>Isolar evita a parte ruim, mas não para o desgaste. O nome no Explorador fica SOBREVIDA, e o veredito nunca volta pra verde.</li></ul>
   <p id="reviveInfo"></p>
   <div class="actions"><button id="reviveNo" class="ghost">Cancelar</button><button id="reviveYes" class="primary">Dar sobrevida</button></div>
 </dialog>
@@ -296,7 +297,7 @@
   <div id="guideArt"></div>
   <h3 id="guideTitle"></h3>
   <div id="guideText"></div>
-  <div class="actions"><span id="guideDots" aria-hidden="true"></span><button id="guideSkip" class="ghost">Pular</button><button id="guideBack" class="ghost">Voltar</button><button id="guideNext" class="primary">Próximo</button></div>
+  <div class="actions"><span id="guideDots" aria-hidden="true"></span><button id="guideNews" class="ghost" hidden>O que mudou</button><button id="guideSkip" class="ghost">Pular</button><button id="guideBack" class="ghost">Voltar</button><button id="guideNext" class="primary">Próximo</button></div>
 </dialog>
 <div id="tip" role="status" hidden><p><b id="tipTitle"></b> <span id="tipText"></span></p><button id="tipOther" class="ghost">Outra coisa</button><button id="tipClose" class="ghost">Fechar ajuda</button></div>
 <script src="common.js"></script>

@@ -186,6 +186,8 @@ public sealed class Report
     /// <summary>Velocidade do último trabalho longo contra a esperada.</summary>
     public CruiseResult? Cruise { get; set; }
     public ReviveResult? Revive { get; set; }
+    /// <summary>A pessoa encostou o ouvido no disco: ouviu estalo repetido ou não. Nulo se ninguém respondeu.</summary>
+    public bool? Heard { get; set; }
     public double? WriteMbps { get; set; }
     public ReadResult? FullRead { get; set; }
     public StabilityResult? Stability { get; set; }

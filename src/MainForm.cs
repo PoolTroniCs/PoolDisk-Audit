@@ -222,7 +222,7 @@ internal sealed class MainForm : Form
         {
             case "ready":
                 using (var user = WindowsIdentity.GetCurrent())
-                    Send(new { type = "hello", version = Application.ProductVersion, first = FirstTime(), sound = !File.Exists(MuteFile), admin = new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator) });
+                    Send(new { type = "hello", version = Application.ProductVersion, first = FirstTime(), seen = SeenVersion(), sound = !File.Exists(MuteFile), admin = new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator) });
                 await SendDisksAsync();
                 _ = Task.Run(FinishUpdate);
                 if (_wentBack) Send(new { type = "update", state = "error", message = "A versão nova não abriu direito, então voltei pra que estava funcionando." });
@@ -328,10 +328,10 @@ internal sealed class MainForm : Form
                 });
                 break;
             case "reviveSetup" when id is not null && !_running.ContainsKey(id) && _reports.TryGetValue(id, out var weak):
-                string? no = null; EraseResult? map = null;
-                try { map = LastMap(weak); var hard = DiskDetector.Require(id); Reviver.Check(hard, weak.Smart, map); if (hard.Letters.Length > 0) throw new AppException("Esse disco tem partição. Zere de novo antes, no Completo, com a Conferência completa marcada."); }
+                string? no = null; DiskMap? map = null; var needsRead = false;
+                try { var all = AllOf(weak); map = Reviver.MapOf(all, weak.Disk.Size); needsRead = Reviver.NeedsRead(all, weak.Disk.Size); var hard = DiskDetector.Require(id); if (needsRead && !hard.IsSystem && hard.Letters.Length == 0) throw new AppException("O último zeramento conferiu só uma amostra. Falta ler o disco inteiro pra achar todos os pontos. O Teste completo faz isso, e só lê."); needsRead = false; Reviver.Check(hard, weak.Smart, map); if (hard.Letters.Length > 0) throw new AppException("Esse disco tem partição. Zere de novo antes, no Completo, com a Conferência completa marcada."); }
                 catch (AppException e) { no = e.Message; }
-                Send(new { type = "reviveSetup", id, no, erase = map is null || no?.Contains("tem partição") == true, weak = map?.WeakAt.Count ?? 0, when = map?.When });
+                Send(new { type = "reviveSetup", id, no, read = needsRead, erase = !needsRead && (map is null || no?.Contains("tem partição") == true), weak = map?.Weak.Count ?? 0, zones = map?.Zones.Select(z => new { from = z.From, to = z.To }) ?? [], scattered = map?.Scattered == true, when = map?.When });
                 break;
             case "revive" when id is not null:
                 var agreed = doc.RootElement.GetProperty("confirmed").GetBoolean();
@@ -339,13 +339,18 @@ internal sealed class MainForm : Form
                 {
                     if (!_reports.TryGetValue(id, out var report)) throw new AppException("Analise o disco antes.");
                     var disk = DiskDetector.Require(id); _found.TryRemove(id, out Recovery? stale);
-                    (report.Revive, var letter) = await Reviver.RunAsync(disk, report.Disk.Kind, report.Smart, LastMap(report), agreed, pct => Send(new { type = "progress", id, pct, stage = "Regravando os pontos ruins" }), ct);
+                    (report.Revive, var letter) = await Reviver.RunAsync(disk, report.Disk.Kind, report.Smart, Reviver.MapOf(AllOf(report), report.Disk.Size), agreed, pct => Send(new { type = "progress", id, pct, stage = "Regravando os pontos ruins" }), ct);
                     _rescues.DeleteTo(RescueState.TargetOf(disk));
                     if (HistoryStore.KeyOf(report) is { } key) { _erases.Delete(key); _scans.Delete(key); }
                     Judge(report, null); SaveAndSend(id, report);
                     await SendDisksAsync();
-                    Send(new { type = "prepared", id, letter, system = "NTFS" });
+                    Send(new { type = "prepared", id, letter = string.Join(": e ", letter.ToCharArray()), system = "NTFS" });
                 });
+                break;
+            case "heard" when id is not null && _running.TryGetValue(id, out var listening):
+                var clicking = doc.RootElement.GetProperty("yes").GetBoolean();
+                _heard[id] = clicking; // entra no resultado quando o trabalho terminar
+                if (clicking) listening.Cancel();
                 break;
             case "history": await SendHistoryAsync(); break;
             case "capacity" when id is not null:
@@ -593,7 +598,7 @@ internal sealed class MainForm : Form
                 break;
             case "labels": await LabelsAsync(doc.RootElement); break;
             case "guideSeen":
-                try { Directory.CreateDirectory(DataFolder); File.WriteAllText(GuideFile, ""); }
+                try { Directory.CreateDirectory(DataFolder); File.WriteAllText(GuideFile, Application.ProductVersion); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // só mostra de novo na próxima vez
                 break;
             case "sound":
@@ -804,6 +809,13 @@ internal sealed class MainForm : Form
         Updater.TellWindows(AppContext.BaseDirectory, Application.ProductVersion);
     }
 
+    /// <summary>Até que versão a pessoa já viu as novidades. Vazio em quem usa desde antes disso.</summary>
+    private static string SeenVersion()
+    {
+        try { return File.Exists(GuideFile) ? File.ReadAllText(GuideFile).Trim() : ""; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return Application.ProductVersion; } // melhor não mostrar do que mostrar toda vez
+    }
+
     /// <summary>Quem já analisou algum disco sabe usar: o guia só abre sozinho pra quem está chegando.</summary>
     private static bool FirstTime()
     {
@@ -811,7 +823,7 @@ internal sealed class MainForm : Form
         return !File.Exists(GuideFile) && !(Directory.Exists(old) && Directory.EnumerateFiles(old).Any());
     }
 
-    private EraseResult? LastMap(Report now) => Reviver.LastMap((HistoryStore.KeyOf(now) is { } key ? _history.Load(key) : []).Append(now), now.Disk.Size);
+    private List<Report> AllOf(Report now) => [.. HistoryStore.KeyOf(now) is { } key ? _history.Load(key) : [], now];
 
     /// <summary>Diz pra tela se tem um zeramento parado nesse disco.</summary>
     private void SendResume(string id, Report report)
@@ -829,16 +841,17 @@ internal sealed class MainForm : Form
     {
         if (heat is not null && (report.Thermal is null || heat.Max >= report.Thermal.Max)) report.Thermal = heat;
         if (_cruises.TryRemove(report.Disk.Id, out var pace)) { report.Cruise = pace; if (pace.Tell() is { } slow) report.Notes.Insert(0, slow); }
-        DateTime? proven = null;
+        DateTime? proven = null; KnockResult? knock = null; List<Report> past = [];
         try
         {
-            var past = HistoryStore.KeyOf(report) is { } key ? _history.Load(key) : [];
+            past = HistoryStore.KeyOf(report) is { } key ? _history.Load(key) : [];
             proven = HistoryStore.Proven(past, report); SpeedGrade.Against(report, past);
             // A sobrevida vale enquanto a partição dela existir: zerar ou preparar de novo acaba com ela.
             if (report.Erase is null && report.Disk.Letters.Length > 0 && past.LastOrDefault(r => r.When < report.When) is { Revive: { } life }) report.Revive ??= life;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // sem histórico, só não tem a prova
-        report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity, report.Erase, report.Thermal, proven, report.When, report.FullRead, report.Stability, report.SelfTest, report.Rescue, report.SpeedScore, report.Revive);
+        knock = Knock.Look(report, past);
+        report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity, report.Erase, report.Thermal, proven, report.When, report.FullRead, report.Stability, report.SelfTest, report.Rescue, report.SpeedScore, report.Revive, knock);
     }
 
     private readonly ConcurrentDictionary<string, CruiseResult> _cruises = new();
@@ -982,8 +995,14 @@ internal sealed class MainForm : Form
         catch (OperationCanceledException) { Send(new { type = "canceled", id }); }
         catch (AppException e) { _lastError = e.Message; Send(new { type = "error", id, message = e.Message }); }
         catch (Exception e) { Unexpected(e, id); }
-        finally { _running.TryRemove(id, out _); if (_running.IsEmpty) _ = SetThreadExecutionState(0x80000000); }
+        finally
+        {
+            if (_heard.TryRemove(id, out var yes) && _reports.TryGetValue(id, out var told))
+                try { told.Heard = yes; Judge(told, null); SaveAndSend(id, told); if (yes) SendResume(id, told); } catch (Exception e) { _lastError = e.ToString(); }
+            _running.TryRemove(id, out _); if (_running.IsEmpty) _ = SetThreadExecutionState(0x80000000);
+        }
     }
+    private readonly ConcurrentDictionary<string, bool> _heard = new();
 
     private void Unexpected(Exception e, string? id)
     {

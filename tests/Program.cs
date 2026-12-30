@@ -249,15 +249,53 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
         var treated = Reviver.Treat(sick1, [40L << 20, (40L << 20) + 65536, 80L << 20, 120L << 20], _ => { }, default);
         Check("Sobrevida: separa o que voltou do que continua ruim", treated is { Treated: 3, Healed: 1 } && treated.StillAt.SequenceEqual([40L << 20, 80L << 20]));
         const long tb = 1_000_204_886_016, gib = 1L << 30; bool No(Action a) { try { a(); return false; } catch (AppException) { return true; } }
-        var part = Reviver.Choose(tb, DiskKind.Hdd, [100 * gib, 101 * gib]);
+        var cut = Reviver.Choose(tb, DiskKind.Hdd, [100 * gib, 101 * gib]); var part = cut[^1];
         Check("Sobrevida: HD usa o maior pedaço, com folga da área ruim", part.Start >= 105 * gib && part.Start < 107 * gib && part.Start % (1 << 20) == 0 && part.Start + part.Length <= tb - (32 << 20) && part.Length > 800 * gib);
         Check("Sobrevida: pontos espalhados demais são recusados", No(() => Reviver.Choose(tb, DiskKind.Hdd, [.. Enumerable.Range(0, 12).Select(i => i * 80 * gib)])));
-        Check("Sobrevida: SSD deixa 10% livre, e recusa se continua falhando", Reviver.Choose(tb, DiskKind.Ssd, []).Length is > 890_000_000_000 and < 901_000_000_000 && No(() => Reviver.Choose(tb, DiskKind.Ssd, [gib])));
-        var bay = new DiskInfo("x", 9, "T", "", tb, "SATA", DiskKind.Hdd, false, []); var chart = new EraseResult { Size = tb, Erased = tb, FullCheck = true };
+        Check("Sobrevida: SSD deixa 10% livre, e recusa se continua falhando", Reviver.Choose(tb, DiskKind.Ssd, []) is [{ Length: > 890_000_000_000 and < 901_000_000_000 }] && No(() => Reviver.Choose(tb, DiskKind.Ssd, [gib])));
+        var bay = new DiskInfo("x", 9, "T", "", tb, "SATA", DiskKind.Hdd, false, []); var chart = new DiskMap();
         SmartData fine = SmartReader.Parse(Ata(7200, true, R("60")))!, dying1 = SmartReader.Parse(Ata(7200, false, R("0")))!;
         Check("Sobrevida: recusa Windows, SMART reprovado, sem SMART, sem mapa e defeito demais", No(() => Reviver.Check(bay with { IsSystem = true }, fine, chart)) && No(() => Reviver.Check(bay, dying1, chart)) && No(() => Reviver.Check(bay, null, chart))
-            && No(() => Reviver.Check(bay, fine, null)) && No(() => Reviver.Check(bay, fine, new() { Size = tb, Erased = tb, WriteErrors = 64 })) && !No(() => Reviver.Check(bay, fine, chart)));
+            && No(() => Reviver.Check(bay, fine, null)) && No(() => Reviver.Check(bay, fine, new() { Errors = 64 })) && !No(() => Reviver.Check(bay, fine, chart)));
         Check("Sobrevida: nunca volta pro verde", VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd, revive: treated).Level == Level.Cuidado);
+        // Isolar trechos
+        SlowSpot Sp(double gb, bool busy = false, double ms = 900, bool? again = false) => new() { At = (long)(gb * 1e9), Count = 8 << 20, Ms = ms, Normal = 50, Busy = busy, Again = again };
+        var spread = new[] { 286, 291, 296, 297, 299, 301, 303, 306, 312, 319, 324.0 }.Select(g => Sp(g)).ToList();
+        var zoned = Pace.Group([.. spread, Sp(700), Sp(900)]);
+        Check("Isolar: engasgos vizinhos viram um trecho, soltos e com PC ocupado não", zoned is [{ Count: >= 5 }] && zoned[0].From < 300e9 && zoned[0].To > 300e9 && Pace.Group(spread.Select(s => Sp(s.At / 1e9, true))).Count == 0);
+        var two = Reviver.Choose(tb, DiskKind.Hdd, [], zoned);
+        Check("Isolar: HD ganha uma partição de cada lado do trecho", two.Count == 2 && two[0].Start + two[0].Length < zoned[0].From - 4e9 && two[1].Start > zoned[0].To + 4e9 && two[1].Start + two[1].Length <= tb - (32 << 20) && two.Sum(x => x.Length) > 900e9 && two.All(x => x.Start % (1 << 20) == 0));
+        EraseResult WipedMap(bool full, DateTime when, params SlowZone[] z) => new() { Size = tb, Erased = tb, FullCheck = full, When = when, Pace = new() { Zones = [.. z] } };
+        ReadResult Scan(DateTime when, params long[] bad) => new() { Size = tb, Read = tb, When = when, Bad = bad.Length, BadAt = [.. bad] };
+        Report With(EraseResult? e, ReadResult? f) { var r = Rep("0", 1); r.Erase = e; r.FullRead = f; return r; }
+        var d0 = new DateTime(2026, 12, 30);
+        Check("Isolar: zeramento por amostragem pede o Teste completo", Reviver.MapOf([With(WipedMap(false, d0), null)], tb) is null && Reviver.NeedsRead([With(WipedMap(false, d0), null)], tb) && !Reviver.NeedsRead([With(null, null)], tb)
+            && Reviver.MapOf([With(WipedMap(false, d0), Scan(d0.AddDays(-1)))], tb) is null);
+        var pairMap = Reviver.MapOf([With(WipedMap(false, d0, zoned[0]), null), With(null, Scan(d0.AddHours(3), 65536 * 200))], tb);
+        Check("Isolar: junta o zeramento com o Teste completo feito depois", pairMap is { Errors: 1, Weak: [_], Zones: [_], Scattered: false } && Reviver.MapOf([With(WipedMap(true, d0), null)], tb) is { Weak: [] });
+        Check("Isolar: engasgo no disco inteiro não vira trecho isolado", Reviver.MapOf([With(WipedMap(true, d0, new SlowZone(0, tb, 90)), null)], tb) is { Scattered: true, Zones: [] });
+
+        // Batida de agulha
+        SmartData Mech(string model, long seek, long spin = 0, long timeout = 24) => new() { Model = model, Passed = true, Kind = DiskKind.Hdd, Attributes = [new(7, "Seek_Error_Rate", 89, 60, 45, seek.ToString(), false), new(10, "Spin_Retry_Count", 100, 100, 97, spin.ToString(), false), new(188, "Command_Timeout", 100, 100, 0, timeout.ToString(), false)] };
+        Report Hd(SmartData s, int day = 5, int hangs = 0, bool? heard = null) { var r = Rep("0", day); r.Disk = r.Disk with { Kind = DiskKind.Hdd }; r.Smart = s; r.Heard = heard; if (hangs > 0) r.Erase = new() { Pace = new() { Hangs = hangs } }; return r; }
+        Check("Agulha: número gigante da Seagate não é erro (HD de 1 TB de verdade)", Knock.Seeks(Mech("ST1000VM002-1SD102", 812514227)) == 0 && Knock.Look(Hd(Mech("ST1000VM002-1SD102", 812514227)), []) is null && Knock.Seeks(Mech("ST1000VM002-1SD102", (150L << 32) + 9)) == 150);
+        Check("Agulha: um sinal fraco sozinho não acusa", Knock.Look(Hd(Mech("WDC WD10EZEX", 0), hangs: 5), []) is null && Knock.Look(Hd(Mech("WDC WD10EZEX", 3)), []) is null);
+        Check("Agulha: demora pra girar é possível, com travadas e erro de posição é forte", Knock.Look(Hd(Mech("WDC WD10EZEX", 0, 4)), []) is { Strong: false } && Knock.Look(Hd(Mech("WDC WD10EZEX", 120, 4), hangs: 12), []) is { Strong: true });
+        Check("Agulha: estalo ouvido vale nas próximas análises, até responderem que não", Knock.Look(Hd(Mech("WDC WD10EZEX", 0)), [Hd(Mech("WDC WD10EZEX", 0), 3, heard: true)]) is { Strong: false } && Knock.Look(Hd(Mech("WDC WD10EZEX", 0), 5, heard: false), [Hd(Mech("WDC WD10EZEX", 0), 3, heard: true)]) is null);
+        var ssdNow = Hd(Mech("SSD", 999, 9)); ssdNow.Disk = ssdNow.Disk with { Kind = DiskKind.Ssd };
+        Check("Agulha: SSD não tem agulha", Knock.Look(ssdNow, []) is null);
+        Check("Agulha no veredito: possível é amarelo, forte é vermelho", VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd, knock: new(false, ["x"])).Level == Level.Cuidado && VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd, knock: new(true, ["x"])).Level == Level.Ruim);
+        var hung = new Pace { Spots = [Sp(1, ms: 2500), Sp(9, true, 5000), Sp(20, ms: 900)] };
+        Check("Agulha: só travada longa com o PC livre conta", hung.Finish(null, default).Hangs == 1);
+
+        // Tour: toda versão precisa contar o que mudou
+        var tour = new[] { "..", "../../../..", "." }.Select(x => Path.Combine(x, "src")).FirstOrDefault(x => File.Exists(Path.Combine(x, "PoolDiskAudit.csproj")));
+        if (tour is not null)
+        {
+            var nowV = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(Path.Combine(tour, "PoolDiskAudit.csproj")), "<Version>(.+?)<").Groups[1].Value;
+            Check($"Tour: a versão {nowV} está nas novidades", File.ReadAllText(Path.Combine(tour, "wwwroot/app.js")).Contains($"['{nowV}', ["));
+        }
+        else Console.WriteLine("(tour não conferido: código não está aqui)");
         Check("Cópia: avisa quando não compensa insistir", new CopyInfo { Size = 240_000_000_000, Good = 41_758_720, Hangs = 129, Seconds = 1800 } is { Hopeless: true, Outlook: { } gloom } && gloom.Contains("dias") && new CopyInfo { Size = 240_000_000_000, Good = 90_000_000_000, Hangs = 12 } is { Hopeless: false });
         using (var real = new LoadWatch(DiskDetector.List().First(d => d.IsSystem))) { var look = real.Look(); Check("Ritmo: contadores do Windows respondem", look.Cpu is >= 0 and <= 1 && look.OtherMbps >= 0 && real.Resets() >= 0); }
     }

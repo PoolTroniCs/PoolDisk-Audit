@@ -48,9 +48,9 @@ public static class Preparer
         });
     }
 
-    /// <summary>Devolve a letra que o Windows deu.</summary>
-    /// <param name="part">Só na sobrevida: usa um pedaço do disco em vez dele todo.</param>
-    public static async Task<string> RunAsync(DiskInfo disk, string system, bool mbr, string? name, (long Start, long Length)? part = null)
+    /// <summary>Devolve a letra que o Windows deu. Com mais de uma parte, devolve todas, tipo "EF".</summary>
+    /// <param name="parts">Só na sobrevida: usa pedaços do disco em vez dele todo.</param>
+    public static async Task<string> RunAsync(DiskInfo disk, string system, bool mbr, string? name, IReadOnlyList<(long Start, long Length)>? parts = null)
     {
         Check(disk, system, mbr);
         await Task.Run(() => RequireEmpty(disk));
@@ -64,7 +64,7 @@ public static class Preparer
         info.Environment["PD_SIZE"] = disk.Size.ToString();
         info.Environment["PD_STYLE"] = mbr ? "MBR" : "GPT";
         info.Environment["PD_FS"] = system;
-        if (part is { } p1) (info.Environment["PD_OFF"], info.Environment["PD_LEN"]) = (p1.Start.ToString(), p1.Length.ToString());
+        info.Environment["PD_PARTS"] = string.Join(";", (parts ?? []).Select(x => $"{x.Start}:{x.Length}"));
         info.Environment["PD_LABEL"] = Label(name, system);
         using var p = Process.Start(info) ?? throw new AppException("Não consegui abrir o PowerShell do Windows.");
         var errors = p.StandardError.ReadToEndAsync();
@@ -72,7 +72,8 @@ public static class Preparer
         await errors;
         await p.WaitForExitAsync();
         var lines = output.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        if (lines.LastOrDefault(l => l.StartsWith("LETRA=")) is { Length: 7 } ok) return ok[6..];
+        var letters = string.Concat(lines.Where(l => l.StartsWith("LETRA=") && l.Length == 7).Select(l => l[6]));
+        if (letters.Length == Math.Max(1, parts?.Count ?? 1)) return letters;
         var why = lines.LastOrDefault(l => l.StartsWith("ERRO="))?[5..] ?? "sem resposta do Windows";
         throw new AppException(lines.Contains("COMECOU")
             ? $"O Windows não terminou de preparar o disco ({why}). Use Zerar disco no modo rápido e tente de novo."
@@ -95,14 +96,18 @@ public static class Preparer
           if ($d.IsOffline) { Set-Disk -Number $n -IsOffline $false }
           if ($d.IsReadOnly) { Set-Disk -Number $n -IsReadOnly $false }
           if ((Get-Disk -Number $n).PartitionStyle -eq 'RAW') { Initialize-Disk -Number $n -PartitionStyle $env:PD_STYLE }
-          $p = if ($env:PD_LEN) { New-Partition -DiskNumber $n -Offset ([uint64]$env:PD_OFF) -Size ([uint64]$env:PD_LEN) } else { New-Partition -DiskNumber $n -UseMaximumSize }
-          $f = @{ Partition = $p; FileSystem = $env:PD_FS; Confirm = $false }
-          if ($env:PD_LABEL) { $f.NewFileSystemLabel = $env:PD_LABEL }
-          $null = Format-Volume @f
-          Add-PartitionAccessPath -DiskNumber $n -PartitionNumber $p.PartitionNumber -AssignDriveLetter
-          $l = (Get-Partition -DiskNumber $n -PartitionNumber $p.PartitionNumber).DriveLetter
-          if (-not "$l".Trim([char]0, ' ')) { throw 'formatou, mas o Windows não deu uma letra.' }
-          "LETRA=$l"
+          $i = 0
+          foreach ($part in @("$env:PD_PARTS" -split ';')) {
+            $i++
+            $p = if ($part) { $at, $len = $part -split ':'; New-Partition -DiskNumber $n -Offset ([uint64]$at) -Size ([uint64]$len) } else { New-Partition -DiskNumber $n -UseMaximumSize }
+            $f = @{ Partition = $p; FileSystem = $env:PD_FS; Confirm = $false }
+            if ($env:PD_LABEL) { $f.NewFileSystemLabel = $env:PD_LABEL + $(if ($i -gt 1) { " $i" }) }
+            $null = Format-Volume @f
+            Add-PartitionAccessPath -DiskNumber $n -PartitionNumber $p.PartitionNumber -AssignDriveLetter
+            $l = (Get-Partition -DiskNumber $n -PartitionNumber $p.PartitionNumber).DriveLetter
+            if (-not "$l".Trim([char]0, ' ')) { throw 'formatou, mas o Windows não deu uma letra.' }
+            "LETRA=$l"
+          }
         } catch { 'ERRO=' + ("$_" -replace '\s+', ' ') }
         """;
 }

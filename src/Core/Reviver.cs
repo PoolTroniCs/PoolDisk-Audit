@@ -13,18 +13,33 @@ public sealed class ReviveResult
     public List<long> StillAt { get; set; } = [];
     public long Size { get; set; }
     public long Start { get; set; }
+    /// <summary>Soma das partições criadas.</summary>
     public long Length { get; set; }
+    public int Parts { get; set; } = 1;
+    /// <summary>Regiões com engasgos que ficaram de fora.</summary>
+    public int Zones { get; set; }
+}
+
+/// <summary>Onde estão os problemas do disco inteiro.</summary>
+public sealed class DiskMap
+{
+    public DateTime When { get; set; }
+    public int Errors { get; set; }
+    public List<long> Weak { get; set; } = [];
+    public List<SlowZone> Zones { get; set; } = [];
+    /// <summary>Os engasgos se espalharam tanto que não dá pra fugir deles.</summary>
+    public bool Scattered { get; set; }
 }
 
 /// <summary>
-/// Dá mais um tempo de uso a um disco com defeito, só pra coisa sem importância. Precisa de um zeramento completo com
-/// conferência completa: é ele que diz onde estão os pontos ruins. Não conserta peça gasta.
+/// Dá mais um tempo de uso a um disco com defeito, só pra coisa sem importância. Precisa de um zeramento completo e de
+/// uma leitura do disco inteiro, que dizem onde estão os pontos ruins. Não conserta peça gasta.
 /// </summary>
 public static class Reviver
 {
     private const int Block = RawIo.Size, Rounds = 3; private const long Mb = 1 << 20, Gb = 1L << 30; private const int MaxWeak = 64;
 
-    public static void Check(DiskInfo disk, SmartData? s, EraseResult? last)
+    public static void Check(DiskInfo disk, SmartData? s, DiskMap? map)
     {
         if (disk.IsSystem) throw new AppException("Esse é o disco do Windows. Não mexo nele.");
         if (s is null) throw new AppException("Sem a saúde (SMART) eu não sei se vale a pena. Ligue o disco direto no SATA.");
@@ -32,14 +47,41 @@ public static class Reviver
             throw new AppException("O próprio disco avisou que vai falhar. Sobrevida aqui seria enganação: aposente ele.");
         if (s.Spare is { } spare && s.SpareThreshold is { } min && spare <= min || s.WearPercent >= 100)
             throw new AppException("Esse SSD gastou a vida útil ou ficou sem blocos reservas. Regravar só apressa o fim.");
-        if (last is null) throw new AppException("Primeiro preciso achar os pontos ruins. Rode Zerar disco no Completo, com a Conferência completa marcada.");
-        if (last.WriteErrors + last.ReadErrors >= MaxWeak || last.WeakAt.Count > MaxWeak || last.Erased < last.Size)
+        if (map is null) throw new AppException("Primeiro preciso achar os pontos ruins. Rode Zerar disco no Completo, com a Conferência completa marcada.");
+        if (map.Errors >= MaxWeak || map.Weak.Count > MaxWeak)
             throw new AppException("Tem defeito demais nesse disco. Não compensa: ele falharia de novo logo.");
     }
 
-    /// <summary>O último zeramento completo, com conferência completa, que serve de mapa dos pontos ruins.</summary>
-    public static EraseResult? LastMap(IEnumerable<Report> list, long size) => list.OrderByDescending(r => r.When)
-        .Select(r => r.Erase).FirstOrDefault(e => e is { Quick: false, Stopped: false, FullCheck: true } && e.Size == size);
+    private static IEnumerable<EraseResult> Whole(IEnumerable<Report> list, long size) => list.Select(r => r.Erase).OfType<EraseResult>()
+        .Where(e => e is { Quick: false, Stopped: false } && e.Size == size && e.Erased == size).OrderByDescending(e => e.When);
+
+    /// <summary>Já zerou tudo, mas conferiu por amostragem: falta só ler o disco inteiro.</summary>
+    public static bool NeedsRead(IReadOnlyList<Report> list, long size) => MapOf(list, size) is null && Whole(list, size).Any();
+
+    /// <summary>
+    /// Mapa dos problemas. Vale o zeramento completo com conferência completa, ou o completo por amostragem mais um Teste
+    /// completo feito depois, que lê o que o zeramento gravou.
+    /// </summary>
+    public static DiskMap? MapOf(IReadOnlyList<Report> list, long size)
+    {
+        foreach (var e in Whole(list, size))
+        {
+            var read = list.Select(r => r.FullRead).OfType<ReadResult>().Where(f => f.When > e.When && f.Size == size && f.Read == size && !f.Stopped && f.SkippedBytes * 10 <= size && f.BadAt.Count == f.Bad).MaxBy(f => f.When);
+            if (!e.FullCheck && read is null) continue;
+            var zones = (e.Pace?.Zones ?? []).Concat(read?.Pace?.Zones ?? []).ToList();
+            // Engasgo em tudo quanto é canto não é um lugar ruim: isolar só jogaria espaço fora.
+            var scattered = zones.Sum(z => z.To - z.From + 2 * Gap(size)) > size / 4;
+            return new()
+            {
+                When = read?.When ?? e.When, Errors = e.WriteErrors + e.ReadErrors + (read?.Bad ?? 0), Scattered = scattered, Zones = scattered ? [] : zones,
+                Weak = [.. e.WeakAt.Concat(read?.BadAt ?? []).Concat(read?.Pace?.ConfirmedAt ?? []).Select(at => at / Block * Block).Distinct().Order()]
+            };
+        }
+        return null;
+    }
+
+    // Num HD o defeito costuma crescer pros vizinhos, por isso a folga dos dois lados.
+    private static long Gap(long size) => Math.Max(Gb, size / 200);
 
     /// <summary>Regrava cada ponto ruim três vezes e lê de volta. Só passa se as duas últimas voltas saírem limpas e no tempo normal.</summary>
     public static ReviveResult Treat(IRawDisk disk, IEnumerable<long> weak, Action<double> report, CancellationToken ct)
@@ -64,30 +106,34 @@ public static class Reviver
         return result;
     }
 
-    /// <summary>Escolhe a parte do disco que vai ser usada.</summary>
-    public static (long Start, long Length) Choose(long size, DiskKind kind, IReadOnlyList<long> still)
+    /// <summary>Escolhe as partes do disco que vão ser usadas. Num HD, o que está ruim fica de fora, entre uma partição e outra.</summary>
+    public static List<(long Start, long Length)> Choose(long size, DiskKind kind, IReadOnlyList<long> still, IReadOnlyList<SlowZone>? zones = null)
     {
         long from = 32 * Mb, to = (size - 32 * Mb) / Mb * Mb;
         if (kind != DiskKind.Hdd)
         {
             // Num SSD o endereço não é um lugar fixo: fugir dele não adianta. O que ajuda é deixar espaço livre pra controladora.
             if (still.Count > 0) throw new AppException("Mesmo regravando, o SSD continuou falhando. Num SSD o defeito muda de lugar, então fugir dele não adianta. Aposente esse.");
-            return (from, (long)((to - from) * .9) / Mb * Mb);
+            return [(from, (long)((to - from) * .9) / Mb * Mb)];
         }
-        // Num HD o defeito costuma crescer pros vizinhos, por isso a folga dos dois lados.
-        var gap = Math.Max(Gb, size / 200); (long Start, long Length) best = (0, 0); var start = from;
-        foreach (var at in still.Order().Append(long.MaxValue))
+        const int most = 4; var gap = Gap(size); var start = from; var parts = new List<(long Start, long Length)>();
+        void Take(long end) { if (end > start) parts.Add((start, end - start)); }
+        foreach (var (a, b) in still.Select(at => (at, at + Block)).Concat((zones ?? []).Select(z => (z.From, z.To))).Order())
         {
-            var end = at == long.MaxValue ? to : Math.Min(to, (at - gap) / Mb * Mb);
-            if (end - start > best.Length) best = (start, end - start);
-            if (at != long.MaxValue) start = Math.Max(start, (at + Block + gap + Mb - 1) / Mb * Mb);
+            Take(Math.Min(to, (a - gap) / Mb * Mb));
+            start = Math.Max(start, (b + gap + Mb - 1) / Mb * Mb);
         }
-        if (best.Length < Math.Max(8 * Gb, size / 4)) throw new AppException("Os pontos ruins estão espalhados demais: não sobra um pedaço bom que compense. Aposente esse disco.");
-        return best;
+        Take(to);
+        // Pedaço pequeno só vira uma letra a mais pra atrapalhar.
+        parts = [.. parts.Where(p => p.Length >= Math.Max(8 * Gb, size / 20)).OrderByDescending(p => p.Length).Take(most).OrderBy(p => p.Start)];
+        // Juntar vários pedaços só compensa se sobrar pelo menos metade do disco. Senão, precisa de um pedaço grande sozinho.
+        if (parts.Sum(p => p.Length) < size / 2) parts = [.. parts.OrderByDescending(p => p.Length).Take(1)];
+        if (parts.Sum(p => p.Length) < size / 4) throw new AppException("Os pontos ruins estão espalhados demais: não sobra um pedaço bom que compense. Aposente esse disco.");
+        return parts;
     }
 
     /// <summary>Trata, escolhe a parte boa, cria a partição nela e devolve a letra.</summary>
-    public static async Task<(ReviveResult Result, string Letter)> RunAsync(DiskInfo disk, DiskKind kind, SmartData? s, EraseResult? map, bool confirmed, Action<double> report, CancellationToken ct)
+    public static async Task<(ReviveResult Result, string Letter)> RunAsync(DiskInfo disk, DiskKind kind, SmartData? s, DiskMap? map, bool confirmed, Action<double> report, CancellationToken ct)
     {
         Eraser.Check(disk, confirmed); Check(disk, s, map); Preparer.Check(disk, "NTFS", false);
         if (disk.Size < 16 * Gb) throw new AppException("O disco é pequeno demais pra valer a pena.");
@@ -100,12 +146,13 @@ public static class Reviver
                 Preparer.RequireEmpty(disk); // se tem dado, para aqui, antes de gravar
                 using var raw = new Eraser.PhysicalDisk(disk);
                 raw.Prepare(disk);
-                return Treat(raw, map!.WeakAt, report, ct);
+                return Treat(raw, map!.Weak, report, ct);
             }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
         catch (Win32Exception e) { throw new AppException($"O Windows não deixou gravar no disco ({e.Message})."); }
-        (result.Start, result.Length) = Choose(disk.Size, kind, result.StillAt);
+        var zones = kind == DiskKind.Hdd ? map!.Zones : []; var parts = Choose(disk.Size, kind, result.StillAt, zones);
+        (result.Start, result.Length, result.Parts, result.Zones) = (parts[0].Start, parts.Sum(p => p.Length), parts.Count, zones.Count);
         ct.ThrowIfCancellationRequested();
-        return (result, await Preparer.RunAsync(disk, "NTFS", false, "SOBREVIDA", (result.Start, result.Length)));
+        return (result, await Preparer.RunAsync(disk, "NTFS", false, "SOBREVIDA", parts));
     }
 }
