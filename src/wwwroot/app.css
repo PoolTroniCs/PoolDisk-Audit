@@ -125,7 +125,7 @@ pre{max-height:210px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;b
 @keyframes blink{to{opacity:.25}}
 @keyframes grow{from{transform:scaleX(0)}}
 @keyframes reveal{from{opacity:0;transform:translateY(18px) scale(.96)}}
-@media(max-width:1080px){.stage{gap:26px;grid-template-columns:320px minmax(0,1fr)}.verdict h3{font-size:44px}.scores{gap:26px}}
+@media(max-width:1080px){#tabs button{padding:10px 11px}.stage{gap:26px;grid-template-columns:320px minmax(0,1fr)}.verdict h3{font-size:44px}.scores{gap:26px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 /* Temperatura */
 .heatChart{width:100%;height:auto;display:block;font:11px "Segoe UI",sans-serif}
@@ -246,3 +246,34 @@ pre{max-height:210px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;b
 #knock{display:grid;gap:8px;margin-bottom:14px;padding:12px 14px;border:1px solid var(--bad);border-radius:8px;background:color-mix(in srgb,var(--bad) 12%,transparent)}#knock[hidden]{display:none}
 #knock strong{color:var(--bad);font-size:16px}#knock span{font:14px/1.4 "Segoe UI",sans-serif}#knock div{display:flex;flex-wrap:wrap;gap:8px}
 .twoway{margin-top:14px}.twoway h5{margin:0 0 8px;font-size:14px;color:var(--dim)}.twoway .low i{background:#ffc53d}.twoway .low b{color:#ffc53d}
+
+/* Tela em abas: uma tarefa por vez, com a mesma margem em tudo */
+body{grid-template-columns:320px minmax(0,1fr)}#tip{left:344px}
+.rail-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.rail-grid button{padding:9px 6px;font-size:14px}
+.disk{grid-template-columns:58px minmax(0,1fr) auto;gap:10px;padding:10px 12px 12px 10px}.disk::before{display:none}
+.mark{font-size:24px;line-height:1;color:var(--tone);font-variant-numeric:tabular-nums;text-align:right}.mark:empty{display:none}.disk.busy .mark{font-size:16px;color:var(--cyan)}
+main>*{max-width:1240px;margin-inline:auto}
+#headSlot{flex-wrap:wrap;justify-content:flex-end}.strong{border-color:var(--cyan);color:var(--cyan)}
+#message{margin-top:14px}
+#tabs{display:flex;gap:4px;margin-top:20px;border-bottom:1px solid var(--line);overflow-x:auto}
+#tabs button{border:0;border-bottom:3px solid transparent;border-radius:6px 6px 0 0;padding:10px 16px;color:var(--dim)}
+#tabs button:hover{color:var(--text)}#tabs [aria-selected=true]{color:var(--text);border-color:var(--cyan)}
+.stage{grid-template-columns:270px minmax(0,1fr);gap:36px;margin:22px 0}.stage.working{grid-template-columns:minmax(280px,400px) minmax(0,1fr)}
+.verdict h3{font-size:clamp(34px,4vw,54px);margin-bottom:8px}.scores{gap:36px;margin:16px 0 4px}.scores b.good{color:var(--good)}.scores b.care{color:var(--care)}.scores b.bad{color:var(--bad)}
+.legend{margin-top:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:18px 20px;margin-bottom:18px}
+#report dl{margin:0 0 18px}.cols{gap:18px}.cols.even{align-items:start}.cols.even .card{margin-bottom:18px}
+#reasons li:last-child{padding-bottom:0}h5{font-size:14px;color:var(--dim);font-weight:400;margin-bottom:6px}
+#culprit,#auditCard{border-color:color-mix(in srgb,var(--tone) 55%,transparent)}#culpritTitle,.stamp strong{color:var(--tone)}
+#culprit li{padding-left:16px;position:relative;margin-bottom:6px}#culprit li::before{content:"";position:absolute;left:0;top:9px;width:6px;height:6px;border-radius:50%;background:var(--dim)}
+#culpritNext{margin:10px 0 0}#swap{margin-top:12px}
+.stamp{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px}.stamp strong{font:600 28px Bahnschrift,"Segoe UI",sans-serif}.stamp span{color:var(--dim)}
+#auditSteps{list-style:none;padding:0;margin-top:12px}#auditSteps li{display:grid;grid-template-columns:minmax(190px,260px) 86px minmax(0,1fr);gap:4px 14px;padding:9px 0;border-top:1px solid var(--line)}#auditSteps strong{font-weight:600}#auditSteps b{color:var(--tone)}#auditSteps span{color:var(--dim)}
+.docs{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.docs>span{color:var(--dim);margin-right:6px}.docs button{padding:8px 14px;font-size:14px}.docs .link{margin-left:auto}
+[data-panel]>h4{margin:24px 0 12px}
+.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}main{scrollbar-gutter:stable}
+.tool{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px}.tool button{width:100%;white-space:normal}.tool p{margin-top:10px;color:var(--dim);font-size:14px;line-height:1.45}
+.tool.danger{border-color:#ff476650}.tool.off button{opacity:.45}
+#historyBox{margin-bottom:8px}#pastNone{margin-top:24px;color:var(--dim)}
+#auditBox ol{list-style:decimal}
+@media(max-width:1080px){#tabs button{padding:10px 11px}.stage{grid-template-columns:210px minmax(0,1fr);gap:24px}.stage.working{grid-template-columns:280px minmax(0,1fr)}.cols{grid-template-columns:1fr;gap:0}#auditSteps li{grid-template-columns:1fr auto}#auditSteps span{grid-column:1/-1}}

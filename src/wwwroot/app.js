@@ -15,7 +15,7 @@ function receive(m) {
     for (const id of state.keys()) if (!disks.some(d => d.id === id)) state.delete(id);
     if (!disks.some(d => d.id === current)) current = disks[0]?.id ?? null;
     if (target && !disks.some(d => d.id === target)) { target = null; closeErase(); }
-    if (asking && !disks.some(d => d.id === asking)) { asking = null; for (const x of ['readBox', 'reviveBox', 'prepareBox', 'quickBox', 'stableBox', 'selfBox', 'imageBox', 'rescueBox', 'photoBox', 'recoverBox', 'leftBox', 'sureBox']) if ($(x).open) $(x).close(); } // tiraram o disco com a janela aberta
+    if (asking && !disks.some(d => d.id === asking)) { asking = null; for (const x of ['readBox', 'auditBox', 'swapBox', 'reviveBox', 'prepareBox', 'quickBox', 'stableBox', 'selfBox', 'imageBox', 'rescueBox', 'photoBox', 'recoverBox', 'leftBox', 'sureBox']) if ($(x).open) $(x).close(); } // tiraram o disco com a janela aberta
     if (goal && !disks.some(d => d.id === goal)) { goal = null; for (const x of ['sureBox', 'rescueBox']) if ($(x).open) $(x).close(); }
     drawList(); drawView(); return;
   }
@@ -39,7 +39,9 @@ function receive(m) {
   if (m.type === 'error' && !m.id) { showError(m.message); return; }
   if (!disks.some(d => d.id === m.id)) return;
   const s = of(m.id);
-  if (m.pct != null) s.pct = m.pct;
+  if (m.type === 'cells') { s.cells = []; return; }
+  if (s.busy === 'audit' && m.type === 'progress' && m.stage.startsWith('Auditoria')) s.auditing = true;
+  if (m.pct != null) s.pct = s.busy === 'audit' && !s.auditing ? m.pct / 100 : m.pct; // a análise do começo é 1% da auditoria
   switch (m.type) {
     case 'progress': s.stage = m.stage; s.live = null; if (m.id === current) drawView(); break;
     case 'surface': if (m.index === 0 && !m.keep) s.cells = []; s.total = m.total; s.cells[m.index] = { state: m.state, at: performance.now() }; break;
@@ -69,7 +71,7 @@ function receive(m) {
     case 'resume': s.resume = m.resume; break;
     case 'resumeRead': s.reading = m.read; break;
     case 'resumeRescue': s.rescue = m.rescue; break;
-    case 'result': s.fresh = s.busy !== 'write'; if (s.fresh) chime(m.report.verdict.level); Object.assign(s, { report: m.report, changes: m.changes, rows: m.rows, message: m.warning ?? '', good: false, busy: null });
+    case 'result': if (m.id === current && s.busy) tab = 'result'; s.fresh = s.busy !== 'write'; if (s.fresh) chime(m.report.verdict.level); Object.assign(s, { report: m.report, changes: m.changes, rows: m.rows, message: m.warning ?? '', good: false, busy: null });
       if (viewing) post({ cmd: 'history' }); break;
     case 'recovery': s.busy = null; s.good = true; s.failed = false; s.recovery = m; s.good = !!m.files; s.message = m.files ? 'A recuperação está pronta. Clique em Recuperar arquivos pra escolher.' : 'Ainda não achei nenhum arquivo. Clique em Recuperar arquivos pra ver o motivo.'; chime(m.files ? 'bom' : 'cuidado');
       if (m.id === current && !viewing && !document.querySelector('dialog[open]')) openRecovery(); break;
@@ -128,7 +130,7 @@ function drawList() {
   $('disks').replaceChildren(...disks.map(d => {
     const b = el('button', null, 'disk'); b.dataset.id = d.id;
     const info = [size(d.size), d.bus, d.letters.map(l => l + ':').join(' '), d.isSystem ? 'Windows' : ''].filter(Boolean).join(' · ');
-    const text = el('div'); text.append(el('strong', of(d.id).nick || d.model), el('span', (of(d.id).nick ? d.model + ' · ' : '') + info, 'info')); b.append(kindBadge(d), text, el('i'));
+    const text = el('div'); text.append(el('strong', of(d.id).nick || d.model), el('span', (of(d.id).nick ? d.model + ' · ' : '') + info, 'info')); b.append(kindBadge(d), text, el('b', '', 'mark'), el('i'));
     b.onclick = () => { current = d.id; showPast(false); for (const x of disks) updateItem(x.id); drawView(); };
     return b;
   }));
@@ -144,6 +146,7 @@ function updateItem(id) {
   b.setAttribute('aria-current', id === current && !viewing);
   const info = b.querySelector('.info'); info.querySelector('b')?.remove(); // temperatura na lista, mesmo olhando outro disco
   if (s.busy && s.heat?.c) info.append(el('b', ` · ${s.pause ? 'pausado, ' : ''}${s.heat.c}\u00a0°C`, s.heat.level));
+  const v = s.report?.verdict, mark = b.querySelector('.mark'); mark.textContent = s.busy ? Math.floor(s.pct) + '%' : v ? v.score ?? '?' : ''; mark.title = s.busy ? '' : v ? `Nota de saúde: ${v.score ?? 'sem nota'}. ${v.headline}` : '';
   b.lastChild.style.transform = `scaleX(${s.busy ? s.pct / 100 : 0})`;
 }
 
@@ -156,7 +159,7 @@ function track(s, live) {
   }
   if (live.rhythm?.level === 'muito' && !s.warned) { s.warned = true; chime('cuidado'); }
   if (live.rhythm?.level === 'ok') s.warned = false;
-  s.live = live; s.stage = live.phase ? `Estágio ${live.phase} de 2: ${live.phase === 1 ? 'apagando rápido' : live.stage.toLowerCase()}` : live.stage;
+  s.live = live; s.stage = live.part ? `Auditoria, etapa ${live.part}: ${live.stage.toLowerCase()}` : live.phase ? `Estágio ${live.phase} de 2: ${live.phase === 1 ? 'apagando rápido' : live.stage.toLowerCase()}` : live.stage;
   const i = Math.min(slices - 1, Math.floor(slices * live.done / live.total)), g = s.graph[i] ??= { sum: 0, n: 0 };
   g.sum += live.mbps; g.n++;
   s.range = s.range ? [Math.min(s.range[0], live.mbps), Math.max(s.range[1], live.mbps)] : [live.mbps, live.mbps];
@@ -251,7 +254,9 @@ function drawView() {
   const copy = isCopy(d), part = d.copy && !d.copy.done;
   if (copy && !s.busy) $('go').textContent = 'Recuperar arquivos';
   if (copy) $('meta').textContent = [size(d.size), d.copy.path].join(' · ');
-  $('nick').hidden = copy; $('image').hidden = d.isSystem; $('image').disabled = !!s.busy || (!admin && !copy);
+  // Antes de analisar, o resgate fica no topo: disco morrendo não pode gastar leitura com análise.
+  const home = copy || !r ? $('headSlot') : $('imageSlot'); if ($('image').parentNode !== home) home.prepend($('image'));
+  $('nick').hidden = copy; $('image').hidden = d.isSystem || (!!s.busy && home === $('headSlot')); $('image').disabled = !!s.busy || (!admin && !copy);
   $('image').textContent = copy ? 'Tirar da lista' : part ? `Continuar cópia (${pctText(d.copy)})` : 'Resgate pra arquivo';
   $('image').title = copy ? 'Os arquivos da cópia continuam na pasta' : !admin ? 'Abra o app como administrador' : 'Pra disco morrendo: copia tudo pra um arquivo em outro disco, sem analisar antes';
   $('pdf').disabled = !!s.busy || !r;
@@ -279,18 +284,22 @@ function drawView() {
   $('erase').textContent = s.resume && !s.busy ? `Continuar zerando (${pctText(s.resume)})` : 'Zerar disco';
   $('erase').disabled = !!s.busy || !r || d.isSystem || !admin || [...state.values()].some(x => x.busy === 'erase' || x.busy === 'rescue');
   $('erase').title = d.isSystem ? 'O disco do Windows nunca pode ser apagado' : !admin ? 'Abra o app como administrador' : 'Apaga dados e partições do disco inteiro';
-  $('wrong').disabled = $('label').disabled = $('pdf').disabled; $('tools').hidden = !r; showTip();
+  $('wrong').disabled = $('label').disabled = $('pdf').disabled; $('laudo').disabled = $('pdf').disabled || !r?.audit; $('laudo').title = r?.audit ? 'PDF com o resultado da Auditoria Full' : 'Sai depois da Auditoria Full';
+  $('audit').hidden = copy || !!s.busy; $('audit').disabled = !admin; $('audit').title = !admin ? 'Abra o app como administrador' : 'O teste mais confiável em até 1 hora, com laudo';
+  drawTabs(d, s, copy);
   $('messageText').textContent = s.message; $('message').classList.toggle('good', !!s.good); $('report1').hidden = !s.failed; $('message').hidden = !s.message;
 
   const box = $('verdict');
   box.className = 'verdict ' + (v && !s.busy ? tones[v.level] : '');
   $('live').hidden = true;
+  $('stage').classList.toggle('working', !!s.busy);
   $('bar').hidden = !s.busy; $('scores').hidden = $('lifeText').hidden = !v || !!s.busy;
   $('advice').textContent = '';
   if (s.busy) drawProgress(s);
   else if (v) {
     $('stageName').textContent = 'Resultado'; $('headline').textContent = v.headline; $('advice').textContent = v.advice;
     $('score').textContent = v.score ?? '–'; $('lifeBox').hidden = v.lifePercent == null; $('life').textContent = v.lifePercent + '%';
+    const pace = r.speedScore?.overall ?? r.speedScore?.points; $('paceBox').hidden = pace == null; $('paceScore').textContent = pace; $('paceScore').className = pace >= 80 ? 'good' : pace >= 20 ? 'care' : 'bad';
     $('lifeText').textContent = v.lifeText ?? '';
     if (s.fresh) { s.fresh = false; void box.offsetWidth; box.classList.add('reveal'); }
   } else {
@@ -299,11 +308,57 @@ function drawView() {
       : 'Leio a saúde, a superfície e a velocidade. A análise não grava nada no disco.';
   }
 
-  $('report').hidden = !r || s.busy === 'analyze' || s.busy === 'erase';
   if (r) drawReport(r, s);
+  showTip();
 }
 
+/* Uma parte por vez: resultado, testes, arquivos, apagar e histórico. Trabalhando, só o andamento aparece. */
+let tab = 'result';
+function drawTabs(d, s, copy) {
+  const off = copy || !!s.busy, now = off ? 'result' : tab;
+  $('tabs').hidden = off; $('stage').hidden = now !== 'result';
+  for (const b of $('tabs').children) { const on = b.dataset.tab === now; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; }
+  for (const x of document.querySelectorAll('[data-panel]')) x.hidden = off || x.dataset.panel !== now || (now === 'result' && !s.report);
+  for (const b of document.querySelectorAll('.tool > button')) { b.nextElementSibling.textContent = b.title; b.parentNode.classList.toggle('off', b.disabled); }
+  $('smartBox').hidden = !s.report?.smart; $('pastNone').hidden = !!s.report; if (!s.report) $('historyBox').hidden = true;
+}
+for (const b of $('tabs').children) b.onclick = () => { tab = b.dataset.tab; drawView(); document.querySelector('main').scrollTop = 0; };
+$('tabs').onkeydown = e => { const list = [...$('tabs').children], step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!step) return; const b = list.at((list.findIndex(x => x.dataset.tab === tab) + step) % list.length); b.click(); b.focus(); };
+
+const outcomes = { aprovado: 'good', ressalvas: 'care', reprovado: 'bad', inconclusivo: 'unknown' };
+function drawAudit(r) {
+  const a = r.audit; $('auditCard').hidden = !a; if (!a) return;
+  $('auditCard').className = 'card ' + outcomes[a.outcome]; $('auditTitle').textContent = a.title; $('auditWhen').textContent = `Auditoria Full, ${date(a.when)}, ${nf(Math.max(1, a.minutes))} min`;
+  $('auditText').textContent = a.text; $('auditSteps').replaceChildren(...auditSteps(a));
+}
+function drawCulprit(r) {
+  const c = r.culprit; $('culprit').hidden = !c; if (!c) return;
+  const sure = { suspeito: 'Suspeita', provavel: 'Provável', confirmado: 'Confirmado' }[c.sure];
+  $('culprit').className = 'card ' + (c.sure === 'confirmado' ? 'bad' : 'care');
+  $('culpritTitle').textContent = c.who === 'disco' ? `${sure}: o defeito é do disco` : c.who === 'ligacao' ? `${sure}: é o cabo, a porta ou a energia` : 'Ainda não dá pra saber se é o disco ou o cabo';
+  for (const [id, list] of [['culpritDisk', c.disk], ['culpritLink', c.link]]) $(id).replaceChildren(...(list.length ? list : ['Nada até agora.']).map(x => el('li', x)));
+  $('culpritNext').textContent = c.next; $('swap').hidden = !c.ask;
+}
+$('swap').onclick = () => {
+  const r = of(current).report, w = r.culprit.witness; asking = current;
+  $('swapMoved').checked = !!r.swapped; $('swapGood').checked = !!r.goodThere;
+  $('swapGoodText').textContent = w ? `Vi que o ${w} passou limpo nesses dias. Foi no mesmo cabo, porta e energia em que este falhou?` : 'Com o mesmo cabo, porta e energia em que este falhava, no Diagnóstico rápido.';
+  $('swapBox').showModal();
+};
+$('swapNo').onclick = () => $('swapBox').close();
+$('swapYes').onclick = () => { $('swapBox').close(); post({ cmd: 'swap', id: asking, moved: $('swapMoved').checked, good: $('swapGood').checked }); };
+$('audit').onclick = () => {
+  asking = current; const d = disks.find(x => x.id === asking);
+  $('auditDisk').textContent = about(asking);
+  $('auditWrite').textContent = d.isSystem ? 'É o disco do Windows: só leio, não gravo nada.' : d.letters.length ? 'Tem partição, então só leio: seus arquivos ficam como estão. Pra testar a gravação também, o disco precisa estar zerado.' : 'Sem partição: se estiver limpo, também gravo dados de teste, confiro e devolvo como estava.';
+  $('auditBox').showModal();
+};
+$('auditNo').onclick = () => $('auditBox').close();
+$('auditYes').onclick = () => { $('auditBox').close(); const s = of(asking); Object.assign(s, { cells: [], total: 400, auditing: false }); begin(asking, 'audit', 'Analisando antes de começar'); post({ cmd: 'audit', id: asking }); };
+$('laudo').onclick = () => post({ cmd: 'laudo', id: current });
+
 function drawReport(r, s) {
+  drawAudit(r); drawCulprit(r);
   const items = metricItems(r);
   $('metrics').hidden = !items.length;
   $('metrics').replaceChildren(...items);
@@ -445,10 +500,11 @@ function chip(s, t, now, tone) {
   g.globalAlpha = 1; s.busy ? percent(s, tone) : pulse(t, tone, 70);
 }
 function percent(s, tone) { // no meio do desenho: o que está rodando e quanto já foi
-  const name = s.pause ? 'PAUSADO' : s.live ? { Zerando: 'ZERANDO', Conferindo: 'CONFERINDO', Gravando: 'GRAVANDO', 'Lendo tudo': 'LENDO', Estabilidade: 'ESTABILIDADE', 'Lendo e gravando': 'TESTANDO', 'Lendo pontos': 'TESTANDO', Copiando: 'RESGATANDO', 'Buscando arquivos': 'BUSCANDO', 'Procurando restos': 'PROCURANDO', Salvando: 'SALVANDO', 'Voltando nos pulados': 'VOLTANDO', 'Insistindo nos difíceis': 'INSISTINDO', 'Copiando os arquivos': 'COPIANDO', 'Copiando o resto': 'COPIANDO' }[s.live.stage] ?? 'GRAVAÇÃO' : { write: 'GRAVAÇÃO', read: 'PREPARANDO', stable: 'PREPARANDO', quick: 'PREPARANDO', rescue: 'PREPARANDO', recover: 'PROCURANDO', target: 'RECEBENDO', self: 'AUTOTESTE', image: 'COPIANDO', prepare: 'FORMATANDO', revive: 'REGRAVANDO', capacity: 'PREPARANDO', erase: s.pct ? 'ANALISANDO' : 'PREPARANDO' }[s.busy] ?? 'ANALISANDO';
+  const name = s.pause ? 'PAUSADO' : s.live ? { Zerando: 'ZERANDO', Conferindo: 'CONFERINDO', Gravando: 'GRAVANDO', 'Lendo tudo': 'LENDO', Estabilidade: 'ESTABILIDADE', 'Lendo e gravando': 'TESTANDO', 'Lendo pontos': 'TESTANDO', 'Varrendo o disco': 'VARRENDO', Copiando: 'RESGATANDO', 'Buscando arquivos': 'BUSCANDO', 'Procurando restos': 'PROCURANDO', Salvando: 'SALVANDO', 'Voltando nos pulados': 'VOLTANDO', 'Insistindo nos difíceis': 'INSISTINDO', 'Copiando os arquivos': 'COPIANDO', 'Copiando o resto': 'COPIANDO' }[s.live.stage] ?? 'GRAVAÇÃO' : { write: 'GRAVAÇÃO', audit: 'AUDITORIA', read: 'PREPARANDO', stable: 'PREPARANDO', quick: 'PREPARANDO', rescue: 'PREPARANDO', recover: 'PROCURANDO', target: 'RECEBENDO', self: 'AUTOTESTE', image: 'COPIANDO', prepare: 'FORMATANDO', revive: 'REGRAVANDO', capacity: 'PREPARANDO', erase: s.pct ? 'ANALISANDO' : 'PREPARANDO' }[s.busy] ?? 'ANALISANDO';
   g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = tone; g.shadowBlur = 18; g.fillStyle = '#ffffff';
   g.font = '700 82px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(Math.floor(s.pct) + '%', 0, 24);
   g.shadowBlur = 0; g.fillStyle = tone; g.font = '600 25px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(name, 0, 62);
+  if (s.live?.part) { g.fillStyle = '#ffffff'; g.font = '600 19px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(`ETAPA ${s.live.part.replace(' de ', '/')}`, 0, 88); }
   if (s.live?.phase) { g.fillStyle = '#ffffff'; g.font = '600 19px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(`ESTÁGIO ${s.live.phase}/2`, 0, 88); }
 }
 function pulse(t, tone, w) {
@@ -894,6 +950,7 @@ const pages = [
   ['plug', '1. Ligue o disco', ['Pode ser dentro do PC ou por um adaptador USB. Ele aparece sozinho na lista da esquerda.', 'Se o Windows perguntar se você quer formatar, clique em Cancelar. Formatar pode apagar seus arquivos.']],
   ['click', '2. Clique em Analisar', ['Escolha o disco na lista e clique no botão azul Analisar. Costuma levar de segundos a poucos minutos.', 'Analisar só lê. Seus arquivos ficam como estão.']],
   ['lights', '3. Olhe a cor', [['bom', 'Verde:', 'pode usar de boa.'], ['cuidado', 'Amarelo:', 'copie o que é importante pra outro lugar e fique de olho.'], ['ruim', 'Vermelho:', 'salve seus arquivos agora e troque o disco.'], 'Mesmo no verde, tenha sempre uma cópia do que você não pode perder.']],
+  ['click', 'Onde fica cada coisa', ['Em cima ficam as abas. Testes procura defeito. Salvar arquivos tira o que é seu de um disco com problema. Apagar e preparar deixa o disco pronto pra outro uso.', 'Quer o máximo de certeza? Use a Auditoria Full: leva até 1 hora e gera um laudo.']],
   ['listen', 'Enquanto ele trabalha', [['bom', 'Verde:', 'a velocidade está normal pra esse disco.'], ['cuidado', 'Amarelo ou vermelho:', 'está lendo ou gravando mais devagar do que devia. Eu digo se parece o disco ou o PC ocupado.'], 'Se um HD fizer um estalo repetido, tipo "clec, clec", clique em Parar. Pode ser a peça que lê o disco falhando.']],
   ['care', 'Só um cuidado', ['Alguns botões apagam o disco inteiro, como Zerar disco. Antes de apagar, eu sempre mostro o nome do disco e pergunto se você tem certeza.', 'Na dúvida, clique em Não.']],
 ];
@@ -905,11 +962,13 @@ const goals = [
   ['prepare', 'Deixar um disco vazio pronto pra usar', 'Pra ele aparecer no Explorador do Windows.'],
   ['capacity', 'Descobrir se o disco é falso', 'Pra disco que diz ter mais espaço do que tem.'],
   ['revive', 'Usar mais um pouco um disco com defeito', 'Só pra coisa que você pode perder. Apaga tudo.', true],
+  ['audit', 'Ter o máximo de certeza e um laudo', 'Em até 1 hora, junto vários testes num só.'],
   ['quick', 'Saber logo se o disco presta', 'Em 5 ou 10 minutos, testo pontos espalhados.'],
   ['stable', 'Entender por que ele cai ou desconecta', 'Procuro mau contato no cabo ou no adaptador.'],
 ];
 // Novidades de cada versão, em português simples. Toda versão nova entra aqui: os testes conferem.
 const news = [
+  ['0.23.0', ['Auditoria Full: em até 1 hora, junta vários testes num só e gera um laudo em PDF. A etiqueta sai com o resultado.', 'Tela organizada em abas: Resultado, Testes, Salvar arquivos, Apagar e preparar, Histórico e SMART.', 'A nota de cada disco aparece na lista da esquerda.', 'Disco ou cabo? Quando um disco trava, eu mostro o que aponta pra cada lado e só confirmo depois da troca.']],
   ['0.22.1', ['A nota de velocidade agora conta a gravação e as travadas, e não só a leitura.', 'Se o Diagnóstico rápido terminar antes, eu explico o motivo.']],
   ['0.22.0', ['O Diagnóstico rápido testa leitura e gravação em 5 ou 10 minutos, em 100 regiões do disco.', 'Quando o disco trava, eu aviso na hora que estou esperando ele.']],
   ['0.21.0', ['O Teste completo agora continua de onde parou, com o mapa e o gráfico. Vale também se o disco cair ou faltar luz.']],
@@ -956,6 +1015,7 @@ function nextStep(d) {
   if (!admin && wanted !== 'check') return ['Falta permissão.', 'Feche o app, clique nele com o botão direito e escolha "Executar como administrador".'];
   if (d.isSystem && ['image', 'erase', 'prepare', 'capacity', 'revive'].includes(wanted)) return ['Esse é o disco do Windows.', 'Não faço isso nele. Clique em outro disco na lista.'];
   if (wanted === 'image') return ['Não analise esse disco.', 'Vá direto em Resgate pra arquivo: cada leitura pode ser uma das últimas.' + other, 'image'];
+  if (wanted === 'audit') return $('audit').disabled ? ['Agora não dá.', $('audit').title] : ['Clique em Auditoria Full.', 'Não precisa analisar antes. Seus arquivos não são tocados.' + other, 'audit'];
   if (!r) return ['Clique em Analisar.', 'Só leio, não apago nada. Quando terminar, eu mostro o próximo passo.' + other, 'go'];
   const level = r.verdict.level;
   if (wanted === 'check') return { bom: ['Verde: pode usar de boa.', 'Só mantenha uma cópia do que é importante.'], cuidado: ['Amarelo: tome cuidado.', 'Copie o que é importante pra outro lugar. O motivo está em "Por que esse resultado".'],
@@ -981,7 +1041,8 @@ function showTip() {
   const [title, text, button] = nextStep(disks.find(d => d.id === current));
   if ($('tipTitle').textContent !== title) $('tipTitle').textContent = title;
   if ($('tipText').textContent !== text) $('tipText').textContent = text;
-  if (button) $(button).classList.add('here');
+  const panel = button && $(button).closest('[data-panel]'), door = panel?.hidden && [...$('tabs').children].find(x => x.dataset.tab === panel.dataset.panel);
+  if (door) { door.classList.add('here'); $('tipTitle').textContent = `Abra a aba ${door.textContent}.`; } else if (button) $(button).classList.add('here');
 }
 document.addEventListener('click', e => { if (wanted && wanted !== 'check' && e.target.closest?.('button')?.id === wanted) { wanted = null; showTip(); } }); // chegou onde queria
 post({ cmd: 'ready' });

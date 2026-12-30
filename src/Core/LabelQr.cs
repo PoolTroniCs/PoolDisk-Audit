@@ -16,6 +16,7 @@ public static class LabelQr
         string?[] lines =
         [
             nick, $"{s?.Model ?? r.Disk.Model} {kind} {size}", $"SN {s?.Serial ?? "nao lido"}",
+            r.Audit is { } audit ? $"AUDITORIA FULL: {audit.Title}" : null,
             r.Verdict.Headline + (r.Verdict.Score is { } score ? $", nota {score}" : "") + (r.Verdict.LifePercent is { } life ? $", vida {life}%" : ""),
             s?.Hours is { } h ? $"{h} h ligado" : null, $"PoolDisk Audit {r.When:dd/MM/yyyy}"
         ];

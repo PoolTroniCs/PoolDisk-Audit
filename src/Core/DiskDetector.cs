@@ -75,7 +75,7 @@ public static class DiskDetector
 
             return new DiskInfo($"{n}|{model}|{serial}|{size}", n, model.Length > 0 ? model : $"Disco {n}", serial, size,
                 bus switch { 3 or 11 => "SATA", 7 => "USB", 8 => "RAID", 10 => "SAS", 17 => "NVMe", _ => "Outro" },
-                kind, system.Contains(n), letters);
+                kind, system.Contains(n), letters) { Port = bus is 7 or 14 or 15 ? null : Native.Ioctl(h, 0x41018, [], 8) is { } a ? $"{a[4]}/{a[5]}/{a[6]}" : null };
         }
         catch (Win32Exception) { return null; }
     }

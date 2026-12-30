@@ -44,3 +44,5 @@ footer{margin-top:16px;color:var(--dim);font-size:10px}
 .sign{display:grid;grid-template-columns:1fr 1fr;gap:50px;margin:70px 0 24px;break-inside:avoid}.sign div{border-top:1px solid var(--ink);padding-top:5px;text-align:center;color:var(--dim)}
 .grade{display:flex;align-items:baseline;gap:8px;margin-bottom:7px}.grade b{font-size:22px;line-height:1}
 .twoway{margin-top:8px}.twoway h5{margin:0 0 5px;font-size:11px}.twoway .low i{background:#b87900}
+#steps{list-style:none;padding:0}#steps li{display:grid;grid-template-columns:1fr auto;gap:0 14px;padding:6px 0;border-bottom:1px solid var(--line);break-inside:avoid}#steps li b{color:var(--tone)}#steps li span{grid-column:1/-1;color:var(--dim)}
+.laudo section{margin-top:14px}.laudo #verdict p{margin-top:4px}

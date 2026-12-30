@@ -7,6 +7,8 @@ public sealed record Live(string Stage, double Pct, double Mbps, double Average,
 {
     /// <summary>No zeramento completo: 1 é o rápido, 2 é o zeramento de fato. Zero quando não tem estágio.</summary>
     public int Phase { get; init; }
+    /// <summary>Só na auditoria: "2 de 4".</summary>
+    public string? Part { get; init; }
     /// <summary>Só no teste de estabilidade, que é medido em tempo: quantas leituras já fez.</summary>
     public long? Reads { get; init; }
     /// <summary>Só no resgate: bytes por onde já passou e ainda não conseguiu ler.</summary>

@@ -227,7 +227,9 @@ public static class QuickCheck
         return r;
     }
 
-    private sealed class Physical : IQuickDisk, IDisposable
+    internal static Physical OpenRead(DiskInfo disk, ILoad load) => new(disk, false, load);
+
+    internal sealed class Physical : IQuickDisk, IDisposable
     {
         private readonly SafeFileHandle _disk; private readonly RawIo _io = new(CancellationToken.None); private readonly long _start = Stopwatch.GetTimestamp(); private readonly ILoad _load;
         public Physical(DiskInfo disk, bool write, ILoad load)

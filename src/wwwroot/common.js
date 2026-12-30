@@ -80,6 +80,7 @@ function speedItems(r) {
     e.append(el('span', k), t, el('b', nf(x) + ' MB/s')); return e;
   })) : [el('p', 'Não foi medida.')];
 }
+const auditSteps = a => a.steps.map(x => { const e = el('li', null, { ok: 'good', atencao: 'care', ruim: 'bad', pulado: 'unknown' }[x.state]); e.append(el('strong', x.name), el('b', { ok: 'Passou', atencao: 'Atenção', ruim: 'Falhou', pulado: 'Não rodou' }[x.state]), el('span', x.text)); return e; });
 const attrRows = r => (r.smart?.attributes ?? []).map(a => {
   const t = el('tr'); for (const x of a.id ? [a.id, a.name, a.value, a.worst, a.threshold, a.raw] : ['–', a.name, '–', '–', '–', a.raw]) t.append(el('td', x)); return t;
 });

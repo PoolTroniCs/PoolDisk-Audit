@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'">
+<title>Laudo PoolDisk Auditoria Full</title>
+<link rel="stylesheet" href="report.css">
+</head>
+<body class="laudo">
+<header><img id="logo" src="logo.svg" alt=""><div><h1>PoolDisk Auditoria Full</h1><p>Laudo de teste do disco</p></div><p id="when"></p></header>
+<section class="disk"><h2 id="name"></h2><p id="meta"></p></section>
+<section id="verdict"><div><h3 id="headline"></h3><p id="advice"></p></div><div class="big"><b id="score"></b><span>nota de saúde</span></div><div class="big" id="paceBox"><b id="pace"></b><span>velocidade</span></div></section>
+<dl id="metrics"></dl>
+<section><h4>O que foi testado</h4><ol id="steps"></ol></section>
+<section id="culpritBox"><h4 id="culpritTitle"></h4><ul id="culprit" class="says"></ul></section>
+<section id="mapBox"><h4>Mapa da varredura</h4><div id="map"></div><p class="legend"><i class="ok"></i>bom <i class="slow"></i>travou <i class="fail"></i>falhou <i class="skip"></i>vazio <i class="none"></i>não testado</p></section>
+<section><h4>Outros sinais do disco</h4><ul id="reasons"></ul></section>
+<section><h4>O que este laudo não prova</h4><ul id="limits" class="says"></ul></section>
+<footer id="foot"></footer>
+<script src="common.js"></script><script src="laudo.js"></script>
+</body>
+</html>

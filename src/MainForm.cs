@@ -417,6 +417,52 @@ internal sealed class MainForm : Form
                 if (_reports.TryGetValue(id, out var last)) SendResume(id, last);
                 await SendDisksAsync();
                 break;
+            case "swap" when id is not null && !_running.ContainsKey(id) && _reports.TryGetValue(id, out var swapped):
+                (swapped.Swapped, swapped.GoodThere) = (doc.RootElement.GetProperty("moved").GetBoolean(), doc.RootElement.GetProperty("good").GetBoolean());
+                Judge(swapped, null); SaveAndSend(id, swapped);
+                break;
+            case "audit" when id is not null:
+                await RunAsync(id, async ct =>
+                {
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    // Começa sempre de uma análise nova: o laudo precisa do SMART de agora.
+                    var report = await Analyzer.RunAsync(id, Send, ct);
+                    Judge(report, null); _reports[id] = report; _keys[id] = HistoryStore.KeyOf(report) ?? ""; SendNicks();
+                    var disk = DiskDetector.Require(id) with { Kind = report.Disk.Kind }; var audit = new AuditResult(); var before = report.Smart;
+                    try
+                    {
+                        if (before is null) audit.SelfWhy = "O adaptador não deixa falar com o SMART do disco.";
+                        else
+                        {
+                            Send(new { type = "progress", id, pct = 1, stage = "Auditoria, etapa 1 de 4: o disco se testa por dentro" });
+                            var self = await SelfTester.RunAsync((options, c) => SmartReader.CommandAsync(disk.Number, before.Adapter, options, c), false, VerdictEngine.HeatLimit(report.Disk.Kind, before) + ThermalWatch.CriticalMargin,
+                                (pct, _) => Send(new { type = "progress", id, pct = 1 + pct * .04, stage = "Auditoria, etapa 1 de 4: o disco se testa por dentro" }), ct);
+                            audit.SelfTest = self.Passed; if (self.Passed is null) audit.SelfWhy = "Foi interrompido antes do fim."; else report.SelfTest = self;
+                        }
+                    }
+                    catch (AppException e) { audit.SelfWhy = e.Message; }
+                    Send(new { type = "cells", id });
+                    var place = HistoryStore.KeyOf(report); var paused = place is null ? null : _erases.Load(place);
+                    if (paused is not null) _erases.Delete(place!); // mesma proteção do Diagnóstico rápido: se faltar luz no meio, não continua um zeramento antigo
+                    var ((quick, sweep, stable), heat) = await WatchedAsync(id, disk, report, "writeProgress", (tick, rest) => FullAudit.RunOnDisk(disk, tick,
+                        (index, state) => Send(new { type = "surface", id, index, total = FullAudit.MapCells, state, keep = true }), () => Send(new { type = "cells", id }), ct, rest), true);
+                    if (paused is not null && !quick.Dirty) _erases.Save(place!, paused);
+                    if (!quick.Disconnected && sweep?.Disconnected != true && stable?.Disconnected != true && before is not null && await SmartReader.ReadAsync(disk, CancellationToken.None) is { } after && after.Serial == before.Serial)
+                    {
+                        audit.SmartAfter = true; audit.Grew = [.. HistoryStore.Compare(new Report { Disk = disk, Smart = before, Verdict = report.Verdict }, new Report { Disk = disk, Smart = after, Verdict = report.Verdict }).Where(c => c.Level != Level.Bom)];
+                        report.Smart = after;
+                    }
+                    if (quick.Dirty) report.Notes.Insert(0, "O disco caiu enquanto eu testava a gravação. Pode ter ficado um pedaço com dado de teste: zere antes de usar.");
+                    report.Quick = quick.Visits > 0 ? quick : null; report.Stability = stable is { Stopped: false } || stable is { Clean: false } ? stable : null;
+                    var stopped = ct.IsCancellationRequested;
+                    if (!stopped) { audit.When = DateTime.Now; audit.Minutes = clock.Elapsed.TotalMinutes; audit.Sweep = sweep; report.Audit = audit; }
+                    else { if (quick is { Stopped: true, Clean: true }) report.Quick = null; report.Notes.Insert(0, "Você parou a auditoria antes do fim, então não tem laudo."); }
+                    Judge(report, heat); SaveAndSend(id, report); SendResume(id, report);
+                    if (stopped) return;
+                    BeginInvoke(async () => await LaudoAsync(report));
+                });
+                break;
+            case "laudo": if (FindReport(doc.RootElement) is { Audit: not null } audited) await LaudoAsync(audited); break;
             case "quick" when id is not null:
                 var length = Math.Clamp(doc.RootElement.GetProperty("minutes").GetInt32(), 1, 30); var alsoWrite = doc.RootElement.GetProperty("write").GetBoolean();
                 await RunAsync(id, async ct =>
@@ -872,6 +918,20 @@ internal sealed class MainForm : Form
     }
 
     /// <summary>Refaz o veredito com tudo que já foi testado. Se teve mais de um trabalho, vale o mais quente.</summary>
+    /// <summary>O laudo da Auditoria Full. Sai sozinho no final dela, e dá pra gerar de novo pelo botão.</summary>
+    private async Task LaudoAsync(Report report)
+    {
+        try
+        {
+            if (_env is null) return;
+            _lastPdf = await PdfReport.PageAsync(_env, Handle, Host, WebFolder, Path.Combine(DataFolder, "Relatorios"), "laudo.html", $"Laudo_{PdfReport.NameOf(report)}_{report.Audit!.When:yyyy-MM-dd_HH-mm-ss}.pdf",
+                new { report, version = Application.ProductVersion, nick = NickOf(report) });
+            Send(new { type = "pdf", path = _lastPdf });
+        }
+        catch (AppException e) { Send(new { type = "pdf", error = e.Message }); }
+        catch (Exception e) { _lastError = e.ToString(); Send(new { type = "pdf", error = "Não consegui gerar o laudo: " + e.Message }); }
+    }
+
     private void Judge(Report report, ThermalResult? heat)
     {
         if (heat is not null && (report.Thermal is null || heat.Max >= report.Thermal.Max)) report.Thermal = heat;
@@ -887,7 +947,11 @@ internal sealed class MainForm : Form
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // sem histórico, só não tem a prova
         knock = Knock.Look(report, past); report.TwoWay = TwoWay.Of(report, past);
         var (quick, quickWhen) = SpeedGrade.LastQuick(report, past); SpeedGrade.Settle(report.SpeedScore, quick, report.TwoWay);
-        report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity, report.Erase, report.Thermal, proven, report.When, report.FullRead, report.Stability, report.SelfTest, report.Rescue, report.SpeedScore, report.Revive, knock, report.TwoWay, quick, quickWhen);
+        report.Culprit = null;
+        try { if (past.Append(report).Any(r => r.Quick is { } bad && Culprit.Failed(bad))) report.Culprit = Culprit.Of(report, past, _history.Others(HistoryStore.KeyOf(report))); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity, report.Erase, report.Thermal, proven, report.When, report.FullRead, report.Stability, report.SelfTest, report.Rescue, report.SpeedScore, report.Revive, knock, report.TwoWay, quick, quickWhen, report.Culprit, report.Audit?.Sweep, report.Audit?.Grew);
+        FullAudit.Conclude(report, proven);
     }
 
     private readonly ConcurrentDictionary<string, CruiseResult> _cruises = new();

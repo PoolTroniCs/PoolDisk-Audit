@@ -11,6 +11,8 @@ public sealed record DiskInfo(
 {
     /// <summary>A cópia em arquivo desse disco, se tiver. Só pra tela.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public CopyInfo? Copy { get; init; }
+    /// <summary>Em que entrada do PC está ligado: controladora/canal/posição.</summary>
+    public string? Port { get; init; }
 }
 
 public sealed record SmartAttribute(int Id, string Name, int Value, int Worst, int Threshold, string Raw, bool FailingNow, bool FailedBefore = false);
@@ -198,6 +200,11 @@ public sealed class Report
     public ReadResult? FullRead { get; set; }
     public StabilityResult? Stability { get; set; }
     public QuickResult? Quick { get; set; }
+    public AuditResult? Audit { get; set; }
+    public CulpritResult? Culprit { get; set; }
+    /// <summary>A pessoa contou que trocou cabo de dados, porta e energia entre os testes, e que outro disco passou no lugar antigo.</summary>
+    public bool? Swapped { get; set; }
+    public bool? GoodThere { get; set; }
     public SelfTestResult? SelfTest { get; set; }
     public RescueResult? Rescue { get; set; }
     public CapacityResult? Capacity { get; set; }

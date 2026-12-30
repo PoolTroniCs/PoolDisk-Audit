@@ -12,7 +12,7 @@ public static class VerdictEngine
     /// <param name="proven">Último teste do disco inteiro que passou, se ainda serve de prova.</param>
     /// <param name="when">Data da análise. Sem ela, vale agora.</param>
     public static Verdict Evaluate(SmartData? s, SurfaceResult? surface, DiskKind kind, CapacityResult? capacity = null, EraseResult? erase = null, ThermalResult? thermal = null,
-        DateTime? proven = null, DateTime? when = null, ReadResult? fullRead = null, StabilityResult? stability = null, SelfTestResult? selfTest = null, RescueResult? rescue = null, SpeedScore? speed = null, ReviveResult? revive = null, KnockResult? knock = null, TwoWayResult? twoWay = null, QuickResult? quick = null, DateTime? quickWhen = null)
+        DateTime? proven = null, DateTime? when = null, ReadResult? fullRead = null, StabilityResult? stability = null, SelfTestResult? selfTest = null, RescueResult? rescue = null, SpeedScore? speed = null, ReviveResult? revive = null, KnockResult? knock = null, TwoWayResult? twoWay = null, QuickResult? quick = null, DateTime? quickWhen = null, CulpritResult? culprit = null, SweepResult? sweep = null, List<Reason>? grew = null)
     {
         var reasons = new List<Reason>();
         var score = 100;
@@ -23,13 +23,24 @@ public static class VerdictEngine
             if (n is > 0) Add(n >= bad ? Level.Ruim : Level.Cuidado, n >= bad ? 70 : 35, $"{n:N0} {title}", text);
         }
 
+        var solved = culprit is { Who: "disco", Sure: "confirmado" or "provavel" };
+        if (culprit is { Who: "disco", Sure: "confirmado" }) Add(Level.Ruim, 10, "Confirmado: o defeito é do disco", string.Join(" ", culprit.Disk));
+        if (sweep is { } w0)
+        {
+            if (w0.Bad > 0) Add(w0.Bad > 1 ? Level.Ruim : Level.Cuidado, w0.Bad > 1 ? 70 : 35, $"{(w0.Bad == 1 ? "1 ponto não leu" : w0.Bad + " pontos não leram")} na auditoria", "Tentei duas vezes no mesmo lugar.");
+            if (w0.Flaky > 0) Add(Level.Cuidado, 31, "Leu só na segunda tentativa", $"Aconteceu {w0.Flaky} vez(es) na auditoria.");
+            if (w0.Disconnected) Add(Level.Cuidado, 45, "Sumiu do Windows na auditoria", solved ? "" : Culprit.Trade);
+            else if (w0.Stalls > 0) Add(w0.Stalls >= 3 ? Level.Cuidado : Level.Bom, w0.Stalls >= 3 ? 35 : 8, $"Travou {w0.Stalls} vez(es) na varredura", $"A pior durou {w0.WorstMs / 1000:0.#} s, com o PC livre.");
+            if (w0.Areas.Count(x => x.Again == true) is > 0 and var lazy) Add(Level.Bom, 8, $"{lazy} trecho(s) lento(s) na auditoria", "Continuaram lentos quando voltei lá.");
+        }
+        foreach (var g in grew ?? []) Add(g.Level, g.Level == Level.Ruim ? 70 : 31, g.Title + " durante a auditoria", g.Text);
         if (quick is { } q)
         {
-            const string trade = "Desligue o PC, troque o cabo de dados, a porta e o cabo de energia, e repita. Se continuar com tudo trocado, é o disco.";
+            var trade = solved ? "" : "Desligue o PC, troque o cabo de dados, a porta e o cabo de energia, e repita. Se continuar com tudo trocado, é o disco.";
             var day = quickWhen is { } seenAt ? $" de {seenAt:dd/MM HH:mm}" : ""; // veio de uma análise anterior
             string N(int n, string one, string many) => n == 1 ? "1 " + one : $"{n:N0} {many}";
             var where = q.Again > 0 && q.Again >= q.Gone ? "Voltei nos lugares e continuaram ruins: parece defeito em pontos fixos do disco. O Teste completo mostra onde."
-                : q.Again + q.Gone == 0 ? trade : "Voltei nos lugares e a maioria respondeu bem: é algo que vai e volta, como cabo, energia, porta ou a placa do disco. " + trade;
+                : q.Again + q.Gone == 0 ? trade : "Voltei nos lugares e a maioria respondeu bem: é algo que vai e volta" + (solved ? "." : ", como cabo, energia, porta ou a placa do disco. " + trade);
             if (q.Disconnected) Add(Level.Cuidado, 45, $"Sumiu do Windows no diagnóstico rápido{day}", trade);
             if (q.Errors > 0) Add(Level.Cuidado, 45, $"{N(q.Errors, "erro", "erros")} no diagnóstico rápido{day}", $"{q.ReadErrors} lendo e {q.WriteErrors} gravando. " + where);
             if (q.Mismatches > 0) Add(Level.Cuidado, 45, $"Gravei uma coisa e li outra {N(q.Mismatches, "vez", "vezes")}", "Não guarde nada nele. " + trade);
@@ -130,7 +141,7 @@ public static class VerdictEngine
             else if (v.Adapter) Add(Level.Bom, 0, "Lento pelo USB", $"{got} Pode ser a porta ou o adaptador, então não descontei. Pra saber, ligue direto no SATA.");
             else if (v.Points is < 20) Add(Level.Cuidado, 31, $"Muito lento: velocidade {v.Points}/100", $"{got} Medi duas vezes.");
             else if (v.Points is < 80 and var p) Add(Level.Bom, p < 40 ? 15 : p < 60 ? 8 : 3, $"Abaixo do normal: velocidade {p}/100", $"{got} Medi duas vezes, sem outro programa atrapalhando.");
-            else if (v.Overall is { } real) Add(Level.Bom, 0, $"Velocidade {real}/100", $"{got} Mas {v.Why}."); // o desconto já entrou no motivo de cada problema
+            else if (v.Overall is { } real) Add(real < 40 ? Level.Cuidado : Level.Bom, 0, $"Velocidade {real}/100", $"{got} Mas {v.Why}."); // o desconto já entrou no motivo de cada problema
             else if (v.Points is { } full) Add(Level.Bom, 0, $"Velocidade {full}/100", got);
             if (!v.Busy && v.Best is { } best && v.Mbps < best * .65)
                 Add(v.Mbps < best * .4 ? Level.Cuidado : Level.Bom, v.Mbps < best * .4 ? 31 : 8, $"Ficou {100 - 100 * v.Mbps / best:0}% mais lento que ele mesmo", $"Já leu a {best:N0} MB/s aqui, em {v.BestWhen:dd/MM/yyyy}. Agora leu a {v.Mbps:N0}.");
@@ -164,7 +175,7 @@ public static class VerdictEngine
             {
                 var bad = tw.Percent < 60; var write = tw.Slow == "gravacao";
                 Add(bad ? Level.Cuidado : Level.Bom, bad ? 31 : 5, write ? $"Lê bem, mas grava devagar: {tw.Percent}% da leitura" : $"Grava bem, mas lê devagar: {tw.Percent}% da gravação",
-                    facts + " Num HD bom, as duas são quase iguais." + where + (write ? " Pode ser a cabeça gravando mal, vibração ou falta de energia." : " O disco pode estar insistindo pra ler setores fracos.") + " Troque o cabo de energia e repita: se continuar, é o disco.");
+                    facts + " Num HD bom, as duas são quase iguais." + where + (write ? " Pode ser a cabeça gravando mal, vibração ou falta de energia." : " O disco pode estar insistindo pra ler setores fracos.") + (solved ? "" : " Troque o cabo de energia e repita: se continuar, é o disco."));
             }
         }
         if (knock is not null)

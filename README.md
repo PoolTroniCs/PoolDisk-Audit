@@ -22,12 +22,14 @@ By **PoolTroniCs**
 - Autoteste: manda o próprio disco se testar por dentro, no modo rápido ou completo, e acompanha até o resultado.
 - Resgate de disco ruim: copia tudo que der pra outro disco. Primeiro o que lê bem, pulando os defeitos, e depois volta insistindo neles. O disco ruim só é lido, o destino é apagado com confirmação, e dá pra parar e continuar depois.
 - **Resgate pra arquivo:** pra disco morrendo. Copia tudo pra um arquivo em outro disco, com a lista de arquivos e as pastas pessoais primeiro. Lê cada pedaço uma vez só, espera se o disco travar e continua depois de desligar. Os arquivos saem da cópia, sem o disco original.
-- **Guia de primeira vez:** ensina o básico em 5 telas e, em "Me ajuda a usar", mostra onde clicar pra cada objetivo. Nunca clica pela pessoa.
+- **Guia de primeira vez:** ensina o básico em poucas telas e, em "Ajuda", mostra onde clicar pra cada objetivo. Nunca clica pela pessoa.
 - **Velocidade esperada ao vivo:** compara cada parte do disco com o que ele mesmo já fez, com outro igual ou com a ficha do fabricante, e avisa na hora se cair. Sabe que HD fica mais lento perto do final.
 - **Nota de velocidade:** de 0 a 100, comparando com discos do mesmo tipo e com o próprio disco no passado. Se o PC estava ocupado ou o limite pode ser o USB, não desconta.
 - **Disco lento ou PC congestionado:** nos testes longos, volta em cada engasgo. Se repetir no mesmo lugar é o disco; se não, foi passageiro.
 - **Leitura contra gravação:** em HD as duas são quase iguais. Se só uma cai, o app diz qual e em que parte do disco.
 - **Diagnóstico rápido:** em 5 ou 10 minutos, lê e grava em 100 regiões do disco e devolve tudo como estava. Diz se o problema fica no mesmo lugar ou vai e volta.
+- **PoolDisk Auditoria Full:** em até 1 hora, junta autoteste, leitura e gravação em ordem sorteada, varredura das 1.000 partes do disco, pontos aleatórios e SMART de antes e depois. Gera um laudo em PDF que diz também o que não foi provado.
+- **Disco ou cabo?** Junta os testes do disco e dos outros ligados no mesmo lugar. Só confirma o culpado depois da troca de cabo, porta e energia.
 - **Disco sem responder:** avisa na hora quando o app está esperando o disco.
 - **Continuar o Teste completo:** guarda o ponto quando para, quando o disco cai ou quando falta luz.
 - **Mapa de trechos lentos:** compara cada parte do disco com as vizinhas, volta nela pra confirmar e deixa a sobrevida isolar.

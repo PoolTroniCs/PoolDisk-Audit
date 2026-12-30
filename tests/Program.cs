@@ -358,6 +358,57 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
         Check("Velocidade: analisar de novo não apaga as travadas, passar limpo apaga", SpeedGrade.LastQuick(At(5, null), [At(1, healthy), At(2, real14)]) is { Result: not null, When: not null } && SpeedGrade.LastQuick(At(5, null), [At(1, real14), At(2, healthy)]).Result is null
             && SpeedGrade.LastQuick(At(24 * 9, null), [At(1, real14)]).Result is null);
 
+        // Troca de cabos: o caso real de 30/12
+        QuickResult Hung(int n = 11) => new() { Ran = 300, Visits = 130, Regions = 100, Stalls = n, WorstMs = 5000, Gone = n, Wrote = true };
+        Report Trial(double h, QuickResult? x, string? where = null, bool? movedAll = null, bool? goodOld = null) { var r = At(h, x); r.Disk = r.Disk with { Port = where }; r.Swapped = movedAll; r.GoodThere = goodOld; return r; }
+        var one = Culprit.Of(Trial(1, real14), [], [])!;
+        Check("Culpado: um teste só nunca acusa ninguém", one is { Who: "", Sure: "suspeito", Ask: true });
+        var clean2T = Trial(1.3, healthy); healthy.Ran = 300;
+        var unknown = Culprit.Of(Trial(2, Hung()), [Trial(1, real14)], [clean2T])!;
+        Check("Culpado: sem saber da troca, não confirma, mas pergunta e sugere o outro disco", unknown is { Sure: not "confirmado", Ask: true, Witness: not null });
+        var solved = Culprit.Of(Trial(2, Hung(), null, true, true), [Trial(1, real14)], [clean2T])!;
+        Check("Culpado: trocou tudo e o outro passou no lugar: confirmado, é o disco", solved is { Who: "disco", Sure: "confirmado", Ask: false });
+        Check("Culpado: vale ao analisar de novo depois", Culprit.Of(Trial(9, null), [Trial(1, real14), Trial(2, Hung(), null, true, true)], [])! is { Who: "disco", Sure: "confirmado" });
+        Check("Culpado: dizer que trocou com um teste só não confirma", Culprit.Of(Trial(1, real14, null, true, true), [], [])!.Sure != "confirmado");
+        Check("Culpado: portas diferentes sozinhas só dão provável", Culprit.Of(Trial(2, Hung(), "0/3/0"), [Trial(1, real14, "0/4/0")], [Trial(1.5, healthy, "0/4/0")])! is { Who: "disco", Sure: "provavel" });
+        Check("Culpado: outro disco falhou na mesma porta: ligação", Culprit.Of(Trial(1, real14, "0/4/0"), [], [Trial(1.5, Hung(), "0/4/0")])! is { Who: "ligacao", Sure: "provavel" });
+        Check("Culpado: passou duas vezes depois da troca: ligação provável", Culprit.Of(Trial(3, healthy, "0/3/0"), [Trial(1, real14, "0/4/0"), Trial(2, healthy, "0/3/0")], [])! is { Who: "ligacao", Sure: "provavel" });
+        Check("Culpado: passou uma vez sem trocar não prova que sarou", Culprit.Of(Trial(2, healthy), [Trial(1, real14)], [])! is { Who: "", Sure: "suspeito" });
+        Check("Culpado: disco sem falha não tem culpado", Culprit.Of(Trial(1, healthy), [], []) is null);
+        var redOne = VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd, quick: Hung(), culprit: solved);
+        Check("Culpado: confirmado vira vermelho e não manda mais trocar cabo", redOne is { Level: Level.Ruim, Score: <= 30 } && !redOne.Reasons.Any(r => r.Text.Contains("troque o cabo")));
+
+        // Auditoria Full
+        SweepResult Pass(FakeQuick f, DiskKind k, double sec) { f.Light = true; return FullAudit.Sweep(f, k, sec, _ => { }, (_, _) => { }, default, null, null, new Random(5)); }
+        var bigHd = Pass(new FakeQuick(1_000_204_886_016), DiskKind.Hdd, 1200);
+        Check("Auditoria: HD de 1 TB passa por todas as 1.000 partes em 20 min", bigHd is { Slices: 1000, Whole: false, Failed: false } && bigHd.Coverage is > .1 and < .25 && bigHd.Ran < 1400);
+        Check("Auditoria: diz quantos defeitos espalhados pegaria", bigHd.Spread99 is > 10 and < 45);
+        var tiny = Pass(new FakeQuick(60_000_002_048), DiskKind.Ssd, 1200);
+        Check("Auditoria: disco que dá tempo é lido inteiro", tiny is { Whole: true, Coverage: 1, Spread99: 1 } && tiny.Read == tiny.Size);
+        var badZone = Pass(new FakeQuick(1_000_204_886_016) { Fail = at => at is > 400_000_000_000 and < 402_100_000_000 ? 23 : 0 }, DiskKind.Hdd, 1200);
+        Check("Auditoria: área ruim de 2 partes nunca escapa", badZone is { Bad: > 0, Failed: true } && badZone.Map.Contains('x'));
+        var hitOnce = new HashSet<long>(); var weakSpot = Pass(new FakeQuick(60_000_002_048) { Fail = at => at is > 30_000_000_000 and < 30_004_000_000 && hitOnce.Add(at) ? 23 : 0 }, DiskKind.Ssd, 1200);
+        Check("Auditoria: falhou uma vez e leu na segunda é instável, não setor morto", weakSpot is { Bad: 0, Flaky: 1 });
+        var freezing = Pass(new FakeQuick(1_000_204_886_016) { Delay = (_, _, n) => n > 500 && n % 400 == 0 ? 15000 : 0 }, DiskKind.Hdd, 1200);
+        Check("Auditoria: disco que trava para antes e reprova", freezing is { Enough: true, Failed: true, Slices: < 1000 });
+        var lazyZone = Pass(new FakeQuick(1_000_204_886_016) { Delay = (at, _, _) => at is > 600_000_000_000 and < 620_000_000_000 ? 90 : 0 }, DiskKind.Hdd, 1200);
+        Check("Auditoria: trecho lento é confirmado na volta", lazyZone.Areas is [{ Again: true }] && !lazyZone.Failed);
+        Report Audited(SweepResult? sw, QuickResult qk, StabilityResult? sb, bool? self = true, List<Reason>? grew = null, string raw = "0")
+        {
+            var r = At(1, qk); r.Smart = SmartReader.Parse(Ata(7200, true, R(raw))); r.Stability = sb; r.Audit = new() { SelfTest = self, Sweep = sw, SmartAfter = true, Grew = grew ?? [] };
+            r.Culprit = Culprit.Of(r, [], []); r.Verdict = VerdictEngine.Evaluate(r.Smart, ok, DiskKind.Hdd, stability: sb, quick: qk, culprit: r.Culprit, sweep: sw, grew: r.Audit.Grew); FullAudit.Conclude(r, null); return r;
+        }
+        StabilityResult calm = new() { Reads = 9000, Ran = 300, Seconds = 300 };
+        Check("Laudo: disco bom é aprovado e diz o que não provou", Audited(bigHd, healthy, calm).Audit is { Outcome: "aprovado", Steps.Count: 5 } a1 && a1.Limits.Any(x => x.Contains("99%")));
+        Check("Laudo: travou é reprovado, sem culpar o disco antes da troca", Audited(null, real14, null).Audit is { Outcome: "reprovado" } a2 && a2.Text.Contains("Falta trocar") && a2.Steps.Any(x => x.State == "pulado"));
+        Check("Laudo: setor que não lê reprova", Audited(badZone, healthy, calm).Audit!.Outcome == "reprovado");
+        Check("Laudo: autoteste reprovado reprova", Audited(bigHd, healthy, calm, false).Audit!.Outcome == "reprovado");
+        Check("Laudo: SMART piorou durante o teste reprova", Audited(bigHd, healthy, calm, true, [new(Level.Ruim, "+3 setores instáveis", "")]) is { Audit.Outcome: "reprovado", Verdict.Level: Level.Ruim });
+        Check("Laudo: defeito antigo passa com ressalvas", Audited(bigHd, healthy, calm, true, null, "3").Audit!.Outcome == "ressalvas");
+        Check("Laudo: PC ocupado é inconclusivo", Audited(bigHd, new() { Visits = 100, Regions = 100, Ran = 600, BusyStalls = 5 }, calm).Audit!.Outcome == "inconclusivo");
+        Check("Laudo: HD vazio que não leu o prato não é aprovado", Audited(new() { Size = 1000, Read = 10, Hollow = 900, Slices = 1000 }, healthy, calm).Audit!.Outcome == "inconclusivo");
+        Check("Laudo: etiqueta leva o resultado", LabelQr.Text(Audited(bigHd, healthy, calm), null).Contains("AUDITORIA FULL: Aprovado"));
+
         // Batida de agulha
         SmartData Mech(string model, long seek, long spin = 0, long timeout = 24) => new() { Model = model, Passed = true, Kind = DiskKind.Hdd, Attributes = [new(7, "Seek_Error_Rate", 89, 60, 45, seek.ToString(), false), new(10, "Spin_Retry_Count", 100, 100, 97, spin.ToString(), false), new(188, "Command_Timeout", 100, 100, 0, timeout.ToString(), false)] };
         Report Hd(SmartData s, int day = 5, int hangs = 0, bool? heard = null) { var r = Rep("0", day); r.Disk = r.Disk with { Kind = DiskKind.Hdd }; r.Smart = s; r.Heard = heard; if (hangs > 0) r.Erase = new() { Pace = new() { Hangs = hangs } }; return r; }
@@ -986,14 +1037,14 @@ sealed class FakeLoad : ILoad { public LoadState Now; public LoadState? Always; 
 sealed class FakeQuick(long size) : IQuickDisk
 {
     private readonly byte[] _data = new byte[RawIo.Size]; private readonly Dictionary<long, byte[]> _changed = []; private double _ms; private long _n;
-    public Func<long, bool, long, double> Delay = (_, _, _) => 0; public bool Garble; public long DieAtWrite = long.MaxValue; public Action<long>? OnWrite; public long Writes;
+    public Func<long, bool, long, double> Delay = (_, _, _) => 0; public bool Garble; public bool Light; public Func<long, int> Fail = _ => 0; public long DieAtWrite = long.MaxValue; public Action<long>? OnWrite; public long Writes;
     public long Size => size; public Span<byte> Data => _data; public double Clock => _ms / 1000;
     public bool Restored => _changed.Count == 0;
     private static byte Mark(long at) => (byte)(at / 4096 % 251);
     private double Cost(long at, int count, bool write) => count / 1e3 / (180 - 95.0 * at / size) + 2 + Delay(at, write, _n++);
     public int Read(long at, int count, out double ms)
     {
-        ms = Cost(at, count, false); _ms += ms; if (Writes >= DieAtWrite) return 1167;
+        ms = Cost(at, count, false); _ms += ms; if (Writes >= DieAtWrite) return 1167; if (Fail(at) is > 0 and var no) return no; if (Light) return 0;
         if (_changed.TryGetValue(at, out var x)) { x.CopyTo(_data, 0); if (Garble) _data[99] ^= 1; } else { Array.Clear(_data); _data[0] = Mark(at); }
         return 0;
     }

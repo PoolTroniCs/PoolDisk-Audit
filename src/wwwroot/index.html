@@ -17,10 +17,7 @@
   <div class="rail-head"><h2>Discos</h2><button id="refresh" class="link">Recarregar</button></div>
   <nav id="disks" aria-label="Discos conectados"></nav>
   <button id="all" class="ghost">Analisar todos</button>
-  <button id="history" class="ghost">Histórico</button>
-  <button id="compare" class="ghost">Comparar discos</button>
-  <button id="watch" class="ghost">Vigia desligado</button>
-  <button id="guide" class="ghost">Me ajuda a usar</button>
+  <div class="rail-grid"><button id="history" class="ghost">Histórico</button><button id="compare" class="ghost">Comparar</button><button id="watch" class="ghost">Vigia desligado</button><button id="guide" class="ghost">Ajuda</button></div>
   <div class="rail-foot"><button id="sound" class="link" aria-pressed="true">Som ligado</button><button id="report2" class="link">Relatar problema</button></div>
   <p id="admin" class="warn" hidden>Sem permissão de administrador: só a leitura do SMART funciona.</p>
 </aside>
@@ -35,31 +32,17 @@
   <div id="view" hidden>
     <header class="top">
       <div class="who"><span id="kind"></span><div><h2 id="name"></h2><p id="meta"></p><button id="nick" class="link">Dar apelido</button></div></div>
-      <div class="actions">
-        <button id="image" class="ghost">Resgate pra arquivo</button>
+      <div class="actions" id="headSlot">
+        <button id="audit" class="ghost strong">Auditoria Full</button>
         <button id="go" class="primary">Analisar</button>
       </div>
     </header>
+    <p id="message" class="warn" role="status" hidden><span id="messageText"></span> <button id="report1" class="link">Enviar erro</button></p>
+    <nav id="tabs" role="tablist" aria-label="Partes da tela">
+      <button role="tab" data-tab="result">Resultado</button><button role="tab" data-tab="tests">Testes</button><button role="tab" data-tab="files">Salvar arquivos</button><button role="tab" data-tab="wipe">Apagar e preparar</button><button role="tab" data-tab="past">Histórico e SMART</button>
+    </nav>
 
-    <div class="tools" id="tools">
-      <button id="pdf" class="ghost">Salvar PDF</button>
-      <button id="label" class="ghost">Etiqueta</button>
-      <button id="quick" class="ghost">Diagnóstico rápido</button>
-      <button id="stable" class="ghost">Estabilidade</button>
-      <button id="self" class="ghost">Autoteste</button>
-      <button id="read" class="ghost">Teste completo</button>
-      <button id="write" class="ghost">Testar gravação</button>
-      <button id="capacity" class="ghost">É falso?</button>
-      <button id="rescue" class="ghost">Resgatar</button>
-      <button id="recover" class="ghost">Recuperar arquivos</button>
-      <button id="erase" class="ghost danger">Zerar disco</button>
-      <button id="left" class="ghost">Ver restos</button>
-      <button id="certificate" class="ghost">Certificado</button>
-      <button id="prepare" class="ghost">Preparar disco</button>
-      <button id="revive" class="ghost">Dar sobrevida</button>
-      <button id="wrong" class="ghost">Veredito errado</button>
-    </div>
-    <section class="stage">
+    <section class="stage" id="stage">
       <canvas id="map" width="840" height="840" aria-hidden="true"></canvas>
       <div class="verdict" id="verdict" aria-live="polite">
         <p id="stageName"></p>
@@ -76,7 +59,8 @@
           <canvas id="graph" width="1000" height="260" role="img" aria-label="Velocidade ao longo do disco"></canvas>
         </div>
         <div class="scores" id="scores">
-          <div><b id="score"></b><span>nota de saúde</span></div>
+          <div><b id="score"></b><span>saúde</span></div>
+          <div id="paceBox"><b id="paceScore"></b><span>velocidade</span></div>
           <div id="lifeBox"><b id="life"></b><span>vida restante</span></div>
         </div>
         <p id="lifeText"></p>
@@ -84,21 +68,66 @@
       </div>
     </section>
 
-    <p id="message" class="warn" role="status" hidden><span id="messageText"></span> <button id="report1" class="link">Enviar erro</button></p>
-
-    <div id="report" hidden>
+    <div data-panel="result" id="report">
+      <section id="auditCard" class="card" hidden><div class="stamp"><strong id="auditTitle"></strong><span id="auditWhen"></span></div><p id="auditText"></p><ol id="auditSteps"></ol></section>
+      <section id="culprit" class="card" hidden><h4 id="culpritTitle"></h4><div class="cols"><div><h5>Aponta pro disco</h5><ul id="culpritDisk"></ul></div><div><h5>Aponta pra ligação</h5><ul id="culpritLink"></ul></div></div><p id="culpritNext"></p><button id="swap" class="ghost">Já fiz a troca</button></section>
       <dl id="metrics"></dl>
-      <div class="cols">
-        <section><h4>Por que esse resultado</h4><ul id="reasons" class="reasons"></ul></section>
-        <section><h4>Velocidade</h4><div id="speed"></div><div id="heatBox"><h4>Temperatura no trabalho</h4><div id="heatDone"></div></div><ul id="notes"></ul></section>
+      <div class="cols even">
+        <section class="card"><h4>Por que esse resultado</h4><ul id="reasons" class="reasons"></ul></section>
+        <section class="card"><h4>Velocidade</h4><div id="speed"></div><div id="heatBox"><h4>Temperatura no trabalho</h4><div id="heatDone"></div></div><ul id="notes"></ul></section>
       </div>
-      <section id="historyBox" class="history"><h4>Histórico deste disco</h4><ul id="changes" class="reasons"></ul><div id="rows"></div></section>
-      <details><summary>Ver detalhes técnicos</summary>
+      <div class="docs"><span>Guardar</span><button id="laudo" class="ghost">Laudo da auditoria</button><button id="pdf" class="ghost">Relatório PDF</button><button id="label" class="ghost">Etiqueta</button><button id="certificate" class="ghost">Certificado</button><button id="wrong" class="link">Veredito errado?</button></div>
+    </div>
+    <div data-panel="tests" id="tools">
+      <h4>Descobrir se o disco presta</h4><div class="tiles">
+        <div class="tool"><button id="quick" class="ghost">Diagnóstico rápido</button><p></p></div>
+        <div class="tool"><button id="read" class="ghost">Teste completo</button><p></p></div>
+        <div class="tool"><button id="stable" class="ghost">Estabilidade</button><p></p></div>
+        <div class="tool"><button id="self" class="ghost">Autoteste</button><p></p></div>
+      </div><h4>Tirar uma dúvida</h4><div class="tiles">
+        <div class="tool"><button id="write" class="ghost">Testar gravação</button><p></p></div>
+        <div class="tool"><button id="capacity" class="ghost">É falso?</button><p></p></div>
+      </div>
+    </div>
+    <div data-panel="files"><h4>Tirar os arquivos daqui</h4><div class="tiles">
+        <div class="tool"><button id="recover" class="ghost">Recuperar arquivos</button><p></p></div>
+        <div class="tool"><button id="rescue" class="ghost">Resgatar</button><p></p></div>
+        <div class="tool" id="imageSlot"><button id="image" class="ghost">Resgate pra arquivo</button><p></p></div>
+      </div>
+    </div>
+    <div data-panel="wipe"><h4>Apagar</h4><div class="tiles">
+        <div class="tool danger"><button id="erase" class="ghost danger">Zerar disco</button><p></p></div>
+        <div class="tool"><button id="left" class="ghost">Ver restos</button><p></p></div>
+      </div><h4>Deixar pronto pra usar</h4><div class="tiles">
+        <div class="tool"><button id="prepare" class="ghost">Preparar disco</button><p></p></div>
+        <div class="tool"><button id="revive" class="ghost">Dar sobrevida</button><p></p></div>
+      </div>
+    </div>
+    <div data-panel="past">
+      <section id="historyBox"><h4>Histórico deste disco</h4><ul id="changes" class="reasons"></ul><div id="rows"></div></section>
+      <section id="smartBox"><h4>Dados técnicos (SMART)</h4>
         <div class="scroll"><table><thead><tr><th>ID</th><th>Atributo</th><th>Valor</th><th>Pior</th><th>Limite</th><th>Bruto</th></tr></thead><tbody id="attrs"></tbody></table></div>
-      </details>
+      </section>
+      <p id="pastNone">Analise o disco primeiro. O histórico e os dados técnicos aparecem aqui.</p>
     </div>
   </div>
 </main>
+<dialog id="auditBox" aria-labelledby="auditBoxTitle">
+  <h3 id="auditBoxTitle">PoolDisk Auditoria Full</h3>
+  <p id="auditDisk"></p>
+  <ol class="plain"><li>O disco se testa por dentro.</li><li>Leio e gravo em 100 regiões, em ordem sorteada.</li><li>Passo por todas as 1.000 partes do disco. Se der tempo, leio tudo.</li><li>Insisto em pontos aleatórios e comparo o SMART de antes e depois.</li></ol>
+  <p id="auditWrite"></p>
+  <p>Leva de 20 a 50 minutos. Se ficar provado que o disco falha, termino antes. No final sai o laudo em PDF, e a etiqueta já vem com o resultado.</p>
+  <p class="warn">Feche outros programas pesados: PC ocupado pode deixar o laudo inconclusivo.</p>
+  <div class="actions"><button id="auditNo" class="ghost">Cancelar</button><button id="auditYes" class="primary">Começar auditoria</button></div>
+</dialog>
+<dialog id="swapBox" aria-labelledby="swapTitle">
+  <h3 id="swapTitle">O que você já testou?</h3>
+  <p>O app não enxerga os cabos. Marque só o que aconteceu de verdade, porque isso muda a conclusão.</p>
+  <label class="check"><input type="checkbox" id="swapMoved"><span><b>Troquei tudo deste disco</b><small id="swapMovedText">Cabo de dados, porta e cabo de energia, entre um teste que falhou e outro.</small></span></label>
+  <label class="check"><input type="checkbox" id="swapGood"><span><b>Outro disco passou no lugar antigo</b><small id="swapGoodText"></small></span></label>
+  <div class="actions"><button id="swapNo" class="ghost">Cancelar</button><button id="swapYes" class="primary">Concluir</button></div>
+</dialog>
 <dialog id="capacityBox" aria-labelledby="capacityTitle">
   <h3 id="capacityTitle">Testar a capacidade real?</h3>
   <p>Vou encher o espaço livre de <b id="capacityName"></b> com dados de teste e ler tudo de volta. Um disco falso devolve dados errados.</p>

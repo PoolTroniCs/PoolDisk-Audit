@@ -8,7 +8,7 @@ function qrImage(rows) {
 }
 function tag({ report: r, nick, qr }) {
   const e = $('one').content.firstElementChild.cloneNode(true), v = r.verdict, set = (q, t) => { e.querySelector(q).textContent = t; }, model = r.smart?.model ?? r.disk.model;
-  set('h1', v.headline); set('.score', v.score ?? '–');
+  set('h1', r.audit ? 'AUDITORIA: ' + r.audit.title.toUpperCase() : v.headline); if (r.audit) e.classList.add('audit'); set('.score', v.score ?? '–');
   e.querySelector('.lifeBox').hidden = v.lifePercent == null; set('.life', v.lifePercent + '%');
   set('.why', v.reasons.slice(0, 2).map(x => x.title).join('. ')); set('.name', nick || model);
   set('.meta', [nick && model, kindNames[r.disk.kind], size(r.disk.size), r.smart?.hours != null && nf(r.smart.hours) + ' h', 'S/N ' + (r.smart?.serial ?? 'não lido')].filter(Boolean).join(' · '));
