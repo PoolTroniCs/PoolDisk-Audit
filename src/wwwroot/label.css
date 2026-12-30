@@ -1,10 +1,10 @@
 /* No rolo, a etiqueta fica um pouco menor que a página: o arredondamento jogava o rodapé pra etiqueta seguinte. */
-/* Etiqueta de 60 x 40 mm, só preto e branco: serve pra impressora térmica. No A4 vão 21 por folha, com linha de corte. */
+/* Etiqueta de 60 x 40 mm, só preto e branco: serve pra impressora térmica. No A4 vão 18 por folha, com linha de corte e 28 mm livres em cima e embaixo: impressora comum não imprime na borda, e papel Carta é 18 mm mais baixo. */
 *{box-sizing:border-box;margin:0}[hidden]{display:none!important}
 html,body{background:#fff;color:#000}
 .tag{width:60mm;height:40mm;padding:2mm;font:7pt/1.2 "Segoe UI",sans-serif;display:flex;flex-direction:column;overflow:hidden;break-inside:avoid}
 .rolo .tag{height:39.4mm;break-after:page}.rolo .tag:last-of-type{break-after:auto}
-.sheet{width:210mm;height:296mm;padding:8mm 15mm;display:grid;grid-template-columns:repeat(3,60mm);grid-auto-rows:40mm;align-content:start;break-after:page}
+.sheet{width:210mm;height:296mm;padding:28mm 15mm;display:grid;grid-template-columns:repeat(3,60mm);grid-auto-rows:40mm;align-content:start;break-after:page}
 .sheet:last-of-type{break-after:auto}.sheet .tag{outline:.1mm dashed #999}
 h1,b{font-family:Bahnschrift,"Segoe UI",sans-serif}
 h1{background:#000;color:#fff;font-size:13pt;line-height:1.1;padding:.8mm 2mm;border-radius:1mm;text-align:center}

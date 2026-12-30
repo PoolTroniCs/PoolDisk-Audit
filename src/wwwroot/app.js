@@ -448,7 +448,7 @@ function openLabels(m) {
 function countLabels() {
   const picked = labelItems.filter(x => x.on).length, copies = Math.floor(+$('labelCopies').value), good = copies >= 1 && copies <= 50, n = picked * copies;
   $('labelCount').textContent = !labelItems.length ? 'Analise um disco primeiro.' : !good ? 'Escolha de 1 a 50 cópias.' : n > 500 ? `${n} é demais. O máximo é 500 por vez.`
-    : `${n} ${n === 1 ? 'etiqueta' : 'etiquetas'}` + ($('labelPaper').value === 'a4' && n ? ` em ${Math.ceil(n / 21)} ${n > 21 ? 'folhas' : 'folha'}` : '');
+    : `${n} ${n === 1 ? 'etiqueta' : 'etiquetas'}` + ($('labelPaper').value === 'a4' && n ? ` em ${Math.ceil(n / 18)} ${n > 18 ? 'folhas' : 'folha'}` : '');
   $('labelAll').textContent = picked && picked === labelItems.length ? 'Desmarcar todos' : 'Marcar todos';
   $('labelYes').disabled = !good || !n || n > 500; $('labelYes').textContent = $('labelPrinter').value ? 'Imprimir' : 'Salvar PDF';
 }

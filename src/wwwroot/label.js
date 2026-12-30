@@ -17,7 +17,7 @@ function tag({ report: r, nick, qr }) {
 host.addEventListener('message', async e => {
   const { labels, paper } = e.data;
   document.body.className = paper;
-  if (paper === 'a4') for (let i = 0; i < labels.length; i += 21) { const page = el('section', null, 'sheet'); page.append(...labels.slice(i, i + 21).map(tag)); document.body.append(page); }
+  if (paper === 'a4') for (let i = 0; i < labels.length; i += 18) { const page = el('section', null, 'sheet'); page.append(...labels.slice(i, i + 18).map(tag)); document.body.append(page); }
   else document.body.append(...labels.map(tag));
   await document.fonts.ready;
   host.postMessage('rendered');
