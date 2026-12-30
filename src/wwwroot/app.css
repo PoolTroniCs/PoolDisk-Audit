@@ -219,3 +219,20 @@ pre{max-height:210px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;b
 #compareBox .grid2{grid-template-columns:repeat(2,minmax(0,1fr))}
 .top .who,.top .who>div{min-width:0}.top .actions{flex:none}#meta{overflow-wrap:anywhere}
 .grade{display:flex;align-items:baseline;gap:10px;margin-bottom:12px;color:var(--dim)}.grade b{font-size:34px;line-height:1;color:var(--dim)}.grade.bom b{color:var(--cyan)}.grade.cuidado b{color:#ffc53d}.grade.ruim b{color:#ff4d6a}
+
+/* Guia pra quem está chegando */
+#guideArt{display:grid;place-items:center;height:130px;margin-bottom:14px;background:var(--bg);border-radius:8px}
+#guideArt svg{width:180px;height:112px;fill:none;stroke:var(--cyan);stroke-width:3;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 8px #19e3ff70)}
+#guideArt .care{stroke:var(--care);filter:drop-shadow(0 0 8px #ffc02e70)}
+#guideArt .g{stroke:var(--good);fill:#2bff9e40}#guideArt .y{stroke:var(--care);fill:#ffc02e40}#guideArt .r{stroke:var(--bad);fill:#ff476640}
+#guideText>p{font-size:17px}
+.light.bom b{color:var(--good)}.light.cuidado b{color:var(--care)}.light.ruim b{color:var(--bad)}
+.goal{display:block;width:100%;text-align:left;white-space:normal;margin-top:8px;padding:9px 14px}
+.goal b{display:block;font-weight:600;font-size:16px}.goal span{color:var(--dim);font:14px "Segoe UI",sans-serif}
+.goal:hover{border-color:var(--cyan);background:#19e3ff12}.goal.danger:hover{border-color:var(--bad);background:#ff476612}
+#guideDots{margin-right:auto;align-self:center;color:var(--dim)}
+#tip{position:fixed;left:324px;right:24px;bottom:18px;display:flex;align-items:center;gap:10px;background:#10203a;border:1px solid var(--cyan);border-radius:10px;padding:14px 16px;box-shadow:0 8px 40px #000c;z-index:5}
+#tip p{flex:1;font-size:16px}#tip b{font-size:18px}
+.helping main{padding-bottom:130px}
+.here{outline:3px solid var(--care)!important;outline-offset:3px;animation:here 1s infinite alternate}
+@keyframes here{to{box-shadow:0 0 26px var(--care)}}

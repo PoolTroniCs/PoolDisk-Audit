@@ -8,7 +8,7 @@ const colors = { ok: '#19e3ff', slow: '#ffc02e', bad: '#ff4766', wipe: '#8a5cff'
 const of = id => { if (!state.has(id)) state.set(id, { busy: null, pct: 0, stage: '', cells: [], total: 400, report: null, changes: [], rows: [], message: '' }); return state.get(id); };
 
 function receive(m) {
-  if (m.type === 'hello') { $('version').textContent = 'versão ' + m.version; admin = m.admin; $('admin').hidden = admin; setSound(m.sound); return; }
+  if (m.type === 'hello') { $('version').textContent = 'versão ' + m.version; admin = m.admin; $('admin').hidden = admin; setSound(m.sound); if (m.first) openGuide(0); return; }
   if (m.type === 'update') { onUpdate(m); return; }
   if (m.type === 'disks') {
     disks = m.disks;
@@ -205,7 +205,7 @@ function drawView() {
   const d = disks.find(x => x.id === current);
   for (const x of disks) updateItem(x.id);
   $('past').hidden = !viewing; $('empty').hidden = !!d || viewing; $('view').hidden = !d || viewing;
-  if (!d || viewing) return;
+  if (!d || viewing) { showTip(); return; }
   const s = of(d.id), r = s.report, v = r?.verdict;
   $('kind').replaceChildren(kindBadge(d));
   $('name').textContent = s.nick || (r?.smart?.model ?? d.model);
@@ -242,7 +242,7 @@ function drawView() {
   $('erase').textContent = s.resume && !s.busy ? `Continuar zerando (${pctText(s.resume)})` : 'Zerar disco';
   $('erase').disabled = !!s.busy || !r || d.isSystem || !admin || [...state.values()].some(x => x.busy === 'erase' || x.busy === 'rescue');
   $('erase').title = d.isSystem ? 'O disco do Windows nunca pode ser apagado' : !admin ? 'Abra o app como administrador' : 'Apaga dados e partições do disco inteiro';
-  $('wrong').disabled = $('label').disabled = $('pdf').disabled; $('tools').hidden = !r;
+  $('wrong').disabled = $('label').disabled = $('pdf').disabled; $('tools').hidden = !r; showTip();
   $('messageText').textContent = s.message; $('message').classList.toggle('good', !!s.good); $('report1').hidden = !s.failed; $('message').hidden = !s.message;
 
   const box = $('verdict');
@@ -816,4 +816,86 @@ $('showPdf').onclick = () => post({ cmd: 'showPdf' });
 $('refresh').onclick = () => post({ cmd: 'refresh' });
 host?.addEventListener('message', e => receive(e.data));
 requestAnimationFrame(frame);
+// Guia pra quem está chegando. Ele mostra onde clicar, mas nunca clica no lugar da pessoa.
+const drawing = {
+  hello: '<path d="M8 40h24l8-22 14 46 9-24h49"/>',
+  plug: '<rect x="8" y="16" width="46" height="48" rx="5"/><circle cx="31" cy="38" r="13"/><path d="M54 40h22M76 30h14v20H76zM90 35h8M90 45h8"/>',
+  click: '<rect x="8" y="12" width="104" height="34" rx="6"/><path d="M30 29h60M74 40l8 28 6-11 12-4z"/>',
+  lights: '<circle class="g" cx="22" cy="40" r="14"/><circle class="y" cx="60" cy="40" r="14"/><circle class="r" cx="98" cy="40" r="14"/>',
+  care: '<path d="M60 10l34 58H26zM60 32v17M60 57v1"/>',
+};
+const pages = [
+  ['hello', 'Bem-vindo!', ['Eu olho o seu HD ou SSD e digo, sem complicação, se dá pra continuar usando.', 'Em 1 minuto eu te mostro como. Não precisa entender de computador.']],
+  ['plug', '1. Ligue o disco', ['Pode ser dentro do PC ou por um adaptador USB. Ele aparece sozinho na lista da esquerda.', 'Se o Windows perguntar se você quer formatar, clique em Cancelar. Formatar pode apagar seus arquivos.']],
+  ['click', '2. Clique em Analisar', ['Escolha o disco na lista e clique no botão azul Analisar. Costuma levar de segundos a poucos minutos.', 'Analisar só lê. Seus arquivos ficam como estão.']],
+  ['lights', '3. Olhe a cor', [['bom', 'Verde:', 'pode usar de boa.'], ['cuidado', 'Amarelo:', 'copie o que é importante pra outro lugar e fique de olho.'], ['ruim', 'Vermelho:', 'salve seus arquivos agora e troque o disco.'], 'Mesmo no verde, tenha sempre uma cópia do que você não pode perder.']],
+  ['care', 'Só um cuidado', ['Alguns botões apagam o disco inteiro, como Zerar disco. Antes de apagar, eu sempre mostro o nome do disco e pergunto se você tem certeza.', 'Na dúvida, clique em Não.']],
+];
+const goals = [
+  ['check', 'Saber se o disco está bom', 'Vejo a saúde e a velocidade, sem apagar nada.'],
+  ['recover', 'Pegar arquivos que sumiram', 'Ou quando o Windows pede pra formatar.'],
+  ['image', 'Salvar um disco que trava ou estala', 'Copio tudo antes que ele pare de vez.'],
+  ['erase', 'Apagar tudo pra vender ou doar', 'Não tem volta: os arquivos somem.', true],
+  ['prepare', 'Deixar um disco vazio pronto pra usar', 'Pra ele aparecer no Explorador do Windows.'],
+  ['capacity', 'Descobrir se o disco é falso', 'Pra disco que diz ter mais espaço do que tem.'],
+  ['stable', 'Entender por que ele cai ou desconecta', 'Procuro mau contato no cabo ou no adaptador.'],
+];
+let page = 0, wanted = null;
+function openGuide(n) { page = n; drawGuide(); if (!$('guideBox').open) $('guideBox').showModal(); $('guideBox').scrollTop = 0; (n < pages.length ? $('guideNext') : $('guideText').querySelector('button')).focus({ preventScroll: true }); }
+function drawGuide() {
+  const last = page === pages.length, [art, title, lines] = last ? ['', 'O que você quer fazer?', []] : pages[page];
+  $('guideArt').hidden = last; $('guideArt').innerHTML = last ? '' : `<svg class="${art}" viewBox="0 0 120 80" aria-hidden="true">${drawing[art]}</svg>`; // desenho fixo do app
+  $('guideTitle').textContent = title;
+  $('guideText').replaceChildren(...lines.map(x => {
+    if (typeof x === 'string') return el('p', x);
+    const p = el('p', null, 'light ' + x[0]); p.append(el('b', x[1]), ' ' + x[2]); return p;
+  }), ...(last ? [el('p', 'Escolha, e eu mostro onde clicar. Eu não clico em nada por você.')].concat(goals.map(([id, name, text, danger]) => {
+    const b = el('button', null, 'goal' + (danger ? ' danger' : '')); b.append(el('b', name), el('span', text));
+    b.onclick = () => { $('guideBox').close(); if (viewing) showPast(false); wanted = id; drawView(); showTip(); }; return b;
+  })) : []));
+  $('guideDots').textContent = last ? '' : `${page + 1} de ${pages.length}`;
+  $('guideSkip').textContent = last ? 'Fechar' : 'Pular'; $('guideBack').textContent = last ? 'Ver o passo a passo' : 'Voltar'; $('guideBack').hidden = page === 0; $('guideNext').hidden = last;
+}
+$('guide').onclick = () => openGuide(pages.length);
+$('guideNext').onclick = () => openGuide(page + 1);
+$('guideBack').onclick = () => openGuide(page === pages.length ? 0 : page - 1);
+$('guideSkip').onclick = () => $('guideBox').close();
+$('guideBox').onclose = () => post({ cmd: 'guideSeen' });
+$('tipOther').onclick = () => openGuide(pages.length);
+$('tipClose').onclick = () => { wanted = null; showTip(); };
+
+// O que dizer agora: [título, explicação, botão que acende]
+function nextStep(d) {
+  if (!d) return ['Ligue o disco.', 'Ele aparece aqui sozinho, por SATA, M.2 ou USB.'];
+  const s = of(d.id), r = s.report, name = s.nick || d.model, other = disks.length > 1 ? ` Escolhido agora: ${name}. Se não for esse, clique no certo na lista.` : '';
+  if (s.busy) return ['Estou trabalhando.', 'Espere terminar e não tire o disco. Se precisar, clique em Parar.'];
+  if (!admin && wanted !== 'check') return ['Falta permissão.', 'Feche o app, clique nele com o botão direito e escolha "Executar como administrador".'];
+  if (d.isSystem && ['image', 'erase', 'prepare', 'capacity'].includes(wanted)) return ['Esse é o disco do Windows.', 'Não faço isso nele. Clique em outro disco na lista.'];
+  if (wanted === 'image') return ['Não analise esse disco.', 'Vá direto em Resgate pra arquivo: cada leitura pode ser uma das últimas.' + other, 'image'];
+  if (!r) return ['Clique em Analisar.', 'Só leio, não apago nada. Quando terminar, eu mostro o próximo passo.' + other, 'go'];
+  const level = r.verdict.level;
+  if (wanted === 'check') return { bom: ['Verde: pode usar de boa.', 'Só mantenha uma cópia do que é importante.'], cuidado: ['Amarelo: tome cuidado.', 'Copie o que é importante pra outro lugar. O motivo está em "Por que esse resultado".'],
+    ruim: ['Vermelho: não use mais.', 'Salve seus arquivos agora e troque o disco.'], desconhecido: ['Não deu pra ter certeza.', 'O adaptador esconde a saúde do disco. Se puder, ligue direto no PC.'] }[level];
+  if (wanted === 'prepare' && d.letters.length) return ['Esse disco já está pronto.', `Ele aparece no Explorador como ${d.letters.map(x => x + ':').join(', ')}. Se quer começar do zero, escolha apagar tudo.`];
+  if (['prepare', 'capacity'].includes(wanted) && level === 'ruim') return ['Esse disco está ruim.', 'Não compensa. Salve o que der e troque ele.'];
+  if (wanted === 'capacity' && !d.letters.length) return ['Prepare o disco antes.', 'Ele precisa estar vazio e formatado pra eu testar o tamanho.', 'prepare'];
+  const say = {
+    recover: ['Clique em Recuperar arquivos.', 'Só leio esse disco. Você escolhe o que quer, e eu salvo em outro.'],
+    erase: ['Clique em Zerar disco.', 'Apaga tudo e não tem volta. Pra vender ou doar, escolha Completo.' + other],
+    prepare: ['Clique em Preparar disco.', 'Crio a partição e formato. Só aceito disco vazio.' + other],
+    capacity: ['Clique em "É falso?".', 'O disco precisa estar sem arquivos. Num disco grande e bom, leva horas.'],
+    stable: ['Clique em Estabilidade.', 'Leio por alguns minutos pra achar mau contato. Não gravo nada.'],
+  }[wanted];
+  return $(wanted).disabled ? ['Agora não dá.', $(wanted).title || 'Esse botão está travado nesse momento. Veja se outro disco está trabalhando.'] : [...say, wanted];
+}
+function showTip() {
+  document.querySelectorAll('.here').forEach(x => x.classList.remove('here'));
+  $('tip').hidden = !wanted || viewing; document.body.classList.toggle('helping', !$('tip').hidden);
+  if ($('tip').hidden) return;
+  const [title, text, button] = nextStep(disks.find(d => d.id === current));
+  if ($('tipTitle').textContent !== title) $('tipTitle').textContent = title;
+  if ($('tipText').textContent !== text) $('tipText').textContent = text;
+  if (button) $(button).classList.add('here');
+}
+document.addEventListener('click', e => { if (wanted && wanted !== 'check' && e.target.closest?.('button')?.id === wanted) { wanted = null; showTip(); } }); // chegou onde queria
 post({ cmd: 'ready' });

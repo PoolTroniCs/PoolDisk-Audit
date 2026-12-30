@@ -22,6 +22,7 @@ By **PoolTroniCs**
 - Autoteste: manda o próprio disco se testar por dentro, no modo rápido ou completo, e acompanha até o resultado.
 - Resgate de disco ruim: copia tudo que der pra outro disco. Primeiro o que lê bem, pulando os defeitos, e depois volta insistindo neles. O disco ruim só é lido, o destino é apagado com confirmação, e dá pra parar e continuar depois.
 - **Resgate pra arquivo:** pra disco morrendo. Copia tudo pra um arquivo em outro disco, com a lista de arquivos e as pastas pessoais primeiro. Lê cada pedaço uma vez só, espera se o disco travar e continua depois de desligar. Os arquivos saem da cópia, sem o disco original.
+- **Guia de primeira vez:** ensina o básico em 5 telas e, em "Me ajuda a usar", mostra onde clicar pra cada objetivo. Nunca clica pela pessoa.
 - **Nota de velocidade:** de 0 a 100, comparando com discos do mesmo tipo e com o próprio disco no passado. Se o PC estava ocupado ou o limite pode ser o USB, não desconta.
 - **Disco lento ou PC congestionado:** nos testes longos, volta em cada engasgo. Se repetir no mesmo lugar é o disco; se não, foi passageiro.
 - **Dar sobrevida:** regrava os pontos ruins e cria a partição longe deles, pra usar um disco com defeito só com coisa sem importância. Não conserta peça gasta.

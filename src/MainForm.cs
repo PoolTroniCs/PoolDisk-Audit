@@ -20,6 +20,7 @@ internal sealed class MainForm : Form
 #endif
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "PoolDisk Audit");
 
+    private static readonly string GuideFile = Path.Combine(DataFolder, "guia-visto");
     private static readonly string MuteFile = Path.Combine(DataFolder, "sem-som");
     private readonly WebView2 _web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(8, 10, 18) };
     private readonly System.Windows.Forms.Timer _rescan = new() { Interval = 1200 };
@@ -221,7 +222,7 @@ internal sealed class MainForm : Form
         {
             case "ready":
                 using (var user = WindowsIdentity.GetCurrent())
-                    Send(new { type = "hello", version = Application.ProductVersion, sound = !File.Exists(MuteFile), admin = new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator) });
+                    Send(new { type = "hello", version = Application.ProductVersion, first = FirstTime(), sound = !File.Exists(MuteFile), admin = new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator) });
                 await SendDisksAsync();
                 _ = Task.Run(FinishUpdate);
                 if (_wentBack) Send(new { type = "update", state = "error", message = "A versão nova não abriu direito, então voltei pra que estava funcionando." });
@@ -590,6 +591,10 @@ internal sealed class MainForm : Form
                 Send(new { type = "labelSetup", printers = await Task.Run(Printers), paper, printer = lastPrinter, disks = await Task.Run(_history.All), nicks = _nicks.All() });
                 break;
             case "labels": await LabelsAsync(doc.RootElement); break;
+            case "guideSeen":
+                try { Directory.CreateDirectory(DataFolder); File.WriteAllText(GuideFile, ""); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // só mostra de novo na próxima vez
+                break;
             case "sound":
                 try
                 {
@@ -796,6 +801,13 @@ internal sealed class MainForm : Form
         }
         if (!_updating) Updater.Clean(AppContext.BaseDirectory);
         Updater.TellWindows(AppContext.BaseDirectory, Application.ProductVersion);
+    }
+
+    /// <summary>Quem já analisou algum disco sabe usar: o guia só abre sozinho pra quem está chegando.</summary>
+    private static bool FirstTime()
+    {
+        var old = Path.Combine(DataFolder, "Historico");
+        return !File.Exists(GuideFile) && !(Directory.Exists(old) && Directory.EnumerateFiles(old).Any());
     }
 
     private EraseResult? LastMap(Report now) => Reviver.LastMap((HistoryStore.KeyOf(now) is { } key ? _history.Load(key) : []).Append(now), now.Disk.Size);

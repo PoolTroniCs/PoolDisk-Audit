@@ -20,6 +20,7 @@
   <button id="history" class="ghost">Histórico</button>
   <button id="compare" class="ghost">Comparar discos</button>
   <button id="watch" class="ghost">Vigia desligado</button>
+  <button id="guide" class="ghost">Me ajuda a usar</button>
   <div class="rail-foot"><button id="sound" class="link" aria-pressed="true">Som ligado</button><button id="report2" class="link">Relatar problema</button></div>
   <p id="admin" class="warn" hidden>Sem permissão de administrador: só a leitura do SMART funciona.</p>
 </aside>
@@ -290,6 +291,13 @@
   <div id="updateBar" class="bar"><i></i></div>
   <div class="actions"><button id="updateNo" class="ghost">Agora não</button><button id="updateYes" class="primary">Atualizar</button></div>
 </dialog>
+<dialog id="guideBox" aria-labelledby="guideTitle">
+  <div id="guideArt"></div>
+  <h3 id="guideTitle"></h3>
+  <div id="guideText"></div>
+  <div class="actions"><span id="guideDots" aria-hidden="true"></span><button id="guideSkip" class="ghost">Pular</button><button id="guideBack" class="ghost">Voltar</button><button id="guideNext" class="primary">Próximo</button></div>
+</dialog>
+<div id="tip" role="status" hidden><p><b id="tipTitle"></b> <span id="tipText"></span></p><button id="tipOther" class="ghost">Outra coisa</button><button id="tipClose" class="ghost">Fechar ajuda</button></div>
 <script src="common.js"></script>
 <script src="app.js"></script>
 </body>
