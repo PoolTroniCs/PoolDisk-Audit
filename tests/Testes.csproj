@@ -8,6 +8,7 @@
     <PlatformTarget>x64</PlatformTarget>
   </PropertyGroup>
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
     <Compile Include="..\src\Core\*.cs" LinkBase="Core" />
     <Content Include="..\src\tools\**" LinkBase="tools" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

@@ -326,6 +326,26 @@ internal sealed class MainForm : Form
                     Send(new { type = "prepared", id, letter, system });
                 });
                 break;
+            case "reviveSetup" when id is not null && !_running.ContainsKey(id) && _reports.TryGetValue(id, out var weak):
+                string? no = null; EraseResult? map = null;
+                try { map = LastMap(weak); var hard = DiskDetector.Require(id); Reviver.Check(hard, weak.Smart, map); if (hard.Letters.Length > 0) throw new AppException("Esse disco tem partição. Zere de novo antes, no Completo, com a Conferência completa marcada."); }
+                catch (AppException e) { no = e.Message; }
+                Send(new { type = "reviveSetup", id, no, erase = map is null || no?.Contains("tem partição") == true, weak = map?.WeakAt.Count ?? 0, when = map?.When });
+                break;
+            case "revive" when id is not null:
+                var agreed = doc.RootElement.GetProperty("confirmed").GetBoolean();
+                await RunAsync(id, async ct =>
+                {
+                    if (!_reports.TryGetValue(id, out var report)) throw new AppException("Analise o disco antes.");
+                    var disk = DiskDetector.Require(id); _found.TryRemove(id, out Recovery? stale);
+                    (report.Revive, var letter) = await Reviver.RunAsync(disk, report.Disk.Kind, report.Smart, LastMap(report), agreed, pct => Send(new { type = "progress", id, pct, stage = "Regravando os pontos ruins" }), ct);
+                    _rescues.DeleteTo(RescueState.TargetOf(disk));
+                    if (HistoryStore.KeyOf(report) is { } key) { _erases.Delete(key); _scans.Delete(key); }
+                    Judge(report, null); SaveAndSend(id, report);
+                    await SendDisksAsync();
+                    Send(new { type = "prepared", id, letter, system = "NTFS" });
+                });
+                break;
             case "history": await SendHistoryAsync(); break;
             case "capacity" when id is not null:
                 await RunAsync(id, async ct =>
@@ -467,7 +487,8 @@ internal sealed class MainForm : Form
             case "imageSetup" when id is not null:
                 var wants = await Task.Run(() => DiskDetector.List().Find(d => d.Id == id));
                 if (wants is null) break;
-                Send(new { type = "imageSetup", id, serial = wants.Serial.Length > 0, folder = _imageTo, copy = CopyStore.KeyOf(wants).Length > 0 ? _copies.For(wants) : null });
+                List<string> mates; using (var near = await Task.Run(() => new LoadWatch(wants))) mates = near.Mates;
+                Send(new { type = "imageSetup", id, mates, working = !_running.IsEmpty, serial = wants.Serial.Length > 0, folder = _imageTo, copy = CopyStore.KeyOf(wants).Length > 0 ? _copies.For(wants) : null });
                 break;
             case "imagePick" when id is not null:
                 using (var dialog = new FolderBrowserDialog { Description = "Onde guardar a cópia do disco", UseDescriptionForTitle = true, ShowNewFolderButton = true })
@@ -777,6 +798,8 @@ internal sealed class MainForm : Form
         Updater.TellWindows(AppContext.BaseDirectory, Application.ProductVersion);
     }
 
+    private EraseResult? LastMap(Report now) => Reviver.LastMap((HistoryStore.KeyOf(now) is { } key ? _history.Load(key) : []).Append(now), now.Disk.Size);
+
     /// <summary>Diz pra tela se tem um zeramento parado nesse disco.</summary>
     private void SendResume(string id, Report report)
     {
@@ -793,9 +816,15 @@ internal sealed class MainForm : Form
     {
         if (heat is not null && (report.Thermal is null || heat.Max >= report.Thermal.Max)) report.Thermal = heat;
         DateTime? proven = null;
-        try { proven = HistoryStore.Proven(HistoryStore.KeyOf(report) is { } key ? _history.Load(key) : [], report); }
+        try
+        {
+            var past = HistoryStore.KeyOf(report) is { } key ? _history.Load(key) : [];
+            proven = HistoryStore.Proven(past, report); SpeedGrade.Against(report, past);
+            // A sobrevida vale enquanto a partição dela existir: zerar ou preparar de novo acaba com ela.
+            if (report.Erase is null && report.Disk.Letters.Length > 0 && past.LastOrDefault(r => r.When < report.When) is { Revive: { } life }) report.Revive ??= life;
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // sem histórico, só não tem a prova
-        report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity, report.Erase, report.Thermal, proven, report.When, report.FullRead, report.Stability, report.SelfTest, report.Rescue);
+        report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity, report.Erase, report.Thermal, proven, report.When, report.FullRead, report.Stability, report.SelfTest, report.Rescue, report.SpeedScore, report.Revive);
     }
 
     /// <summary>Roda um trabalho longo acompanhando a temperatura. Se a leitura falhar, o trabalho segue igual.</summary>
@@ -987,8 +1016,14 @@ internal sealed class MainForm : Form
         catch (InvalidOperationException) { } // a janela fechou no meio
     }
 
+    // Com o app na frente, disco que aparece não abre janela do Explorador: num disco morrendo, ela trava e ainda força leitura nele.
+    private static readonly int CancelAutoPlay = (int)RegisterWindowMessage("QueryCancelAutoPlay");
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessage(string name);
+    [DllImport("user32.dll")] private static extern bool ChangeWindowMessageFilterEx(IntPtr window, uint message, uint action, IntPtr info);
+
     protected override void WndProc(ref Message m)
     {
+        if (m.Msg == CancelAutoPlay) { m.Result = 1; return; }
         base.WndProc(ref m);
         if (m.Msg == 0x0219) { _rescan.Stop(); _rescan.Start(); } // plugou ou tirou algum dispositivo
     }
@@ -996,6 +1031,7 @@ internal sealed class MainForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
+        ChangeWindowMessageFilterEx(Handle, (uint)CancelAutoPlay, 1, 0); // o app roda como administrador e o Explorador não: sem isso o aviso não chega
         var dark = 1;
         _ = DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int));
     }

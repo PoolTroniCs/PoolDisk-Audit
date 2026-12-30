@@ -15,7 +15,7 @@ function receive(m) {
     for (const id of state.keys()) if (!disks.some(d => d.id === id)) state.delete(id);
     if (!disks.some(d => d.id === current)) current = disks[0]?.id ?? null;
     if (target && !disks.some(d => d.id === target)) { target = null; closeErase(); }
-    if (asking && !disks.some(d => d.id === asking)) { asking = null; for (const x of ['readBox', 'prepareBox', 'stableBox', 'selfBox', 'imageBox', 'rescueBox', 'photoBox', 'recoverBox', 'leftBox', 'sureBox']) if ($(x).open) $(x).close(); } // tiraram o disco com a janela aberta
+    if (asking && !disks.some(d => d.id === asking)) { asking = null; for (const x of ['readBox', 'reviveBox', 'prepareBox', 'stableBox', 'selfBox', 'imageBox', 'rescueBox', 'photoBox', 'recoverBox', 'leftBox', 'sureBox']) if ($(x).open) $(x).close(); } // tiraram o disco com a janela aberta
     if (goal && !disks.some(d => d.id === goal)) { goal = null; for (const x of ['sureBox', 'rescueBox']) if ($(x).open) $(x).close(); }
     drawList(); drawView(); return;
   }
@@ -74,6 +74,7 @@ function receive(m) {
       s.message = `${r.stopped ? 'Você parou. Já salvei' : 'Salvei'} ${nf(r.saved)} arquivos (${bytes(r.bytes)}).` + (r.damaged ? ` ${nf(r.damaged)} vieram com pedaço faltando.` : '') + (r.empty ? ` ${nf(r.empty)} só tinham zeros e não salvei.` : '')
         + (r.blocked ? ` ${nf(r.blocked)} estão bloqueados.` : '') + (r.failed ? ` ${nf(r.failed)} falharam.` : '') + ' Abra alguns pra conferir. O resumo está na pasta.'; chime(s.good ? 'bom' : 'cuidado'); break; }
     case 'imageSetup': if (m.id === current && !s.busy) openImage(m); return;
+    case 'reviveSetup': if (m.id === current && !s.busy) openRevive(m); return;
     case 'imageFolder': if (m.path) imageTo = m.path; $('imageError').textContent = m.error ?? ''; $('imageError').hidden = !m.error; readyToImage(); return;
     case 'imageDone': s.busy = null; s.failed = false; s.good = m.good; s.message = m.message; chime(m.good ? 'bom' : 'cuidado'); break;
     case 'prepared': s.busy = null; s.resume = null; s.good = true; s.failed = false; s.message = `Disco pronto pra usar: letra ${m.letter}:, em ${m.system}.`; chime('bom'); break;
@@ -157,7 +158,7 @@ function drawLive(s) {
   $('bar').firstElementChild.style.transform = `scaleX(${s.pct / 100})`;
   $('liveStats').replaceChildren(...[
     ['Progresso', nf(Math.floor(s.pct * 10) / 10, 1) + '%'], ['Média', speedText(l.average) + ' MB/s'], ['Falta', span(l.secondsLeft)],
-    ['Mais lenta', speedText(s.range[0]) + ' MB/s'], ['Mais rápida', speedText(s.range[1]) + ' MB/s'], l.reads != null ? ['Leituras', nf(l.reads)] : l.missing != null ? ['Ainda sem ler', bytes(l.missing)] : ['Feito', `${size(l.done)} de ${size(l.total)}`]
+    ['Mais lenta', speedText(s.range[0]) + ' MB/s'], ['Mais rápida', speedText(s.range[1]) + ' MB/s'], ...(l.slow ? [['Engasgos', nf(l.slow) + (l.slowBusy ? `, ${nf(l.slowBusy)} com PC ocupado` : '')]] : []), l.reads != null ? ['Leituras', nf(l.reads)] : l.missing != null ? ['Ainda sem ler', bytes(l.missing)] : ['Feito', `${size(l.done)} de ${size(l.total)}`]
   ].map(([k, x]) => { const e = el('div'); e.append(el('dt', k), el('dd', x)); return e; }));
   const c = $('graph').getContext('2d'), W = 1000, H = 260, base = 226, top = 22;
   const points = s.graph.map((p, i) => p && [i * W / (slices - 1), p.sum / p.n]).filter(Boolean);
@@ -233,6 +234,7 @@ function drawView() {
   $('prepare').disabled = !!s.busy || !r || !admin || d.isSystem || !!d.letters.length || v.level === 'ruim';
   $('prepare').title = d.isSystem ? 'O disco do Windows já está em uso' : d.letters.length ? 'Já tem partição e letra. Pra refazer, zere antes' : !admin ? 'Abra o app como administrador'
     : v?.level === 'ruim' ? 'Bloqueado: disco em vermelho pode perder seus arquivos' : 'Cria a partição e formata, só em disco limpo';
+  $('revive').disabled = $('read').disabled || d.isSystem; $('revive').title = d.isSystem ? 'Não mexo no disco do Windows' : !admin ? $('read').title : 'Tenta usar um disco com defeito por mais um tempo, longe dos pontos ruins';
   $('left').disabled = $('read').disabled || d.isSystem; $('left').title = d.isSystem ? 'O disco do Windows está em uso' : !admin ? $('read').title : 'Vê se um programa de recuperação ainda acharia arquivos aqui';
   $('certificate').disabled = $('pdf').disabled || !s.rows.some(h => h.certificate); $('certificate').title = $('certificate').disabled ? 'Sai depois de um zeramento completo que passou na conferência' : 'PDF com a prova do último zeramento completo';
   $('capacity').disabled = $('write').disabled || d.isSystem;
@@ -406,7 +408,7 @@ function chip(s, t, now, tone) {
   g.globalAlpha = 1; s.busy ? percent(s, tone) : pulse(t, tone, 70);
 }
 function percent(s, tone) { // no meio do desenho: o que está rodando e quanto já foi
-  const name = s.pause ? 'PAUSADO' : s.live ? { Zerando: 'ZERANDO', Conferindo: 'CONFERINDO', Gravando: 'GRAVANDO', 'Lendo tudo': 'LENDO', Estabilidade: 'ESTABILIDADE', Copiando: 'RESGATANDO', 'Buscando arquivos': 'BUSCANDO', 'Procurando restos': 'PROCURANDO', Salvando: 'SALVANDO', 'Voltando nos pulados': 'VOLTANDO', 'Insistindo nos difíceis': 'INSISTINDO', 'Copiando os arquivos': 'COPIANDO', 'Copiando o resto': 'COPIANDO' }[s.live.stage] ?? 'GRAVAÇÃO' : { write: 'GRAVAÇÃO', read: 'PREPARANDO', stable: 'PREPARANDO', rescue: 'PREPARANDO', recover: 'PROCURANDO', target: 'RECEBENDO', self: 'AUTOTESTE', image: 'COPIANDO', prepare: 'FORMATANDO', capacity: 'PREPARANDO', erase: s.pct ? 'ANALISANDO' : 'PREPARANDO' }[s.busy] ?? 'ANALISANDO';
+  const name = s.pause ? 'PAUSADO' : s.live ? { Zerando: 'ZERANDO', Conferindo: 'CONFERINDO', Gravando: 'GRAVANDO', 'Lendo tudo': 'LENDO', Estabilidade: 'ESTABILIDADE', Copiando: 'RESGATANDO', 'Buscando arquivos': 'BUSCANDO', 'Procurando restos': 'PROCURANDO', Salvando: 'SALVANDO', 'Voltando nos pulados': 'VOLTANDO', 'Insistindo nos difíceis': 'INSISTINDO', 'Copiando os arquivos': 'COPIANDO', 'Copiando o resto': 'COPIANDO' }[s.live.stage] ?? 'GRAVAÇÃO' : { write: 'GRAVAÇÃO', read: 'PREPARANDO', stable: 'PREPARANDO', rescue: 'PREPARANDO', recover: 'PROCURANDO', target: 'RECEBENDO', self: 'AUTOTESTE', image: 'COPIANDO', prepare: 'FORMATANDO', revive: 'REGRAVANDO', capacity: 'PREPARANDO', erase: s.pct ? 'ANALISANDO' : 'PREPARANDO' }[s.busy] ?? 'ANALISANDO';
   g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = tone; g.shadowBlur = 18; g.fillStyle = '#ffffff';
   g.font = '700 82px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(Math.floor(s.pct) + '%', 0, 24);
   g.shadowBlur = 0; g.fillStyle = tone; g.font = '600 25px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(name, 0, 62);
@@ -493,8 +495,12 @@ function openImage(m) {
   asking = m.id; imageOld = m.copy; imageTo = m.folder ?? imageTo;
   $('imageDisk').textContent = about(asking); $('imageSerial').hidden = m.serial; $('imageError').hidden = true;
   $('imageHave').hidden = !imageOld; $('imageWhere').hidden = !!imageOld;
-  if (imageOld) $('imageHave').textContent = `Já tenho ${pctText(imageOld)} em ${imageOld.path}. ` + (imageOld.done ? 'Posso insistir mais uma vez no que falhou, inclusive nos pontos que travaram o disco.' : 'Continuo daí, sem reler o que já veio.');
-  $('imageYes').textContent = !imageOld ? 'Começar a cópia' : imageOld.done ? 'Insistir no que faltou' : 'Continuar cópia';
+  const jobs = disks.filter(x => x.id !== asking && of(x.id).busy).length;
+  $('imageAlone').hidden = !jobs && !m.mates?.length;
+  $('imageAlone').textContent = (jobs ? 'Tem outro disco trabalhando agora. Espere terminar: se este travar, ele pode atrapalhar o outro. ' : '') + (m.mates?.length ? `Na mesma controladora: ${m.mates.join(', ')}. Se puder, deixe só o disco ruim ligado nela.` : '');
+  if (imageOld) $('imageHave').textContent = `Já tenho ${pctText(imageOld)} em ${imageOld.path}. ` + (imageOld.done ? 'Posso insistir mais uma vez no que falhou, inclusive nos pontos que travaram o disco.' : 'Continuo daí, sem reler o que já veio.') + (imageOld.outlook ? ' ' + imageOld.outlook : '');
+  $('imageHave').classList.toggle('warn', !!imageOld?.hopeless);
+  $('imageYes').textContent = !imageOld ? 'Começar a cópia' : imageOld.hopeless ? 'Tentar mesmo assim' : imageOld.done ? 'Insistir no que faltou' : 'Continuar cópia';
   readyToImage(); $('imageBox').showModal(); $('imageNo').focus({ preventScroll: true }); $('imageBox').scrollTop = 0;
 }
 function readyToImage() { $('imageFolder').textContent = imageTo ?? 'escolha uma pasta em outro disco'; $('imageYes').disabled = imageOld ? imageOld.good === imageOld.size : !imageTo; }
@@ -675,6 +681,26 @@ $('prepareNo').onclick = () => $('prepareBox').close();
 $('prepareYes').onclick = () => {
   $('prepareBox').close(); begin(asking, 'prepare', 'Preparando o disco');
   post({ cmd: 'prepare', id: asking, system: document.querySelector('[name=prepareSystem]:checked').value, mbr: $('prepareMbr').checked, name: $('prepareName').value });
+};
+// Sobrevida: o mapa dos pontos ruins vem do último zeramento com conferência completa
+let reviveErase = false;
+$('revive').onclick = () => post({ cmd: 'reviveSetup', id: current });
+function openRevive(m) {
+  asking = m.id; reviveErase = !!m.no && m.erase; $('reviveDisk').textContent = about(asking);
+  $('reviveInfo').textContent = m.no ?? (m.weak ? `No zeramento de ${date(m.when)} achei ${nf(m.weak)} ${m.weak === 1 ? 'ponto ruim' : 'pontos ruins'}. Leva poucos minutos.` : `O zeramento de ${date(m.when)} não achou ponto ruim. Dá pra usar Preparar disco, sem perder espaço.`);
+  $('reviveInfo').classList.toggle('warn', !!m.no); $('reviveYes').hidden = !!m.no && !reviveErase;
+  $('reviveYes').textContent = reviveErase ? 'Zerar pra achar os pontos' : 'Dar sobrevida';
+  $('reviveBox').showModal(); $('reviveNo').focus();
+}
+$('reviveNo').onclick = () => $('reviveBox').close();
+$('reviveYes').onclick = () => {
+  if (reviveErase) { $('reviveBox').close(); $('erase').onclick(); $('eraseFull').checked = true; eraseTime(); return; }
+  const id = asking;
+  askSure(id, 'Regravo os pontos ruins e crio uma partição nova. O que estiver nele não volta.', () => {
+    for (const x of ['sureBox', 'reviveBox']) if ($(x).open) $(x).close();
+    if (of(id).busy || !disks.some(d => d.id === id)) return;
+    begin(id, 'revive', 'Regravando os pontos ruins'); post({ cmd: 'revive', id, confirmed: true });
+  });
 };
 $('capacity').onclick = () => { $('capacityName').textContent = $('name').textContent; $('capacityBox').showModal(); };
 $('capacityNo').onclick = () => $('capacityBox').close();

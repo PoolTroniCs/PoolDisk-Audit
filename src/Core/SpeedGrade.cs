@@ -1,0 +1,70 @@
+using System.Globalization;
+
+namespace PoolDiskAudit.Core;
+
+/// <summary>Nota de velocidade: o que mediu contra o que um disco desse tipo costuma fazer.</summary>
+public sealed class SpeedScore
+{
+    /// <summary>De 0 a 100. Nulo quando a medida não serve pra julgar o disco.</summary>
+    public int? Points { get; set; }
+    public double Mbps { get; set; }
+    public double Expected { get; set; }
+    /// <summary>Outro programa usava o disco, ou o processador estava cheio, durante a medida.</summary>
+    public bool Busy { get; set; }
+    /// <summary>Ligado por USB e abaixo do esperado: pode ser o adaptador.</summary>
+    public bool Adapter { get; set; }
+    /// <summary>Lugares do disco (em %) bem mais lentos que os vizinhos, mesmo medindo de novo.</summary>
+    public List<int> Dips { get; set; } = [];
+    /// <summary>A melhor velocidade que esse mesmo disco já teve aqui.</summary>
+    public double? Best { get; set; }
+    public DateTime? BestWhen { get; set; }
+}
+
+public static class SpeedGrade
+{
+    // O HD perde velocidade do começo pro final do disco. Isto traz cada região pro equivalente do começo.
+    private static readonly Dictionary<int, double> Curve = new() { [0] = 1, [25] = .93, [50] = .82, [75] = .67, [100] = .48 };
+
+    /// <summary>Um número só por disco. No HD, ignora o que ele respondeu sem ler o prato.</summary>
+    public static double? Measure(DiskKind kind, IReadOnlyList<SpeedPoint> points)
+    {
+        if (kind == DiskKind.Hdd) return points.Where(p => p.Mbps <= 300 && Curve.ContainsKey(p.Position)).OrderBy(p => p.Position).Select(p => (double?)(p.Mbps / Curve[p.Position])).FirstOrDefault();
+        return points.Count == 0 ? null : points.Select(p => p.Mbps).Order().ElementAt(points.Count / 2);
+    }
+
+    /// <summary>Referência modesta de propósito: disco velho e saudável não pode perder ponto por não ser topo de linha.</summary>
+    public static double Expected(DiskKind kind, SmartData? s, long size)
+    {
+        var link = double.TryParse(s?.LinkSpeed?.Split(' ')[0], CultureInfo.InvariantCulture, out var gb) && gb is > 0 and <= 12 ? gb * 90 : 540;
+        return kind switch
+        {
+            DiskKind.Nvme => 1500,
+            DiskKind.Hdd => Math.Min(link, (s?.Rpm >= 7200 ? 130 : 100) * (size < 600e9 ? .65 : 1)),
+            _ => Math.Min(450, link)
+        };
+    }
+
+    public static List<int> Dips(DiskKind kind, IReadOnlyList<SpeedPoint> points)
+    {
+        var list = points.Where(p => kind != DiskKind.Hdd || p.Mbps <= 300).OrderBy(p => p.Position).ToList(); var dips = new List<int>();
+        for (var i = 1; i + 1 < list.Count; i++) if (list[i].Mbps < .6 * Math.Min(list[i - 1].Mbps, list[i + 1].Mbps)) dips.Add(list[i].Position);
+        return dips;
+    }
+
+    public static SpeedScore? Grade(DiskKind kind, string bus, SmartData? s, long size, IReadOnlyList<SpeedPoint> points, bool busy)
+    {
+        if (kind == DiskKind.Desconhecido || Measure(kind, points) is not { } mbps) return null;
+        var expected = Expected(kind, s, size); var score = (int)Math.Clamp(Math.Round(100 * mbps / expected), 0, 100);
+        var adapter = bus == "USB" && score < 80;
+        return new() { Points = adapter || busy && score < 80 ? null : score, Mbps = mbps, Expected = expected, Busy = busy, Adapter = adapter, Dips = busy ? [] : Dips(kind, points) };
+    }
+
+    /// <summary>Compara o disco com ele mesmo, na mesma ligação.</summary>
+    public static void Against(Report now, IEnumerable<Report> past)
+    {
+        if (now.SpeedScore is not { } score) return;
+        var best = past.Where(r => r.When < now.When && r.Disk.Bus == now.Disk.Bus && r.Disk.Kind == now.Disk.Kind && r.Smart?.LinkSpeed == now.Smart?.LinkSpeed)
+            .Select(r => (r.When, Mbps: Measure(r.Disk.Kind, r.Speed))).Where(x => x.Mbps is not null).OrderByDescending(x => x.Mbps).FirstOrDefault();
+        if (best.Mbps is not null) (score.Best, score.BestWhen) = (best.Mbps, best.When);
+    }
+}

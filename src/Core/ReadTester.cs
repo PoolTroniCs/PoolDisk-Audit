@@ -9,7 +9,7 @@ public static class ReadTester
     /// <param name="read">Lê (posição, tamanho) e devolve o erro do Windows, ou 0, e quanto demorou em ms.</param>
     /// <param name="cell">Avisa cada pedaço do mapa que terminou: ok, slow, bad ou skip (vazio, sem leitura de verdade).</param>
     public static ReadResult Run(long size, DiskKind kind, Func<long, int, (int Error, double Ms)> read, Action<Live> report, Action<int, string> cell,
-        CancellationToken ct, HeatPause? rest = null)
+        CancellationToken ct, HeatPause? rest = null, Pace? pace = null)
     {
         var result = new ReadResult { Size = size };
         var map = Enumerable.Repeat('-', Cells).ToArray();
@@ -56,12 +56,19 @@ public static class ReadTester
                 if (result.Bad > before) cellBad = true; else { result.Slow++; cellSlow = true; } // leu na segunda vez: é aviso, não defeito
             }
             else if (ms > slowMs) { result.Slow++; cellSlow = true; }
+            if (error == 0) pace?.See(at, count, ms);
             cellMs += ms; cellBytes += count;
             result.Read = at + count;
             meter.Tick(at + count);
         }
         Close();
         result.Mbps = meter.Average; result.Min = meter.Min; result.Max = meter.Max;
+        if (pace is not null)
+        {
+            // A leitura da volta ignora o cache: já passou o disco inteiro depois daquele ponto.
+            var last = Math.Max(0, result.Read - (256L << 20));
+            result.Pace = pace.Finish((at, count) => { if (at >= last) read(0, count); var (e, ms) = read(at, count); return e == 0 ? ms : null; }, ct);
+        }
         result.StoppedEarly = !result.Stopped && result.Read < size;
         result.Map = new string(map);
         return result;
@@ -76,6 +83,10 @@ public static class ReadTester
     {
         using var handle = DiskTester.OpenDisk(disk);
         using var io = new RawIo(ct);
-        return Run(disk.Size, disk.Kind, (at, count) => (io.Transfer(handle, at, count, out var ms), ms), report, cell, ct, rest);
+        using var load = new LoadWatch(disk);
+        var pace = new Pace(load);
+        var result = Run(disk.Size, disk.Kind, (at, count) => (io.Transfer(handle, at, count, out var ms), ms), l => report(pace.Tell(l)), cell, ct, rest, pace);
+        if (result.Pace is { } p) (p.Resets, p.Mates) = (load.Resets(), load.Mates);
+        return result;
     }
 }

@@ -24,6 +24,8 @@ public sealed class SmartData
     public string? Firmware { get; set; }
     public DiskKind Kind { get; set; }
     public string? LinkSpeed { get; set; }
+    /// <summary>Giros por minuto do HD.</summary>
+    public int? Rpm { get; set; }
     public bool? Passed { get; set; }
     public long? Hours { get; set; }
     public long? PowerCycles { get; set; }
@@ -73,6 +75,7 @@ public sealed class ReadResult
     public int Slow { get; set; }
     public bool Stopped { get; set; }
     public bool StoppedEarly { get; set; }
+    public PaceResult? Pace { get; set; }
     public double Mbps { get; set; }
     public double Min { get; set; }
     public double Max { get; set; }
@@ -154,6 +157,9 @@ public sealed class EraseResult
     public int ReadErrors { get; set; }
     public int NotZero { get; set; }
     public long Checked { get; set; }
+    /// <summary>Onde não gravou, não leu, não ficou zerado ou ficou lento de verdade.</summary>
+    public List<long> WeakAt { get; set; } = [];
+    public PaceResult? Pace { get; set; }
     public double WriteMbps { get; set; }
     public double WriteMin { get; set; }
     public double WriteMax { get; set; }
@@ -176,6 +182,8 @@ public sealed class Report
     public SmartData? Smart { get; set; }
     public SurfaceResult? Surface { get; set; }
     public List<SpeedPoint> Speed { get; set; } = [];
+    public SpeedScore? SpeedScore { get; set; }
+    public ReviveResult? Revive { get; set; }
     public double? WriteMbps { get; set; }
     public ReadResult? FullRead { get; set; }
     public StabilityResult? Stability { get; set; }

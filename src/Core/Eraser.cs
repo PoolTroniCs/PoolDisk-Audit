@@ -51,6 +51,16 @@ public static class Eraser
     public static EraseResult RunOnDisk(DiskInfo disk, bool confirmed, bool fullCheck, Action<Live> report, CancellationToken ct,
         EraseMode mode = EraseMode.Completo, EraseState? state = null, Action<EraseState>? save = null, HeatPause? rest = null)
     {
+        using var load = new LoadWatch(disk);
+        var pace = new Pace(load) { Spots = state?.Slow ?? [] };
+        var result = OnDisk(disk, confirmed, fullCheck, l => report(mode == EraseMode.Rapido ? l : pace.Tell(l)), ct, mode, state, save, rest, pace);
+        if (result.Pace is { } p) (p.Resets, p.Mates) = (load.Resets(), load.Mates);
+        return result;
+    }
+
+    private static EraseResult OnDisk(DiskInfo disk, bool confirmed, bool fullCheck, Action<Live> report, CancellationToken ct,
+        EraseMode mode, EraseState? state, Action<EraseState>? save, HeatPause? rest, Pace pace)
+    {
         Check(disk, confirmed, mode);
         if (mode == EraseMode.Continuar && state is null) throw new AppException("Não achei onde esse disco parou. Comece do zero.");
         using var alone = Alone();
@@ -62,8 +72,8 @@ public static class Eraser
             return mode switch
             {
                 EraseMode.Rapido => RunQuick(raw, report, ct),
-                EraseMode.Continuar => Run(raw, fullCheck, l => report(l with { Phase = 2 }), ct, state, save, rest), // o estágio 1 já foi
-                _ => RunStages(raw, fullCheck, report, ct, save, rest)
+                EraseMode.Continuar => Run(raw, fullCheck, l => report(l with { Phase = 2 }), ct, state, save, rest, pace), // o estágio 1 já foi
+                _ => RunStages(raw, fullCheck, report, ct, save, rest, pace)
             };
         }
         catch (Win32Exception e) when (e.NativeErrorCode == Native.ErrorAccessDenied)
@@ -103,9 +113,11 @@ public static class Eraser
         {
             error = disk.WriteZeros(offset + at, Math.Min(Piece, count - at));
             Alive(error);
-            if (error != 0 && !ct.IsCancellationRequested) result.WriteErrors++;
+            if (error != 0 && !ct.IsCancellationRequested) { result.WriteErrors++; Weak(result, offset + at); }
         }
     }
+
+    private static void Weak(EraseResult r, long at) { if (r.WeakAt.Count < 256 && !r.WeakAt.Contains(at)) r.WeakAt.Add(at); }
 
     private static void WipeEdges(IRawDisk disk, EraseResult result, CancellationToken ct)
     {
@@ -118,27 +130,27 @@ public static class Eraser
     /// Completo em 2 estágios: o rápido primeiro, pra partições e pontos espalhados sumirem logo, e depois zeros no disco inteiro.
     /// Um erro no estágio 1 não encerra: quem dá o resultado é o estágio 2, que passa por tudo de novo.
     /// </summary>
-    public static EraseResult RunStages(IRawDisk disk, bool fullCheck, Action<Live> report, CancellationToken ct, Action<EraseState>? save = null, HeatPause? rest = null)
+    public static EraseResult RunStages(IRawDisk disk, bool fullCheck, Action<Live> report, CancellationToken ct, Action<EraseState>? save = null, HeatPause? rest = null, Pace? pace = null)
     {
         var first = RunQuick(disk, l => report(l with { Phase = 1 }), ct);
-        return first.Stopped ? first : Run(disk, fullCheck, l => report(l with { Phase = 2 }), ct, null, save, rest);
+        return first.Stopped ? first : Run(disk, fullCheck, l => report(l with { Phase = 2 }), ct, null, save, rest, pace);
     }
 
-    public static EraseResult Run(IRawDisk disk, bool fullCheck, Action<Live> report, CancellationToken ct, EraseState? state = null, Action<EraseState>? save = null, HeatPause? rest = null)
+    public static EraseResult Run(IRawDisk disk, bool fullCheck, Action<Live> report, CancellationToken ct, EraseState? state = null, Action<EraseState>? save = null, HeatPause? rest = null, Pace? pace = null)
     {
         state ??= new EraseState { Size = disk.Size };
         fullCheck |= state.Checking;
         state.FullCheck = fullCheck;
         var result = new EraseResult
         {
-            Size = disk.Size, FullCheck = fullCheck, WriteErrors = state.WriteErrors, ReadErrors = state.ReadErrors, NotZero = state.NotZero,
+            Size = disk.Size, FullCheck = fullCheck, WriteErrors = state.WriteErrors, ReadErrors = state.ReadErrors, NotZero = state.NotZero, WeakAt = [.. state.WeakAt],
             Erased = state.Checking ? disk.Size : state.Done, WriteMin = state.WriteMin, WriteMax = state.WriteMax
         };
         var (writeBefore, readBefore) = (state.WriteSeconds, state.ReadSeconds);
         var saved = Stopwatch.GetTimestamp();
         void Save(long done)
         {
-            state.Done = done;
+            state.Done = done; state.WeakAt = [.. result.WeakAt]; if (pace is not null) state.Slow = [.. pace.Spots];
             (state.WriteErrors, state.ReadErrors, state.NotZero) = (result.WriteErrors, result.ReadErrors, result.NotZero);
             (state.WriteMin, state.WriteMax) = (result.WriteMin, result.WriteMax);
             save?.Invoke(state);
@@ -167,8 +179,10 @@ public static class Eraser
                 if (rest is not null) writing.Skip(rest.Wait(ct, () => { if (save is not null && result.Erased > 0) { disk.Flush(); Measure(); Save(result.Erased); } }));
                 if (ct.IsCancellationRequested) break;
                 var count = (int)Math.Min(Block, disk.Size - at);
+                var (clock, errors) = (Stopwatch.GetTimestamp(), result.WriteErrors);
                 Wipe(disk, result, at, count, ct);
                 if (ct.IsCancellationRequested) break;
+                if (errors == result.WriteErrors) pace?.See(at, count, Stopwatch.GetElapsedTime(clock).TotalMilliseconds);
                 result.Erased = Math.Max(result.Erased, at + count);
                 writing.Tick(at + count);
                 if (save is not null && Time()) { disk.Flush(); Measure(); Save(result.Erased); }
@@ -182,6 +196,7 @@ public static class Eraser
         }
         else result.WriteMbps = disk.Size / 1e6 / Math.Max(.001, writeBefore);
 
+        pace?.Restart();
         var blocks = (disk.Size + Block - 1) / Block;
         var samples = fullCheck ? blocks : Math.Min(blocks, 1000);
         var first = state.Checking ? state.Done / Block : 0;
@@ -193,7 +208,9 @@ public static class Eraser
             // Na conferência rápida, um ponto sorteado por fatia, sempre incluindo as duas pontas.
             var block = fullCheck || i == 0 ? i : i == samples - 1 ? blocks - 1 : (long)((i + Random.Shared.NextDouble()) * blocks / samples);
             var offset = block * Block;
-            var error = disk.Read(offset, (int)Math.Min(Block, disk.Size - offset), out var zero);
+            var length = (int)Math.Min(Block, disk.Size - offset); var began = Stopwatch.GetTimestamp();
+            var error = disk.Read(offset, length, out var zero);
+            if (error == 0) pace?.See(offset, length, Stopwatch.GetElapsedTime(began).TotalMilliseconds);
             state.ReadSeconds = readBefore + reading.Seconds;
             if (ct.IsCancellationRequested)
             {
@@ -203,9 +220,22 @@ public static class Eraser
             }
             Alive(error);
             if (error != 0) result.ReadErrors++; else if (!zero) result.NotZero++;
+            if (error != 0 || !zero) Weak(result, offset);
             result.Checked++;
             reading.Tick((i + 1) * Block);
             if (state.Checking && Time()) Save(Math.Min(offset + Block, disk.Size));
+        }
+        if (pace is not null)
+        {
+            // Volta nos lentos lendo e gravando zeros de novo: a área já está apagada, então não perde nada.
+            result.Pace = pace.Finish((at, count) =>
+            {
+                var t = Stopwatch.GetTimestamp(); if (disk.Read(at, count, out _) != 0) return null;
+                var read = Stopwatch.GetElapsedTime(t).TotalMilliseconds;
+                t = Stopwatch.GetTimestamp(); if (disk.WriteZeros(at, count) != 0) return null;
+                disk.Flush(); return Math.Max(read, Stopwatch.GetElapsedTime(t).TotalMilliseconds);
+            }, ct);
+            foreach (var at in result.Pace.ConfirmedAt) Weak(result, at);
         }
         if (fullCheck) result.ReadMbps = result.Checked * Block / 1e6 / Math.Max(.001, readBefore + reading.Seconds);
         result.Passed = result is { WriteErrors: 0, ReadErrors: 0, NotZero: 0 } && result.Erased == disk.Size;

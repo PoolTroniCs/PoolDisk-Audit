@@ -218,3 +218,4 @@ pre{max-height:210px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;b
 #watchAlerts{max-height:min(230px,28vh);overflow:auto;margin-top:8px}#watch[aria-pressed=true]{color:var(--good);border-color:var(--good)}#watchBox .small{font-size:14px;color:var(--dim)}
 #compareBox .grid2{grid-template-columns:repeat(2,minmax(0,1fr))}
 .top .who,.top .who>div{min-width:0}.top .actions{flex:none}#meta{overflow-wrap:anywhere}
+.grade{display:flex;align-items:baseline;gap:10px;margin-bottom:12px;color:var(--dim)}.grade b{font-size:34px;line-height:1;color:var(--dim)}.grade.bom b{color:var(--cyan)}.grade.cuidado b{color:#ffc53d}.grade.ruim b{color:#ff4d6a}

@@ -12,7 +12,7 @@ public static class VerdictEngine
     /// <param name="proven">Último teste do disco inteiro que passou, se ainda serve de prova.</param>
     /// <param name="when">Data da análise. Sem ela, vale agora.</param>
     public static Verdict Evaluate(SmartData? s, SurfaceResult? surface, DiskKind kind, CapacityResult? capacity = null, EraseResult? erase = null, ThermalResult? thermal = null,
-        DateTime? proven = null, DateTime? when = null, ReadResult? fullRead = null, StabilityResult? stability = null, SelfTestResult? selfTest = null, RescueResult? rescue = null)
+        DateTime? proven = null, DateTime? when = null, ReadResult? fullRead = null, StabilityResult? stability = null, SelfTestResult? selfTest = null, RescueResult? rescue = null, SpeedScore? speed = null, ReviveResult? revive = null)
     {
         var reasons = new List<Reason>();
         var score = 100;
@@ -80,7 +80,7 @@ public static class VerdictEngine
             if (f.SkippedBytes * 10 > f.Size) Add(Level.Bom, 0, "Leitura completa sem falha, mas com áreas vazias", $"Em {100.0 * f.SkippedBytes / f.Size:0}% do disco o HD respondeu sem ler o prato. Só um zeramento completo testa essas áreas.");
             else Add(Level.Bom, 0, "Disco inteiro lido sem defeito", "Todos os setores responderam na leitura completa.");
         }
-        if (fullRead is { Slow: > 0 } && fullRead.Slow * 200L > fullRead.Read / RawIo.Size)
+        if (fullRead is { Slow: > 0, Pace: null } && fullRead.Slow * 200L > fullRead.Read / RawIo.Size)
             Add(Level.Cuidado, 31, $"{fullRead.Slow} trechos lentos na leitura completa", "Demoraram bem mais que o normal. Se outro programa estava usando o disco, repita o teste.");
         if (selfTest is { Passed: true }) Add(Level.Bom, 0, $"Passou no autoteste {(selfTest.Full ? "completo" : "rápido")}", selfTest.Full ? "O próprio disco se testou por inteiro e não achou defeito." : "O próprio disco testou as partes principais e não achou defeito.");
         else if (selfTest is { Passed: false } && s?.SelfTestFailed != true) Add(Level.Ruim, 60, "Falhou no autoteste", "O teste interno do disco encontrou erro.");
@@ -108,6 +108,31 @@ public static class VerdictEngine
             else
                 Add(Level.Bom, 5, "Superfície testada só em parte", $"{skipped} Pra testar de verdade, faça um zeramento completo.");
         }
+        if (speed is { } v)
+        {
+            var got = $"Leu a {v.Mbps:N0} MB/s. Pra esse tipo de disco, o normal é uns {v.Expected:N0} ou mais.";
+            if (v.Busy && v.Points is null) Add(Level.Bom, 0, "Lento, mas com o PC ocupado", $"{got} Outro programa estava usando o disco ou o processador na hora, então não descontei. Feche tudo e analise de novo.");
+            else if (v.Adapter) Add(Level.Bom, 0, "Lento pelo USB", $"{got} Pode ser a porta ou o adaptador, então não descontei. Pra saber, ligue direto no SATA.");
+            else if (v.Points is < 20) Add(Level.Cuidado, 31, $"Muito lento: velocidade {v.Points}/100", $"{got} Medi duas vezes.");
+            else if (v.Points is < 80 and var p) Add(Level.Bom, p < 40 ? 15 : p < 60 ? 8 : 3, $"Abaixo do normal: velocidade {p}/100", $"{got} Medi duas vezes, sem outro programa atrapalhando.");
+            else if (v.Points is { } full) Add(Level.Bom, 0, $"Velocidade {full}/100", got);
+            if (!v.Busy && v.Best is { } best && v.Mbps < best * .65)
+                Add(v.Mbps < best * .4 ? Level.Cuidado : Level.Bom, v.Mbps < best * .4 ? 31 : 8, $"Ficou {100 - 100 * v.Mbps / best:0}% mais lento que ele mesmo", $"Já leu a {best:N0} MB/s aqui, em {v.BestWhen:dd/MM/yyyy}. Agora leu a {v.Mbps:N0}.");
+            if (v.Dips.Count > 0) Add(Level.Bom, 5, $"Trecho lento em {string.Join("%, ", v.Dips)}% do disco", "Bem mais lento que os vizinhos, nas duas medidas. O Teste completo mostra se é defeito.");
+        }
+        foreach (var (pace, work) in new[] { (fullRead?.Pace, "no teste completo"), (erase?.Pace, "no zeramento") })
+        {
+            if (pace is null) continue;
+            if (pace.Confirmed > 0) Add(pace.Confirmed >= 3 ? Level.Cuidado : Level.Bom, pace.Confirmed >= 3 ? 31 : 8, pace.Confirmed == 1 ? $"1 ponto lento de verdade {work}" : $"{pace.Confirmed} pontos lentos de verdade {work}",
+                $"Voltei nesses lugares e continuaram lentos: é o disco, não o PC. O primeiro fica em {pace.ConfirmedAt[0] / 1e9:0.#} GB.");
+            if (pace.Passed > 0) Add(Level.Bom, 0, pace.Passed == 1 ? $"1 engasgo passageiro {work}" : $"{pace.Passed} engasgos passageiros {work}",
+                "Voltei nesses lugares e responderam rápido, então não descontei. " + (pace.Busy > 0 ? $"Em {pace.Busy}, outro programa usava o disco ou o processador estava cheio." : "O disco ou o PC só estava ocupado naquela hora."));
+            if (pace.Resets > 0)
+                if (pace.Mates.Count == 0) Add(Level.Cuidado, 31, $"O Windows precisou destravar o disco {pace.Resets} {(pace.Resets == 1 ? "vez" : "vezes")} {work}", "Ele estava sozinho na controladora. Troque o cabo e a porta e repita: se continuar, é o disco.");
+                else Add(Level.Bom, 3, $"A controladora travou {pace.Resets} {(pace.Resets == 1 ? "vez" : "vezes")} {work}", $"O Windows não diz qual disco causou. Na mesma controladora estava: {string.Join(", ", pace.Mates)}. Repita só com este ligado.");
+        }
+        if (revive is { } life2)
+            Add(Level.Cuidado, 31, "Disco em sobrevida", (life2.Treated == 0 ? "Não tinha ponto ruim pra regravar. " : $"Regravei {life2.Treated} pontos ruins e {life2.Healed} voltaram. ") + $"Está usando {life2.Length / 1e9:N0} de {life2.Size / 1e9:N0} GB. Pode falhar sem avisar: só coisa que você pode perder.");
         if (thermal is not null && thermal.Max >= thermal.Limit)
         {
             var time = thermal.SecondsOver >= 60 ? $"uns {thermal.SecondsOver / 60:0} min" : "menos de 1 min";

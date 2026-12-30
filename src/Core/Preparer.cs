@@ -37,20 +37,23 @@ public static class Preparer
                     throw new AppException("Esse disco não está limpo: tem partição sem letra ou dados que o Windows não reconhece, como os de PS4 e PS5. Use Zerar disco antes. O rápido leva segundos.");
     }
 
+    public static void RequireEmpty(DiskInfo disk)
+    {
+        using var handle = DiskTester.OpenDisk(disk);
+        using var io = new RawIo(CancellationToken.None, 60);
+        RequireEmpty(disk.Size, (at, count) =>
+        {
+            if (io.Transfer(handle, at, count, out _) != 0) throw new AppException("Não consegui ler o disco pra conferir se está limpo.");
+            return !io.Data[..count].ContainsAnyExcept((byte)0);
+        });
+    }
+
     /// <summary>Devolve a letra que o Windows deu.</summary>
-    public static async Task<string> RunAsync(DiskInfo disk, string system, bool mbr, string? name)
+    /// <param name="part">Só na sobrevida: usa um pedaço do disco em vez dele todo.</param>
+    public static async Task<string> RunAsync(DiskInfo disk, string system, bool mbr, string? name, (long Start, long Length)? part = null)
     {
         Check(disk, system, mbr);
-        await Task.Run(() =>
-        {
-            using var handle = DiskTester.OpenDisk(disk);
-            using var io = new RawIo(CancellationToken.None, 60);
-            RequireEmpty(disk.Size, (at, count) =>
-            {
-                if (io.Transfer(handle, at, count, out _) != 0) throw new AppException("Não consegui ler o disco pra conferir se está limpo.");
-                return !io.Data[..count].ContainsAnyExcept((byte)0);
-            });
-        });
+        await Task.Run(() => RequireEmpty(disk));
 
         // O texto do usuário vai por variável de ambiente, nunca dentro do comando.
         var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
@@ -61,6 +64,7 @@ public static class Preparer
         info.Environment["PD_SIZE"] = disk.Size.ToString();
         info.Environment["PD_STYLE"] = mbr ? "MBR" : "GPT";
         info.Environment["PD_FS"] = system;
+        if (part is { } p1) (info.Environment["PD_OFF"], info.Environment["PD_LEN"]) = (p1.Start.ToString(), p1.Length.ToString());
         info.Environment["PD_LABEL"] = Label(name, system);
         using var p = Process.Start(info) ?? throw new AppException("Não consegui abrir o PowerShell do Windows.");
         var errors = p.StandardError.ReadToEndAsync();
@@ -91,7 +95,7 @@ public static class Preparer
           if ($d.IsOffline) { Set-Disk -Number $n -IsOffline $false }
           if ($d.IsReadOnly) { Set-Disk -Number $n -IsReadOnly $false }
           if ((Get-Disk -Number $n).PartitionStyle -eq 'RAW') { Initialize-Disk -Number $n -PartitionStyle $env:PD_STYLE }
-          $p = New-Partition -DiskNumber $n -UseMaximumSize
+          $p = if ($env:PD_LEN) { New-Partition -DiskNumber $n -Offset ([uint64]$env:PD_OFF) -Size ([uint64]$env:PD_LEN) } else { New-Partition -DiskNumber $n -UseMaximumSize }
           $f = @{ Partition = $p; FileSystem = $env:PD_FS; Confirm = $false }
           if ($env:PD_LABEL) { $f.NewFileSystemLabel = $env:PD_LABEL }
           $null = Format-Volume @f

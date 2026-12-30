@@ -99,6 +99,7 @@ public static partial class SmartReader
             var s = new SmartData
             {
                 Model = Str(r, "model_name"), Serial = Str(r, "serial_number"), Firmware = Str(r, "firmware_version"),
+                Rpm = (int?)Num(r, "rotation_rate"),
                 LinkSpeed = Str(r, "interface_speed", "current", "string"),
                 Passed = Get(r, "smart_status", "passed")?.GetBoolean(),
                 Hours = Num(r, "power_on_time", "hours"), PowerCycles = Num(r, "power_cycle_count"),

@@ -11,6 +11,9 @@ public sealed record Live(string Stage, double Pct, double Mbps, double Average,
     public long? Reads { get; init; }
     /// <summary>Só no resgate: bytes por onde já passou e ainda não conseguiu ler.</summary>
     public long? Missing { get; init; }
+    /// <summary>Engasgos até agora, e em quantos o PC estava ocupado.</summary>
+    public int? Slow { get; init; }
+    public int SlowBusy { get; init; }
 }
 
 /// <summary>Mede a velocidade dos últimos 2 segundos e estima o que falta pelos últimos 30.</summary>

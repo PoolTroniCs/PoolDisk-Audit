@@ -26,6 +26,21 @@ public sealed class CopyInfo
     public DateTime When { get; set; }
     public long Good { get; set; }
     public bool Done { get; set; }
+    /// <summary>Tempo somado de todas as tentativas, e quantas vezes o disco travou nelas.</summary>
+    public double Seconds { get; set; }
+    public int Hangs { get; set; }
+    /// <summary>Trava tanto e rende tão pouco que insistir só acaba com ele.</summary>
+    public bool Hopeless => !Done && Hangs >= 40 && Good < Size / 2 && Good / Hangs < 20L << 20;
+    public string? Outlook
+    {
+        get
+        {
+            if (Done || Hangs < 10 || Good <= 0) return null;
+            var days = Seconds > 60 ? (Size - Good) / (Good / Seconds) / 86400 : 0;
+            return $"O disco já travou {Hangs} vezes e rendeu {Good / 1e6:N0} MB." + (days >= 1 ? $" Nesse ritmo, o disco inteiro levaria uns {days:N0} dias." : "")
+                + (Hopeless ? " Eu não insistiria mais: salve o que já veio. Se tem algo insubstituível, só uma empresa de recuperação." : "");
+        }
+    }
     public double Pct => Size == 0 ? 0 : 100.0 * Good / Size;
 }
 
@@ -45,6 +60,7 @@ public sealed class ImageRescue : RawSource, IDisposable
     private readonly byte[] _buffer = new byte[Chunk * Many];
     private long _saved = Environment.TickCount64; private bool _warming; private int _hangMs = 2500;
     private readonly int[] _cell = new int[Cells];
+    private bool _shy; private int _leap; private readonly HashSet<int> _later = []; private long _tick = Stopwatch.GetTimestamp();
 
     public override long Size => _info.Size;
     public CopyInfo Info => _info;
@@ -69,6 +85,7 @@ public sealed class ImageRescue : RawSource, IDisposable
         }
         catch { _image?.Dispose(); _mapFile?.Dispose(); throw; }
         info.Good = Enumerable.Range(0, _map.Length).Sum(GoodIn);
+        if (info.Hangs == 0) info.Hangs = _map.Count(m => (m & Fell) != 0); // cópia feita antes de existir essa conta
     }
 
     /// <summary>Começa ou continua a cópia de um disco.</summary>
@@ -91,7 +108,7 @@ public sealed class ImageRescue : RawSource, IDisposable
         var hole = false; int first = (int)(at / Chunk), last = (int)((at + data.Length - 1) / Chunk);
         for (var c = first; c <= last; c++)
         {
-            if (_map[c] == 0 && _disk is not null) Fetch(c);
+            if (_map[c] == 0 && _disk is not null) { if (_shy && _later.Contains(c)) { hole = true; continue; } Fetch(c); }
             if ((_map[c] & Tried) == 0) { hole = true; continue; }
             if ((_map[c] & All) == 0) continue;
             long from = Math.Max(at, (long)c * Chunk) - (long)c * Chunk, to = Math.Min(at + data.Length, (long)(c + 1) * Chunk) - (long)c * Chunk;
@@ -133,10 +150,10 @@ public sealed class ImageRescue : RawSource, IDisposable
     private void Recover(Outcome o)
     {
         if (o is not (Outcome.Hung or Outcome.Gone)) return;
-        Save();
-        if (++Falls >= MaxFalls) throw new AppException($"O disco travou {Falls} vezes. Parei pra não forçar. O que já copiei está salvo: desligue o PC, espere uns 10 minutos e continue.");
+        _info.Hangs++; Save();
+        if (++Falls >= MaxFalls) throw new AppException($"O disco travou {Falls} vezes. Parei pra não forçar. O que já copiei está salvo: desligue o PC, espere uns 10 minutos e continue. {_info.Outlook}".TrimEnd());
         if (o == Outcome.Gone && !_disk!.Return())
-            throw new AppException("O disco parou de responder e não voltou. O que já copiei está salvo. Desligue o PC, espere uns 10 minutos, ligue de novo e clique em Continuar cópia: não vou reler o que já veio.");
+            throw new AppException("O disco parou de responder e não voltou. O que já copiei está salvo. Desligue o PC, espere uns 10 minutos, ligue de novo e clique em Continuar cópia: não vou reler o que já veio. " + _info.Outlook);
         _ct.WaitHandle.WaitOne(RestMs); _ct.ThrowIfCancellationRequested();
     }
 
@@ -144,9 +161,17 @@ public sealed class ImageRescue : RawSource, IDisposable
     {
         var at = (long)c * Chunk; var n = Length(c);
         var o = Try(at, _buffer.AsSpan(0, n));
-        if (o == Outcome.Ok) { Mark(c, 0); return; }
-        if (o != Outcome.Bad) { Mark(c, Fell | All); Recover(o); return; }
+        if (o == Outcome.Ok) { _leap = 0; Mark(c, 0); return; }
+        if (o != Outcome.Bad) { Mark(c, Fell | All); Postpone(c); Recover(o); return; }
         Small(c, All, false);
+    }
+
+    /// <summary>Travou: deixa os vizinhos pra depois e vai buscar mais longe, saltando cada vez mais (1 a 16 MB) enquanto continuar travando.</summary>
+    private void Postpone(int c)
+    {
+        if (!_shy) return;
+        _leap = Math.Clamp(_leap * 2, 16, 256);
+        for (var i = c + 1; i <= c + _leap && i < _map.Length; i++) if (_map[i] == 0) _later.Add(i);
     }
 
     /// <summary>Tenta cada pedacinho pedido de 4 KB. Se travar, desiste do resto do trecho.</summary>
@@ -168,6 +193,7 @@ public sealed class ImageRescue : RawSource, IDisposable
     public void Save()
     {
         _saved = Environment.TickCount64; if (_disk is null) return;
+        _info.Seconds += Stopwatch.GetElapsedTime(_tick).TotalSeconds; _tick = Stopwatch.GetTimestamp();
         RandomAccess.FlushToDisk(_image); // primeiro os dados, depois o mapa que diz que eles estão lá
         var bytes = System.Runtime.InteropServices.MemoryMarshal.AsBytes(_map.AsSpan());
         for (var p = 0; p < _dirty.Length; p++)
@@ -187,24 +213,40 @@ public sealed class ImageRescue : RawSource, IDisposable
         for (var i = 0; i < Cells; i++) if (_cell[i] > 0) Cell?.Invoke(i, _cell[i] == 2 ? "bad" : "ok");
         try
         {
+            // Primeiro pega o que vem fácil, da lista e dos arquivos. Os pedaços perto de travada ficam pro final.
+            _shy = true;
             var found = Recoverer.Open(this, _info.Model, false, (p, t) => prepare(p, "Copiando a lista de arquivos"), _ct);
             var wanted = Wanted(found.Tree); listed = found.Tree.Count > 1; Save();
 
             var meter = new Meter(l => report(l with { Missing = Missing }), "Copiando os arquivos", Math.Max(1, wanted.Sum(f => f.Size)), 0, 100); long passed = 0;
+            void Take(List<Node> list)
+            {
             _warming = true;
-            foreach (var f in wanted)
+            foreach (var f in list)
             {
                 _ct.ThrowIfCancellationRequested(); var before = passed;
                 var bad = f.Content!.CopyTo(this, d => { passed += d.Length; meter.Tick(passed); }, _ct);
                 passed = before + f.Size; files++; if (bad > 0) hurt++;
             }
             _warming = false; Save();
+            }
+            Take(wanted);
+            if (_later.Count > 0)
+            {
+                // Agora sem saltar: completa a lista e os arquivos que ficaram pela metade.
+                _shy = false; _later.Clear(); Forget();
+                found = Recoverer.Open(this, _info.Model, false, (p, t) => prepare(p, "Completando a lista de arquivos"), _ct);
+                wanted = Wanted(found.Tree); listed |= found.Tree.Count > 1; Save();
+                meter = new Meter(l => report(l with { Missing = Missing }), "Copiando os arquivos", Math.Max(1, wanted.Sum(f => f.Size)), 0, 100); (passed, files, hurt) = (0, 0, 0);
+                Take(wanted);
+            }
+            _shy = false;
             Rest(report); Insist(report, again);
             _info.Done = true;
             return new(_info.Good, Missing, files, hurt, Falls, false, listed);
         }
         catch (OperationCanceledException) { return new(_info.Good, Missing, files, hurt, Falls, true, listed); }
-        finally { _warming = false; Save(); }
+        finally { _warming = _shy = false; Save(); }
     }
 
     private void Rest(Action<Live> report)

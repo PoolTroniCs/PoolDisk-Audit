@@ -210,6 +210,58 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
         Check("Pedacinho ruim não é tentado sem parar", tries == 1);
     }
     {
+        // Disco lento ou PC congestionado
+        const int mb4 = 4 << 20; var quiet = new FakeLoad(); var crowd = new FakeLoad();
+        Pace Feed(FakeLoad load, params long[] slowBlocks) { var pc = new Pace(load); for (long b = 0; b < 400; b++) { load.Now = slowBlocks.Contains(b) && load == crowd ? new(80, 200, .3) : default; pc.See(b * mb4, mb4, slowBlocks.Contains(b) ? 2000 : 25); } load.Now = default; return pc; }
+        var hurtDisk = Feed(quiet, 50, 200).Finish((at, _) => at == 200L * mb4 ? 1800 : 30, default);
+        Check("Ritmo: repete no mesmo lugar é o disco, não repete é passageiro", hurtDisk is { Slow: 2, Confirmed: 1, Passed: 1, Busy: 0 } && hurtDisk.ConfirmedAt[0] == 200L * mb4);
+        Check("Ritmo: engasgo com outro programa usando o disco é anotado", Feed(crowd, 50, 200).Finish((_, _) => 30, default) is { Confirmed: 0, Passed: 2, Busy: 2 });
+        crowd.Now = new(80, 200, .3); var tied = Feed(crowd, 50); crowd.Always = new(80, 200, .3);
+        Check("Ritmo: lento na volta mas com o PC ocupado não condena", tied.Finish((_, _) => 2000, default) is { Confirmed: 0, Passed: 0 }); crowd.Always = null;
+        var zone = new Pace(); for (var b = 0; b < 400; b++) zone.See((long)b * mb4, mb4, b < 200 ? 80 : 350);
+        Check("Ritmo: área toda mais lenta não vira fila de defeitos", zone.Spots.Count <= 1);
+        var smooth = new Pace(); for (var b = 0; b < 400; b++) smooth.See((long)b * mb4, mb4, 20 + b * .1);
+        Check("Ritmo: HD perdendo velocidade aos poucos é normal", smooth.Spots.Count == 0);
+
+        var lag = new MemoryDisk(200 << 20, -1, false); var sticky = 100L << 20; lag.Delay = at => at == sticky ? 700 : at == 60 << 20 && lag.Reads == 0 ? 700 : 0;
+        var paced = Eraser.Run(lag, true, _ => { }, default, null, null, null, new Pace());
+        Check("Zerar: acha o ponto lento de verdade e perdoa o passageiro", paced is { Passed: true, Pace: { Confirmed: 1, Passed: 1 } } && paced.WeakAt is [var w0] && w0 == sticky && !lag.Data.AsSpan().ContainsAnyExcept((byte)0));
+
+        // Nota de velocidade
+        SmartData Sm(string link, int rpm) => new() { LinkSpeed = link, Rpm = rpm };
+        SpeedPoint[] Curve(double top, params double[] f) => [.. f.Select((x, i) => new SpeedPoint(i * 25, top * x))];
+        SpeedScore Gr(DiskKind k, SpeedPoint[] pts, string bus = "SATA", bool busy = false, string link = "6.0 Gb/s") => SpeedGrade.Grade(k, bus, Sm(link, 7200), 1_000_204_886_016, pts, busy)!;
+        double[] hd = [1, .93, .82, .67, .48]; double[] flat = [1, 1, 1, 1, 1];
+        Verdict Vs(SpeedScore g, PaceResult? pr = null) => VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd, speed: g, fullRead: pr is null ? null : new() { Size = 10, Read = 10, Pace = pr });
+        Check("Velocidade: HD bom tira 100 e não perde nota", Gr(DiskKind.Hdd, Curve(180, hd)) is { Points: 100 } g1 && Vs(g1).Score == 100);
+        Check("Velocidade: HD lento perde nota, muito lento é amarelo", Vs(Gr(DiskKind.Hdd, Curve(60, hd))) is { Level: Level.Bom, Score: < 95 } && Vs(Gr(DiskKind.Hdd, Curve(15, hd))).Level == Level.Cuidado);
+        Check("Velocidade: PC ocupado ou USB não tiram ponto", Gr(DiskKind.Hdd, Curve(30, hd), busy: true) is { Points: null } g2 && Vs(g2).Score == 100 && Gr(DiskKind.Hdd, Curve(30, hd), "USB") is { Points: null, Adapter: true } g3 && Vs(g3).Score == 100);
+        Check("Velocidade: SSD em SATA antigo é julgado pelo cabo que tem", Gr(DiskKind.Ssd, Curve(265, flat), link: "3.0 Gb/s").Points == 98 && Gr(DiskKind.Ssd, Curve(265, flat)).Points < 60);
+        Check("Velocidade: HD que responde sem ler o prato não engana a nota", Gr(DiskKind.Hdd, [new(0, 90), new(25, 420), new(50, 410), new(75, 400), new(100, 390)]).Mbps == 90 && SpeedGrade.Grade(DiskKind.Hdd, "SATA", null, 1, Curve(400, 1, 1), false) is null);
+        Check("Velocidade: buraco no meio do disco é apontado", Gr(DiskKind.Hdd, Curve(180, 1, .93, .3, .67, .48)).Dips is [50]);
+        var fast1 = Rep("0", 1); fast1.Speed = [.. Curve(180, hd)]; var slow1 = Rep("0", 2); slow1.Speed = [.. Curve(100, hd)]; slow1.SpeedScore = Gr(DiskKind.Hdd, Curve(100, hd)); SpeedGrade.Against(slow1, [fast1, slow1]);
+        Check("Velocidade: compara o disco com ele mesmo", slow1.SpeedScore.Best == 180 && Vs(slow1.SpeedScore).Reasons.Any(x => x.Title.Contains("44% mais lento")));
+        Check("Ritmo no veredito: 3 pontos lentos é amarelo, passageiro não desconta", Vs(Gr(DiskKind.Hdd, Curve(180, hd)), new() { Confirmed = 3, ConfirmedAt = [1, 2, 3] }).Level == Level.Cuidado && Vs(Gr(DiskKind.Hdd, Curve(180, hd)), new() { Passed = 9, Busy = 2 }).Score == 100);
+        Check("Ritmo no veredito: travada com outro disco na controladora não condena este", Vs(Gr(DiskKind.Hdd, Curve(180, hd)), new() { Resets = 3, Mates = ["OUTRO"] }).Level == Level.Bom && Vs(Gr(DiskKind.Hdd, Curve(180, hd)), new() { Resets = 3 }).Level == Level.Cuidado);
+
+        // Sobrevida
+        var sick1 = new MemoryDisk(200 << 20, 40 << 20, false); sick1.Data.AsSpan().Clear(); sick1.Delay = at => at == 80 << 20 ? 700 : 0;
+        var treated = Reviver.Treat(sick1, [40L << 20, (40L << 20) + 65536, 80L << 20, 120L << 20], _ => { }, default);
+        Check("Sobrevida: separa o que voltou do que continua ruim", treated is { Treated: 3, Healed: 1 } && treated.StillAt.SequenceEqual([40L << 20, 80L << 20]));
+        const long tb = 1_000_204_886_016, gib = 1L << 30; bool No(Action a) { try { a(); return false; } catch (AppException) { return true; } }
+        var part = Reviver.Choose(tb, DiskKind.Hdd, [100 * gib, 101 * gib]);
+        Check("Sobrevida: HD usa o maior pedaço, com folga da área ruim", part.Start >= 105 * gib && part.Start < 107 * gib && part.Start % (1 << 20) == 0 && part.Start + part.Length <= tb - (32 << 20) && part.Length > 800 * gib);
+        Check("Sobrevida: pontos espalhados demais são recusados", No(() => Reviver.Choose(tb, DiskKind.Hdd, [.. Enumerable.Range(0, 12).Select(i => i * 80 * gib)])));
+        Check("Sobrevida: SSD deixa 10% livre, e recusa se continua falhando", Reviver.Choose(tb, DiskKind.Ssd, []).Length is > 890_000_000_000 and < 901_000_000_000 && No(() => Reviver.Choose(tb, DiskKind.Ssd, [gib])));
+        var bay = new DiskInfo("x", 9, "T", "", tb, "SATA", DiskKind.Hdd, false, []); var chart = new EraseResult { Size = tb, Erased = tb, FullCheck = true };
+        SmartData fine = SmartReader.Parse(Ata(7200, true, R("60")))!, dying1 = SmartReader.Parse(Ata(7200, false, R("0")))!;
+        Check("Sobrevida: recusa Windows, SMART reprovado, sem SMART, sem mapa e defeito demais", No(() => Reviver.Check(bay with { IsSystem = true }, fine, chart)) && No(() => Reviver.Check(bay, dying1, chart)) && No(() => Reviver.Check(bay, null, chart))
+            && No(() => Reviver.Check(bay, fine, null)) && No(() => Reviver.Check(bay, fine, new() { Size = tb, Erased = tb, WriteErrors = 64 })) && !No(() => Reviver.Check(bay, fine, chart)));
+        Check("Sobrevida: nunca volta pro verde", VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd, revive: treated).Level == Level.Cuidado);
+        Check("Cópia: avisa quando não compensa insistir", new CopyInfo { Size = 240_000_000_000, Good = 41_758_720, Hangs = 129, Seconds = 1800 } is { Hopeless: true, Outlook: { } gloom } && gloom.Contains("dias") && new CopyInfo { Size = 240_000_000_000, Good = 90_000_000_000, Hangs = 12 } is { Hopeless: false });
+        using (var real = new LoadWatch(DiskDetector.List().First(d => d.IsSystem))) { var look = real.Look(); Check("Ritmo: contadores do Windows respondem", look.Cpu is >= 0 and <= 1 && look.OtherMbps >= 0 && real.Resets() >= 0); }
+    }
+    {
         // Resgate pra arquivo: disco que falha, trava, cai e some
         var dying = new byte[(40 << 20) + 5 * 512]; new Random(9).NextBytes(dying); Array.Clear(dying, 8 << 20, 3 << 20);
         var bench = Path.Combine(temp, "copia"); Directory.CreateDirectory(bench);
@@ -672,6 +724,7 @@ sealed class MemoryDisk : IRawDisk
     public byte[] Data { get; }
     public Action<int>? OnWrite { get; init; }
     public Action<int>? OnRead { get; init; }
+    public Func<long, int>? Delay { get; set; }
     public bool CanTrim { get; init; }
     public (long, long)[] Parts { get; init; } = [];
     public IReadOnlyList<(long Start, long Length)> Partitions => Parts;
@@ -682,12 +735,12 @@ sealed class MemoryDisk : IRawDisk
     public MemoryDisk(int size, int badAt, bool lies) { Data = new byte[size]; Array.Fill(Data, (byte)0xA5); _badAt = badAt; _lies = lies; }
     public int WriteZeros(long offset, int count)
     {
-        _writes++; OnWrite?.Invoke(_writes);
+        _writes++; OnWrite?.Invoke(_writes); if (Delay?.Invoke(offset) is > 0 and var wait) Thread.Sleep(wait);
         if (_badAt >= offset && _badAt < offset + count) return 1117;
         if (!_lies) Array.Clear(Data, (int)offset, count);
         return 0;
     }
-    public int Read(long offset, int count, out bool allZero) { Reads++; OnRead?.Invoke(Reads); allZero = !Data.AsSpan((int)offset, count).ContainsAnyExcept((byte)0); return 0; }
+    public int Read(long offset, int count, out bool allZero) { Reads++; OnRead?.Invoke(Reads); if (Delay?.Invoke(offset) is > 0 and var wait) Thread.Sleep(wait); allZero = !Data.AsSpan((int)offset, count).ContainsAnyExcept((byte)0); return 0; }
 }
 
 /// <summary>Disco ruim e destino na memória. O destino começa cheio de lixo, pra pegar área esquecida.</summary>
@@ -744,3 +797,4 @@ sealed class Dying(byte[] data) : IFragile
     public bool Return() => !Gone;
     public void Dispose() { }
 }
+sealed class FakeLoad : ILoad { public LoadState Now; public LoadState? Always; public void Ours(long bytes) { } public LoadState Look() => Always ?? Now; }

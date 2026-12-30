@@ -57,6 +57,9 @@ public abstract class RawSource
         return bad;
     }
 
+    /// <summary>Esquece o que falhou, pra tentar de novo.</summary>
+    protected void Forget() { _dead.Clear(); _windowAt = _hurtAt = -1; }
+
     /// <summary>Leitura pequena que só serve se vier inteira.</summary>
     public bool Get(long at, Span<byte> data) => at >= 0 && at + data.Length <= Size && Read(at, data) == 0;
 

@@ -22,6 +22,9 @@ By **PoolTroniCs**
 - Autoteste: manda o próprio disco se testar por dentro, no modo rápido ou completo, e acompanha até o resultado.
 - Resgate de disco ruim: copia tudo que der pra outro disco. Primeiro o que lê bem, pulando os defeitos, e depois volta insistindo neles. O disco ruim só é lido, o destino é apagado com confirmação, e dá pra parar e continuar depois.
 - **Resgate pra arquivo:** pra disco morrendo. Copia tudo pra um arquivo em outro disco, com a lista de arquivos e as pastas pessoais primeiro. Lê cada pedaço uma vez só, espera se o disco travar e continua depois de desligar. Os arquivos saem da cópia, sem o disco original.
+- **Nota de velocidade:** de 0 a 100, comparando com discos do mesmo tipo e com o próprio disco no passado. Se o PC estava ocupado ou o limite pode ser o USB, não desconta.
+- **Disco lento ou PC congestionado:** nos testes longos, volta em cada engasgo. Se repetir no mesmo lugar é o disco; se não, foi passageiro.
+- **Dar sobrevida:** regrava os pontos ruins e cria a partição longe deles, pra usar um disco com defeito só com coisa sem importância. Não conserta peça gasta.
 - Recupera arquivos de disco em RAW, só lendo ele: diz o que aconteceu, abre NTFS, exFAT e FAT32 com nome e pasta, mostra a prévia das fotos e, se a lista sumiu, busca fotos, vídeos, músicas e documentos pelo conteúdo. Salva sempre em outro disco.
 - Na recuperação, mostra também o começo de PDF, texto e Office antes de salvar, continua a busca de onde parou e gera um relatório em PDF do que voltou e do que se perdeu.
 - Verifica restos: procura no disco o que um programa de recuperação ainda acharia, por amostra ou lendo tudo. Só lê.

@@ -46,7 +46,7 @@ public static class DiskTester
     }
 
     /// <summary>Velocidade de leitura sequencial em cinco regiões do disco.</summary>
-    public static List<SpeedPoint> ReadSpeed(DiskInfo disk, Action<SpeedPoint> report, CancellationToken ct)
+    public static List<SpeedPoint> ReadSpeed(DiskInfo disk, Action<SpeedPoint> report, CancellationToken ct, ILoad? load = null)
     {
         using var handle = OpenDisk(disk);
         using var io = new RawIo(ct);
@@ -54,7 +54,7 @@ public static class DiskTester
         foreach (var position in new[] { 0, 25, 50, 75, 100 })
         {
             var start = (long)(Math.Max(0, disk.Size - 4096L * Mb) * (position / 100.0)) / Mb * Mb;
-            if (Measure(io, handle, start, Math.Min(start + 4096L * Mb, disk.Size), 1.2, ct) is not { } mbps) continue;
+            if (Measure(io, handle, start, Math.Min(start + 4096L * Mb, disk.Size), 1.2, ct, load: load) is not { } mbps) continue;
             var p = new SpeedPoint(position, mbps);
             list.Add(p);
             report(p);
@@ -85,7 +85,7 @@ public static class DiskTester
         return Measure(io, handle, 0, max, 8, ct, write: true, report) ?? throw new AppException("O disco deu erro ao gravar.");
     }
 
-    private static double? Measure(RawIo io, SafeFileHandle handle, long start, long end, double seconds, CancellationToken ct, bool write = false, Action<Live>? report = null)
+    private static double? Measure(RawIo io, SafeFileHandle handle, long start, long end, double seconds, CancellationToken ct, bool write = false, Action<Live>? report = null, ILoad? load = null)
     {
         var clock = Stopwatch.StartNew();
         long done = 0;
@@ -97,7 +97,7 @@ public static class DiskTester
             ct.ThrowIfCancellationRequested();
             if (Native.IsDisconnected(error)) throw new AppException("O disco desconectou no meio do teste. Confira o cabo ou o adaptador.");
             if (error != 0) return null;
-            done += Block;
+            done += Block; load?.Ours(Block);
             meter?.Tick(done);
         }
         return done == 0 ? null : done / 1e6 / clock.Elapsed.TotalSeconds;

@@ -15,6 +15,8 @@ public sealed class EraseState
     public bool Checking { get; set; }
     /// <summary>Bytes prontos da parte atual (gravação ou conferência).</summary>
     public long Done { get; set; }
+    public List<long> WeakAt { get; set; } = [];
+    public List<SlowSpot> Slow { get; set; } = [];
     public int WriteErrors { get; set; }
     public int ReadErrors { get; set; }
     public int NotZero { get; set; }

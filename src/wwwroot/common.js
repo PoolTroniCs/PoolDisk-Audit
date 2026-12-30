@@ -47,6 +47,12 @@ function heatItems(r) {
   return [heatChart(h.points, h.limit), el('p', `De ${h.min} a ${h.max} °C, média de ${nf(h.average)} °C.`)];
 }
 const reasonItems = list => list.map(x => { const e = el('li', null, tones[x.level]); e.append(el('strong', x.title), el('span', x.text)); return e; });
+// Nota de velocidade, com o motivo quando a medida não serve pra julgar
+function speedGrade(r) {
+  const s = r.speedScore; if (!s) return [];
+  const e = el('div', null, 'grade' + (s.points == null ? '' : s.points >= 80 ? ' bom' : s.points >= 20 ? ' cuidado' : ' ruim'));
+  e.append(el('b', s.points == null ? '–' : nf(s.points)), el('span', s.points != null ? 'de 100 em velocidade' : s.busy ? 'Sem nota: o PC estava ocupado' : 'Sem nota: pode ser o USB')); return [e];
+}
 function speedItems(r) {
   const bars = r.speed.map(p => [p.position === 0 ? 'Início' : p.position === 100 ? 'Final' : p.position + '% do disco', p.mbps, '']);
   if (r.erase?.writeMbps && !r.erase.quick) bars.push(['Zerando', r.erase.writeMbps, ' w']);
@@ -55,10 +61,10 @@ function speedItems(r) {
   if (r.fullRead) bars.push(['Disco inteiro', r.fullRead.mbps, '']);
   if (r.rescue?.mbps) bars.push(['Resgate', r.rescue.mbps, '']);
   const max = Math.max(...bars.map(b => b[1]), 1);
-  return bars.length ? bars.map(([k, x, c]) => {
+  return bars.length ? speedGrade(r).concat(bars.map(([k, x, c]) => {
     const e = el('div', null, 'speed' + c), t = el('div'), i = el('i'); i.style.width = 100 * x / max + '%'; t.append(i);
     e.append(el('span', k), t, el('b', nf(x) + ' MB/s')); return e;
-  }) : [el('p', 'Não foi medida.')];
+  })) : [el('p', 'Não foi medida.')];
 }
 const attrRows = r => (r.smart?.attributes ?? []).map(a => {
   const t = el('tr'); for (const x of a.id ? [a.id, a.name, a.value, a.worst, a.threshold, a.raw] : ['–', a.name, '–', '–', '–', a.raw]) t.append(el('td', x)); return t;

@@ -54,6 +54,7 @@
       <button id="left" class="ghost">Ver restos</button>
       <button id="certificate" class="ghost">Certificado</button>
       <button id="prepare" class="ghost">Preparar disco</button>
+      <button id="revive" class="ghost">Dar sobrevida</button>
       <button id="wrong" class="ghost">Veredito errado</button>
     </div>
     <section class="stage">
@@ -179,6 +180,7 @@
   <p>Pra disco morrendo. Copio tudo pra um arquivo em outro disco, e os seus arquivos saem da cópia, sem forçar mais o original. <b>No disco ruim eu só leio.</b></p>
   <ul class="plain"><li>Primeiro vem a lista de arquivos, depois fotos, documentos e o resto das pastas pessoais. O Windows e os programas ficam por último.</li><li>Cada pedaço é lido uma vez só. Se travar, espero o disco voltar e pulo aquele ponto.</li><li>Dá pra parar e continuar, até depois de desligar o PC.</li><li>Não analise nem teste esse disco antes: cada leitura pode ser uma das últimas.</li></ul>
   <p id="imageSerial" class="warn" hidden>Esse adaptador esconde o serial. Dá pra copiar, mas não dá pra continuar depois se parar. Se puder, ligue direto no SATA.</p>
+  <p id="imageAlone" class="warn" hidden></p>
   <p id="imageHave"></p>
   <p id="imageWhere">Guardar em: <b id="imageFolder"></b> <button id="imagePick" class="link">Escolher pasta</button></p>
   <p id="imageError" class="warn" role="alert" hidden></p>
@@ -250,6 +252,14 @@
   <p id="readBad" class="warn">Esse disco está em vermelho. Ler tudo força ele: copie antes o que for importante.</p>
   <ul class="plain"><li id="readTime"></li><li>Dá pra parar quando quiser, mas ele não continua de onde parou.</li></ul>
   <div class="actions"><button id="readNo" class="ghost">Cancelar</button><button id="readYes" class="primary">Começar</button></div>
+</dialog>
+<dialog id="reviveBox" aria-labelledby="reviveTitle">
+  <h3 id="reviveTitle">Dar sobrevida</h3>
+  <p id="reviveDisk"></p>
+  <p>Pra usar um disco com defeito por mais um tempo, <b>só com coisa que você pode perder</b>. Não conserta peça gasta, e ele pode parar sem avisar.</p>
+  <ul class="plain"><li>Regravo cada ponto ruim 3 vezes, pro disco trocar os setores pela reserva dele, e leio de volta.</li><li>Em HD, crio a partição longe do que continuou ruim. Em SSD, deixo 10% livre pra controladora.</li><li>O nome no Explorador fica SOBREVIDA, e o veredito nunca volta pra verde.</li></ul>
+  <p id="reviveInfo"></p>
+  <div class="actions"><button id="reviveNo" class="ghost">Cancelar</button><button id="reviveYes" class="primary">Dar sobrevida</button></div>
 </dialog>
 <dialog id="prepareBox" aria-labelledby="prepareTitle">
   <h3 id="prepareTitle">Preparar disco pra uso</h3>
