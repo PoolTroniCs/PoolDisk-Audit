@@ -12,10 +12,15 @@ internal sealed unsafe class RawIo : IDisposable
     private readonly System.Threading.Timer _watchdog;
     private SafeFileHandle? _handle;
     private long _started;
+    /// <summary>Avisa a tela quando o disco demora pra responder: segundos de espera, ou negativo quando finalmente respondeu. Vale pra quem abrir o disco nesta thread.</summary>
+    [ThreadStatic] internal static Action<double>? OnWait;
+    private const double Patience = 5;
+    private readonly Action<double>? _wait = OnWait; private double _told;
 
     public RawIo(CancellationToken ct, int timeout = 15) => _watchdog = new(_ =>
     {
         var t = Interlocked.Read(ref _started);
+        if (t != 0 && _wait is not null && Stopwatch.GetElapsedTime(t).TotalSeconds is >= Patience and var waited && waited - _told >= 1) { _told = waited; _wait(waited); }
         if (t != 0 && _handle is { } h && (ct.IsCancellationRequested || Stopwatch.GetElapsedTime(t).TotalSeconds > timeout))
             try { Native.CancelIoEx(h, 0); } catch (ObjectDisposedException) { }
     }, null, 250, 250);
@@ -30,6 +35,8 @@ internal sealed unsafe class RawIo : IDisposable
         var error = Native.Transfer(handle, _buffer, count, offset, write);
         Interlocked.Exchange(ref _started, 0);
         ms = Stopwatch.GetElapsedTime(t).TotalMilliseconds;
+        if (_wait is not null && ms >= Patience * 1000) _wait(-ms / 1000);
+        _told = 0;
         return error;
     }
 

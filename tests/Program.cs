@@ -326,6 +326,26 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
         Check("Continuar leitura: o ponto salvo no PC volta igual e some quando termina", backHalf?.Done == fell!.Done && backHalf.Map == fell.Map && wrongSize is null && halves.Load("HD|1", rs) is null); Directory.Delete(halfDir);
         Check("Continuar leitura: não aceita outro tamanho nem ponto velho", fell!.Fits(rs) && !fell.Fits(rs * 2) && !new HalfRead { Size = rs, Done = 9, Map = fell.Map, Trace = fell.Trace, Speeds = fell.Speeds, Started = DateTime.Now.AddDays(-8) }.Fits(rs));
 
+        // Diagnóstico rápido, num HD de 1 TB simulado com relógio de mentira
+        QuickResult Probe(Action<FakeQuick> sick, bool write = true, double secs = 40, DiskKind kind = DiskKind.Hdd, ILoad? pc = null, CancellationToken ct = default, Action<FakeQuick>? look = null)
+        { var d = new FakeQuick(tb); sick(d); var r = QuickCheck.Run(d, kind, secs, write, _ => { }, (_, _) => { }, ct, pc, null, new Random(7)); look?.Invoke(d); return r; }
+        var clean = true; var touched = 0L;
+        var healthy = Probe(_ => { }, look: d => { clean = d.Restored; touched = d.Writes; });
+        Check("Rápido: HD bom passa, gravou e devolveu tudo", healthy is { Clean: true, Wrote: true, Dirty: false, Regions: > 20, WriteMbps: > 80 } && clean && touched > 100);
+        Check("Rápido: só ler nunca grava", Probe(_ => { }, false, look: d => touched = d.Writes) is { Clean: true, Wrote: false } && touched == 0);
+        var frozen = Probe(d => d.Delay = (at, w, n) => n % 60 == 59 ? 9000 : 0, secs: 200, look: d => clean = d.Restored);
+        Check("Rápido: travada que vai e volta é achada e termina antes", frozen is { Stalls: >= 3, Enough: true } && frozen.Gone > frozen.Again && clean);
+        var patch = Probe(d => d.Delay = (at, w, n) => at is > 300_000_000_000 and < 420_000_000_000 ? 2500 : 0, secs: 120);
+        Check("Rápido: defeito num lugar fixo é separado do que vai e volta", patch is { Stalls: >= 3 } && patch.Again > patch.Gone);
+        var crawl = Probe(d => d.Delay = (at, w, n) => w && at > 500_000_000_000 ? 300 : 0, secs: 120);
+        Check("Rápido: gravação arrastada, sem travar, também aparece", crawl.WriteStalls >= 3 && crawl.Stalls == crawl.WriteStalls);
+        Check("Rápido: gravou uma coisa e leu outra", Probe(d => d.Garble = true, look: d => clean = d.Restored) is { Mismatches: >= 10, Enough: true } && clean);
+        Check("Rápido: disco que some para na hora e avisa que ficou sujo", Probe(d => d.DieAtWrite = 21) is { Disconnected: true, Dirty: true });
+        using (var quitting = new CancellationTokenSource()) Check("Rápido: parar no meio da gravação devolve o que estava lá", Probe(d => d.OnWrite = n => { if (n == 37) quitting.Cancel(); }, ct: quitting.Token, look: d => clean = d.Restored) is { Stopped: true, Dirty: false } && clean);
+        Check("Rápido: com o PC ocupado não culpa o disco", Probe(d => d.Delay = (at, w, n) => n % 60 == 59 ? 9000 : 0, pc: new FakeLoad { Always = new(200, 500, .2) }) is { Stalls: 0, BusyStalls: > 0 });
+        QuickResult[] shaky = [frozen, patch]; var said = shaky.Select(x => VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd, quick: x)).ToArray();
+        Check("Rápido: veredito fica amarelo e explica a causa", said.All(v => v.Level == Level.Cuidado) && said[0].Reasons.Any(r => r.Text.Contains("vai e volta")) && said[1].Reasons.Any(r => r.Text.Contains("pontos fixos")));
+
         // Batida de agulha
         SmartData Mech(string model, long seek, long spin = 0, long timeout = 24) => new() { Model = model, Passed = true, Kind = DiskKind.Hdd, Attributes = [new(7, "Seek_Error_Rate", 89, 60, 45, seek.ToString(), false), new(10, "Spin_Retry_Count", 100, 100, 97, spin.ToString(), false), new(188, "Command_Timeout", 100, 100, 0, timeout.ToString(), false)] };
         Report Hd(SmartData s, int day = 5, int hangs = 0, bool? heard = null) { var r = Rep("0", day); r.Disk = r.Disk with { Kind = DiskKind.Hdd }; r.Smart = s; r.Heard = heard; if (hangs > 0) r.Erase = new() { Pace = new() { Hangs = hangs } }; return r; }
@@ -949,3 +969,26 @@ sealed class Dying(byte[] data) : IFragile
     public void Dispose() { }
 }
 sealed class FakeLoad : ILoad { public LoadState Now; public LoadState? Always; public void Ours(long bytes) { } public LoadState Look() => Always ?? Now; }
+
+/// <summary>HD de mentira: o tempo é calculado, e só guarda na memória o que está diferente do original.</summary>
+sealed class FakeQuick(long size) : IQuickDisk
+{
+    private readonly byte[] _data = new byte[RawIo.Size]; private readonly Dictionary<long, byte[]> _changed = []; private double _ms; private long _n;
+    public Func<long, bool, long, double> Delay = (_, _, _) => 0; public bool Garble; public long DieAtWrite = long.MaxValue; public Action<long>? OnWrite; public long Writes;
+    public long Size => size; public Span<byte> Data => _data; public double Clock => _ms / 1000;
+    public bool Restored => _changed.Count == 0;
+    private static byte Mark(long at) => (byte)(at / 4096 % 251);
+    private double Cost(long at, int count, bool write) => count / 1e3 / (180 - 95.0 * at / size) + 2 + Delay(at, write, _n++);
+    public int Read(long at, int count, out double ms)
+    {
+        ms = Cost(at, count, false); _ms += ms; if (Writes >= DieAtWrite) return 1167;
+        if (_changed.TryGetValue(at, out var x)) { x.CopyTo(_data, 0); if (Garble) _data[99] ^= 1; } else { Array.Clear(_data); _data[0] = Mark(at); }
+        return 0;
+    }
+    public int Write(long at, int count, out double ms)
+    {
+        ms = Cost(at, count, true); _ms += ms; Writes++; OnWrite?.Invoke(Writes); if (Writes >= DieAtWrite) return 1167;
+        if (_data[0] == Mark(at) && !_data.AsSpan(1).ContainsAnyExcept((byte)0)) _changed.Remove(at); else _changed[at] = [.. _data];
+        return 0;
+    }
+}

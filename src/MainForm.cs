@@ -417,6 +417,31 @@ internal sealed class MainForm : Form
                 if (_reports.TryGetValue(id, out var last)) SendResume(id, last);
                 await SendDisksAsync();
                 break;
+            case "quick" when id is not null:
+                var length = Math.Clamp(doc.RootElement.GetProperty("minutes").GetInt32(), 1, 30); var alsoWrite = doc.RootElement.GetProperty("write").GetBoolean();
+                await RunAsync(id, async ct =>
+                {
+                    if (!_reports.TryGetValue(id, out var report)) throw new AppException("Analise o disco antes do diagnóstico rápido.");
+                    var disk = DiskDetector.Require(id) with { Kind = report.Disk.Kind };
+                    // Se faltar luz no meio, pode ficar um pedaço gravado: aí não dá mais pra continuar um zeramento antigo. Se terminar bem, o ponto volta.
+                    var place = HistoryStore.KeyOf(report); var paused = alsoWrite && place is not null ? _erases.Load(place) : null;
+                    if (paused is not null) _erases.Delete(place!);
+                    var before = report.Smart?.CrcErrors is null ? null : await SmartReader.ReadAsync(disk, ct);
+                    var (test, heat) = await WatchedAsync(id, disk, report, "writeProgress", (tick, rest) => QuickCheck.RunOnDisk(disk, length * 60, alsoWrite, tick,
+                        (index, state) => Send(new { type = "surface", id, index, total = 400, state, keep = true }), ct, rest), true);
+                    if (paused is not null && !test.Dirty) _erases.Save(place!, paused);
+                    if (before is not null && !test.Disconnected && await SmartReader.ReadAsync(disk, CancellationToken.None) is { } after && after.Serial == before.Serial)
+                        test.CrcAdded = Math.Max(0, after.CrcErrors - before.CrcErrors ?? 0);
+                    SendResume(id, report);
+                    if (test.Stopped && test.Clean) throw new AppException($"Você parou com {test.Ran / 60:0.#} min. Até ali, nenhum problema em {test.Regions} regiões.");
+                    report.Quick = test;
+                    if (test.ReadOnlyWhy is { } why) report.Notes.Insert(0, $"O diagnóstico rápido só leu, sem gravar, porque {why}.");
+                    if (test.Dirty) report.Notes.Insert(0, "O disco caiu enquanto eu testava a gravação. Pode ter ficado um pedaço com dado de teste: zere antes de usar.");
+                    Judge(report, heat);
+                    SaveAndSend(id, report);
+                    if (test.Disconnected) Send(new { type = "error", message = $"{report.Smart?.Model ?? disk.Model} sumiu do Windows no diagnóstico rápido. Desligue o PC, troque os cabos e a porta, e repita." });
+                });
+                break;
             case "stability" when id is not null:
                 var minutes = Math.Clamp(doc.RootElement.GetProperty("minutes").GetInt32(), 1, 60);
                 await RunAsync(id, async ct =>
@@ -861,7 +886,7 @@ internal sealed class MainForm : Form
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // sem histórico, só não tem a prova
         knock = Knock.Look(report, past); report.TwoWay = TwoWay.Of(report, past);
-        report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity, report.Erase, report.Thermal, proven, report.When, report.FullRead, report.Stability, report.SelfTest, report.Rescue, report.SpeedScore, report.Revive, knock, report.TwoWay);
+        report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity, report.Erase, report.Thermal, proven, report.When, report.FullRead, report.Stability, report.SelfTest, report.Rescue, report.SpeedScore, report.Revive, knock, report.TwoWay, report.Quick);
     }
 
     private readonly ConcurrentDictionary<string, CruiseResult> _cruises = new();
@@ -892,13 +917,18 @@ internal sealed class MainForm : Form
         if (!readable && disk.Number >= 0) Send(new { type = "temp", id, heat = new Heat(null, 0, 0, HeatLevel.Normal, false, []) });
         try
         {
-            var result = await Task.Factory.StartNew(() => work(live =>
+            var result = await Task.Factory.StartNew(() =>
             {
+                RawIo.OnWait = seconds => Send(new { type = "waiting", id, seconds });
+                try { return work(live =>
+                {
                 // Só começa depois que o disco já está trabalhando, pra não atrapalhar o preparo.
                 if (readable) watch.Start(ct => SmartReader.TemperatureAsync(disk.Number, last.Smart!.Adapter, ct), TimeSpan.FromSeconds(30));
                 if (cruise is not null) live = cruise.Tell(live);
                 Send(new { type, id, live.Pct, live });
-            }, rest), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                }, rest); }
+                finally { RawIo.OnWait = null; }
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             var heated = await watch.StopAsync();
             if (heated is not null && rest is not null) (heated.Pauses, heated.PausedSeconds) = (rest.Pauses, rest.Seconds);
             if (cruise is not null) _cruises[id] = cruise.Result;

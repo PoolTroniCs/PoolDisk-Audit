@@ -15,7 +15,7 @@ function receive(m) {
     for (const id of state.keys()) if (!disks.some(d => d.id === id)) state.delete(id);
     if (!disks.some(d => d.id === current)) current = disks[0]?.id ?? null;
     if (target && !disks.some(d => d.id === target)) { target = null; closeErase(); }
-    if (asking && !disks.some(d => d.id === asking)) { asking = null; for (const x of ['readBox', 'reviveBox', 'prepareBox', 'stableBox', 'selfBox', 'imageBox', 'rescueBox', 'photoBox', 'recoverBox', 'leftBox', 'sureBox']) if ($(x).open) $(x).close(); } // tiraram o disco com a janela aberta
+    if (asking && !disks.some(d => d.id === asking)) { asking = null; for (const x of ['readBox', 'reviveBox', 'prepareBox', 'quickBox', 'stableBox', 'selfBox', 'imageBox', 'rescueBox', 'photoBox', 'recoverBox', 'leftBox', 'sureBox']) if ($(x).open) $(x).close(); } // tiraram o disco com a janela aberta
     if (goal && !disks.some(d => d.id === goal)) { goal = null; for (const x of ['sureBox', 'rescueBox']) if ($(x).open) $(x).close(); }
     drawList(); drawView(); return;
   }
@@ -51,6 +51,10 @@ function receive(m) {
       for (let i = s.cells.length, end = Math.floor(s.total * m.pct / 100); i < end; i++) s.cells[i] = { state: 'wipe', at: performance.now() };
       break;
     }
+    case 'waiting':
+      if (!s.busy) return;
+      if (m.seconds > 0) s.waiting = m.seconds; else { s.waiting = 0; s.waits = [...(s.waits ?? []), -m.seconds]; }
+      if (m.id === current) drawWaiting(s); return;
     case 'trace': s.trace = m; return;
     case 'goal': s.aim = m; return;
     case 'temp':
@@ -255,6 +259,8 @@ function drawView() {
     : !d.letters.length ? 'O disco não tem partição com letra no Windows' : 'Cria um arquivo temporário de até 2 GB e apaga no final';
   $('read').disabled = !!s.busy || !r || !admin;
   $('read').title = !admin ? 'Abra o app como administrador' : 'Lê o disco inteiro sem apagar nada';
+  drawWaiting(s);
+  $('quick').disabled = $('read').disabled; $('quick').title = !admin ? $('read').title : 'Em 5 ou 10 minutos, lê e grava em pontos espalhados pra ver se o disco trava';
   $('stable').disabled = $('read').disabled; $('stable').title = !admin ? $('read').title : 'Procura mau contato no cabo ou no adaptador, sem apagar nada';
   $('self').disabled = $('read').disabled || !r?.smart; $('self').title = !admin ? $('read').title : r && !r.smart ? 'O adaptador não deixa falar com o SMART do disco' : 'O disco se testa por dentro, sem apagar nada';
   $('rescue').disabled = $('read').disabled || d.isSystem; $('rescue').textContent = s.rescue && !s.busy ? `Continuar resgate (${pctText(s.rescue)})` : 'Resgatar';
@@ -438,7 +444,7 @@ function chip(s, t, now, tone) {
   g.globalAlpha = 1; s.busy ? percent(s, tone) : pulse(t, tone, 70);
 }
 function percent(s, tone) { // no meio do desenho: o que está rodando e quanto já foi
-  const name = s.pause ? 'PAUSADO' : s.live ? { Zerando: 'ZERANDO', Conferindo: 'CONFERINDO', Gravando: 'GRAVANDO', 'Lendo tudo': 'LENDO', Estabilidade: 'ESTABILIDADE', Copiando: 'RESGATANDO', 'Buscando arquivos': 'BUSCANDO', 'Procurando restos': 'PROCURANDO', Salvando: 'SALVANDO', 'Voltando nos pulados': 'VOLTANDO', 'Insistindo nos difíceis': 'INSISTINDO', 'Copiando os arquivos': 'COPIANDO', 'Copiando o resto': 'COPIANDO' }[s.live.stage] ?? 'GRAVAÇÃO' : { write: 'GRAVAÇÃO', read: 'PREPARANDO', stable: 'PREPARANDO', rescue: 'PREPARANDO', recover: 'PROCURANDO', target: 'RECEBENDO', self: 'AUTOTESTE', image: 'COPIANDO', prepare: 'FORMATANDO', revive: 'REGRAVANDO', capacity: 'PREPARANDO', erase: s.pct ? 'ANALISANDO' : 'PREPARANDO' }[s.busy] ?? 'ANALISANDO';
+  const name = s.pause ? 'PAUSADO' : s.live ? { Zerando: 'ZERANDO', Conferindo: 'CONFERINDO', Gravando: 'GRAVANDO', 'Lendo tudo': 'LENDO', Estabilidade: 'ESTABILIDADE', 'Lendo e gravando': 'TESTANDO', 'Lendo pontos': 'TESTANDO', Copiando: 'RESGATANDO', 'Buscando arquivos': 'BUSCANDO', 'Procurando restos': 'PROCURANDO', Salvando: 'SALVANDO', 'Voltando nos pulados': 'VOLTANDO', 'Insistindo nos difíceis': 'INSISTINDO', 'Copiando os arquivos': 'COPIANDO', 'Copiando o resto': 'COPIANDO' }[s.live.stage] ?? 'GRAVAÇÃO' : { write: 'GRAVAÇÃO', read: 'PREPARANDO', stable: 'PREPARANDO', quick: 'PREPARANDO', rescue: 'PREPARANDO', recover: 'PROCURANDO', target: 'RECEBENDO', self: 'AUTOTESTE', image: 'COPIANDO', prepare: 'FORMATANDO', revive: 'REGRAVANDO', capacity: 'PREPARANDO', erase: s.pct ? 'ANALISANDO' : 'PREPARANDO' }[s.busy] ?? 'ANALISANDO';
   g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = tone; g.shadowBlur = 18; g.fillStyle = '#ffffff';
   g.font = '700 82px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(Math.floor(s.pct) + '%', 0, 24);
   g.shadowBlur = 0; g.fillStyle = tone; g.font = '600 25px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(name, 0, 62);
@@ -503,7 +509,7 @@ $('labelYes').onclick = () => { $('labelBox').close(); savePdf({ items: labelIte
 // Teste completo de leitura e preparo. Guarda o disco escolhido: a lista pode mudar com a janela aberta.
 let asking = null;
 const about = id => { const d = disks.find(x => x.id === id), r = of(id).report; return [of(id).nick, r?.smart?.model ?? d.model, size(d.size), 'serial ' + (r?.smart?.serial ?? (d.serial || 'não informado'))].filter(Boolean).join(' · '); };
-function begin(id, busy, stage) { Object.assign(of(id), { busy, trace: null, aim: null, heard: 0, heat: null, pause: null, pct: 0, live: null, stage, message: '', failed: false, good: false }); updateItem(id); drawView(); }
+function begin(id, busy, stage) { Object.assign(of(id), { busy, waiting: 0, waits: [], trace: null, aim: null, heard: 0, heat: null, pause: null, pct: 0, live: null, stage, message: '', failed: false, good: false }); updateItem(id); drawView(); }
 $('read').onclick = () => {
   asking = current; const d = disks.find(x => x.id === asking), r = of(asking).report, real = r.speed.map(p => p.mbps).filter(x => r.disk.kind !== 'hdd' || x <= 300);
   const h = d.size / 1e6 / (real.length ? real.reduce((a, b) => a + b) / real.length : r.disk.kind === 'hdd' ? 130 : 400) / 3600 * (of(asking).reading ? 1 - of(asking).reading.pct / 100 : 1), p = of(asking).reading;
@@ -513,6 +519,21 @@ $('read').onclick = () => {
   $('readTime').textContent = 'Estimativa: ' + (h < 1 ? `uns ${Math.max(1, Math.round(h * 60))} minutos` : `umas ${nf(h, 1)} horas`) + '. Pode variar bastante.';
   $('readBox').showModal();
 };
+function drawWaiting(s) {
+  const all = s.waits ?? [], on = !!s.busy && (s.waiting > 0 || all.length > 0); $('waiting').hidden = !on; if (!on) return;
+  const past = all.length ? ` Já parou ${all.length} ${all.length === 1 ? 'vez' : 'vezes'}, e a maior durou ${nf(Math.round(Math.max(...all)))} s.` : '';
+  $('waiting').textContent = (s.waiting > 0 ? `O disco não responde há ${nf(Math.round(s.waiting))} s. O app está esperando ele.` : 'O disco voltou a responder.') + past;
+}
+$('quick').onclick = () => {
+  asking = current; const d = disks.find(x => x.id === asking), can = !d.isSystem && !d.letters.length;
+  $('quickDisk').textContent = about(asking);
+  const [write, read] = ['write', 'read'].map(v => document.querySelector(`[name=quickMode][value=${v}]`));
+  write.disabled = !can; (can ? write : read).checked = true;
+  $('quickWrite').textContent = can ? 'Grava dados de teste, confere e devolve como estava. Só grava se o disco estiver limpo.' : d.isSystem ? 'Não gravo no disco do Windows.' : 'Só dá em disco sem partição, pra não arriscar seus arquivos.';
+  $('quickBox').showModal();
+};
+$('quickNo').onclick = () => $('quickBox').close();
+$('quickYes').onclick = () => { $('quickBox').close(); of(asking).cells = []; of(asking).total = 400; begin(asking, 'quick', 'Preparando o diagnóstico'); post({ cmd: 'quick', id: asking, minutes: +document.querySelector('[name=quickTime]:checked').value, write: document.querySelector('[name=quickMode]:checked').value === 'write' }); };
 $('stable').onclick = () => { asking = current; $('stableDisk').textContent = about(asking); $('stableBox').showModal(); };
 $('stableNo').onclick = () => $('stableBox').close();
 $('stableYes').onclick = () => { $('stableBox').close(); of(asking).cells = []; of(asking).total = 400; begin(asking, 'stable', 'Preparando o teste'); post({ cmd: 'stability', id: asking, minutes: +document.querySelector('[name=stableTime]:checked').value }); };
@@ -883,10 +904,12 @@ const goals = [
   ['prepare', 'Deixar um disco vazio pronto pra usar', 'Pra ele aparecer no Explorador do Windows.'],
   ['capacity', 'Descobrir se o disco é falso', 'Pra disco que diz ter mais espaço do que tem.'],
   ['revive', 'Usar mais um pouco um disco com defeito', 'Só pra coisa que você pode perder. Apaga tudo.', true],
+  ['quick', 'Saber logo se o disco presta', 'Em 5 ou 10 minutos, testo pontos espalhados.'],
   ['stable', 'Entender por que ele cai ou desconecta', 'Procuro mau contato no cabo ou no adaptador.'],
 ];
 // Novidades de cada versão, em português simples. Toda versão nova entra aqui: os testes conferem.
 const news = [
+  ['0.22.0', ['O Diagnóstico rápido testa leitura e gravação em 5 ou 10 minutos, em 100 regiões do disco.', 'Quando o disco trava, eu aviso na hora que estou esperando ele.']],
   ['0.21.0', ['O Teste completo agora continua de onde parou, com o mapa e o gráfico. Vale também se o disco cair ou faltar luz.']],
   ['0.20.0', ['Agora eu mapeio os trechos lentos do disco inteiro. Volto em cada um pra confirmar, e o Dar sobrevida consegue isolar.']],
   ['0.19.0', ['Comparo a velocidade de ler com a de gravar. Num HD bom elas são quase iguais: se só uma cai, eu digo qual e em que parte do disco.']],
@@ -944,6 +967,7 @@ function nextStep(d) {
     prepare: ['Clique em Preparar disco.', 'Crio a partição e formato. Só aceito disco vazio.' + other],
     capacity: ['Clique em "É falso?".', 'O disco precisa estar sem arquivos. Num disco grande e bom, leva horas.'],
     revive: ['Clique em Dar sobrevida.', 'Se faltar algum teste antes, eu digo qual. Tudo que estiver nele é apagado.' + other],
+    quick: ['Clique em Diagnóstico rápido.', 'Se o disco estiver vazio, também testo a gravação. Seus arquivos não são tocados.'],
     stable: ['Clique em Estabilidade.', 'Leio por alguns minutos pra achar mau contato. Não gravo nada.'],
   }[wanted];
   return $(wanted).disabled ? ['Agora não dá.', $(wanted).title || 'Esse botão está travado nesse momento. Veja se outro disco está trabalhando.'] : [...say, wanted];

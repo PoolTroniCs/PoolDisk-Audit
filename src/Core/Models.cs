@@ -197,6 +197,7 @@ public sealed class Report
     public double? WriteMbps { get; set; }
     public ReadResult? FullRead { get; set; }
     public StabilityResult? Stability { get; set; }
+    public QuickResult? Quick { get; set; }
     public SelfTestResult? SelfTest { get; set; }
     public RescueResult? Rescue { get; set; }
     public CapacityResult? Capacity { get; set; }
