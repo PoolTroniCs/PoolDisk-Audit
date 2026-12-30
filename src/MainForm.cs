@@ -850,8 +850,8 @@ internal sealed class MainForm : Form
             if (report.Erase is null && report.Disk.Letters.Length > 0 && past.LastOrDefault(r => r.When < report.When) is { Revive: { } life }) report.Revive ??= life;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // sem histórico, só não tem a prova
-        knock = Knock.Look(report, past);
-        report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity, report.Erase, report.Thermal, proven, report.When, report.FullRead, report.Stability, report.SelfTest, report.Rescue, report.SpeedScore, report.Revive, knock);
+        knock = Knock.Look(report, past); report.TwoWay = TwoWay.Of(report, past);
+        report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity, report.Erase, report.Thermal, proven, report.When, report.FullRead, report.Stability, report.SelfTest, report.Rescue, report.SpeedScore, report.Revive, knock, report.TwoWay);
     }
 
     private readonly ConcurrentDictionary<string, CruiseResult> _cruises = new();

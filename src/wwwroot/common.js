@@ -53,6 +53,17 @@ function speedGrade(r) {
   const e = el('div', null, 'grade' + (s.points == null ? '' : s.points >= 80 ? ' bom' : s.points >= 20 ? ' cuidado' : ' ruim'));
   e.append(el('b', s.points == null ? '–' : nf(s.points)), el('span', s.points != null ? 'de 100 em velocidade' : s.busy ? 'Sem nota: o PC estava ocupado' : 'Sem nota: pode ser o USB')); return [e];
 }
+// Leitura e gravação do disco inteiro, lado a lado. Só em HD, que devia fazer as duas quase iguais.
+function twoWayItems(r) {
+  const t = r.twoWay; if (!t) return [];
+  const box = el('div', null, 'twoway'), max = Math.max(t.read, t.write);
+  box.append(el('h5', 'Disco inteiro: ler e gravar'));
+  for (const [name, x, slow] of [['Lendo', t.read, t.slow === 'leitura'], ['Gravando', t.write, t.slow === 'gravacao']]) {
+    const e = el('div', null, 'speed' + (slow && !t.busy ? ' low' : '')), bar = el('div'), i = el('i'); i.style.width = 100 * x / max + '%'; bar.append(i);
+    e.append(el('span', name), bar, el('b', nf(x) + ' MB/s')); box.append(e);
+  }
+  return [box];
+}
 function speedItems(r) {
   const bars = r.speed.map(p => [p.position === 0 ? 'Início' : p.position === 100 ? 'Final' : p.position + '% do disco', p.mbps, '']);
   if (r.erase?.writeMbps && !r.erase.quick) bars.push(['Zerando', r.erase.writeMbps, ' w']);

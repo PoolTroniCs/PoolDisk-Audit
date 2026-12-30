@@ -43,3 +43,4 @@ footer{margin-top:16px;color:var(--dim);font-size:10px}
 .says{list-style:disc;padding-left:18px}.says li{margin-bottom:4px}
 .sign{display:grid;grid-template-columns:1fr 1fr;gap:50px;margin:70px 0 24px;break-inside:avoid}.sign div{border-top:1px solid var(--ink);padding-top:5px;text-align:center;color:var(--dim)}
 .grade{display:flex;align-items:baseline;gap:8px;margin-bottom:7px}.grade b{font-size:22px;line-height:1}
+.twoway{margin-top:8px}.twoway h5{margin:0 0 5px;font-size:11px}.twoway .low i{background:#b87900}

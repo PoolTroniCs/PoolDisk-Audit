@@ -121,6 +121,7 @@ public sealed class Cruise(SpeedGoal goal, DiskKind kind, string bus, long size,
         var from = goal.Source switch { "disco" => "pelo que esse mesmo disco já fez", "modelo" => "por outro disco igual testado aqui", "fabricante" => "pela ficha do fabricante", _ => "pra esse tipo de disco" };
         var facts = $"{(mapped ? "Nessa parte do disco" : "Nesse trabalho")} o esperado é uns {expected:N0} MB/s, {from}. Está em {speed:N0} ({Math.Min(percent, 999)}%).";
         if (_level == "ok") return new("ok", "Velocidade normal", facts + (kind == DiskKind.Hdd && mapped && (double)l.Done / l.Total > .4 ? " Todo HD fica mais lento perto do final." : ""), expected, percent);
+        if (kind == DiskKind.Hdd && l.Stage == "Zerando" && goal.Source == "disco") facts += " Esse esperado vem da leitura: num HD bom, gravar é quase igual a ler.";
         var title = _level == "pouco" ? "Um pouco abaixo do normal" : "Bem abaixo do normal";
         if (crowded) return new("pc", title + ", mas é o PC", facts + " Outro programa está usando o disco, ou o processador está cheio. Não conta contra o disco.", expected, percent);
         if (Hot) return new(_level, title, facts + " O disco está quente demais, e pode ter reduzido a velocidade pra se proteger.", expected, percent);
@@ -144,6 +145,12 @@ public sealed class SpeedTrace
         var i = (int)Math.Clamp(Slices * l.Done / Math.Max(1, l.Total), 0, Slices - 1);
         (Min, Max) = Count.All(c => c == 0) ? (l.Mbps, l.Mbps) : (Math.Min(Min, l.Mbps), Math.Max(Max, l.Mbps));
         Sum[i] += l.Mbps; Count[i]++;
+    }
+    /// <summary>Resume em menos fatias, pra guardar no histórico.</summary>
+    public double[] Shrink(int parts)
+    {
+        var each = Slices / parts;
+        return [.. Enumerable.Range(0, parts).Select(i => { var n = Count.Skip(i * each).Take(each).Sum(); return n == 0 ? 0 : Math.Round(Sum.Skip(i * each).Take(each).Sum() / n, 1); })];
     }
     [System.Text.Json.Serialization.JsonIgnore] public bool Valid => Sum is { Length: Slices } && Count is { Length: Slices };
 }

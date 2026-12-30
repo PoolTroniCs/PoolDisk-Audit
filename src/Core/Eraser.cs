@@ -241,6 +241,7 @@ public static class Eraser
             foreach (var at in result.Pace.ConfirmedAt) Weak(result, at);
         }
         if (fullCheck) result.ReadMbps = result.Checked * Block / 1e6 / Math.Max(.001, readBefore + reading.Seconds);
+        result.Curve = state.WriteTrace.Shrink(TwoWay.Slices);
         result.Passed = result is { WriteErrors: 0, ReadErrors: 0, NotZero: 0 } && result.Erased == disk.Size;
         return result;
     }

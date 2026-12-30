@@ -76,6 +76,8 @@ public sealed class ReadResult
     public bool Stopped { get; set; }
     public bool StoppedEarly { get; set; }
     public PaceResult? Pace { get; set; }
+    /// <summary>MB/s lendo em 20 fatias do disco. Zero onde não mediu.</summary>
+    public double[]? Curve { get; set; }
     public double Mbps { get; set; }
     public double Min { get; set; }
     public double Max { get; set; }
@@ -161,6 +163,8 @@ public sealed class EraseResult
     public List<long> WeakAt { get; set; } = [];
     public PaceResult? Pace { get; set; }
     public double WriteMbps { get; set; }
+    /// <summary>MB/s gravando em 20 fatias do disco. Zero onde não mediu.</summary>
+    public double[]? Curve { get; set; }
     public double WriteMin { get; set; }
     public double WriteMax { get; set; }
     /// <summary>Modo rápido: limpa tabela de partições e pontos espalhados, mas não grava o disco todo.</summary>
@@ -185,6 +189,8 @@ public sealed class Report
     public SpeedScore? SpeedScore { get; set; }
     /// <summary>Velocidade do último trabalho longo contra a esperada.</summary>
     public CruiseResult? Cruise { get; set; }
+    /// <summary>Leitura contra gravação, só em HD.</summary>
+    public TwoWayResult? TwoWay { get; set; }
     public ReviveResult? Revive { get; set; }
     /// <summary>A pessoa encostou o ouvido no disco: ouviu estalo repetido ou não. Nulo se ninguém respondeu.</summary>
     public bool? Heard { get; set; }

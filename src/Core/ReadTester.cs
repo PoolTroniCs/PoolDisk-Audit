@@ -14,7 +14,8 @@ public static class ReadTester
         var result = new ReadResult { Size = size };
         var map = Enumerable.Repeat('-', Cells).ToArray();
         var slowMs = kind == DiskKind.Hdd ? 1000 : 500;
-        var meter = new Meter(report, "Lendo tudo", size, 0, 100);
+        var trace = new SpeedTrace();
+        var meter = new Meter(l => { trace.Add(l); report(l); }, "Lendo tudo", size, 0, 100);
         var (current, cellMs, cellBytes, cellBad, cellSlow) = (0, 0d, 0L, false, false);
 
         void Close()
@@ -62,6 +63,7 @@ public static class ReadTester
             meter.Tick(at + count);
         }
         Close();
+        result.Curve = trace.Shrink(TwoWay.Slices);
         result.Mbps = meter.Average; result.Min = meter.Min; result.Max = meter.Max;
         if (pace is not null)
         {

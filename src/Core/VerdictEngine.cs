@@ -12,7 +12,7 @@ public static class VerdictEngine
     /// <param name="proven">Último teste do disco inteiro que passou, se ainda serve de prova.</param>
     /// <param name="when">Data da análise. Sem ela, vale agora.</param>
     public static Verdict Evaluate(SmartData? s, SurfaceResult? surface, DiskKind kind, CapacityResult? capacity = null, EraseResult? erase = null, ThermalResult? thermal = null,
-        DateTime? proven = null, DateTime? when = null, ReadResult? fullRead = null, StabilityResult? stability = null, SelfTestResult? selfTest = null, RescueResult? rescue = null, SpeedScore? speed = null, ReviveResult? revive = null, KnockResult? knock = null)
+        DateTime? proven = null, DateTime? when = null, ReadResult? fullRead = null, StabilityResult? stability = null, SelfTestResult? selfTest = null, RescueResult? rescue = null, SpeedScore? speed = null, ReviveResult? revive = null, KnockResult? knock = null, TwoWayResult? twoWay = null)
     {
         var reasons = new List<Reason>();
         var score = 100;
@@ -130,6 +130,19 @@ public static class VerdictEngine
             if (pace.Resets > 0)
                 if (pace.Mates.Count == 0) Add(Level.Cuidado, 31, $"O Windows precisou destravar o disco {pace.Resets} {(pace.Resets == 1 ? "vez" : "vezes")} {work}", "Ele estava sozinho na controladora. Troque o cabo e a porta e repita: se continuar, é o disco.");
                 else Add(Level.Bom, 3, $"A controladora travou {pace.Resets} {(pace.Resets == 1 ? "vez" : "vezes")} {work}", $"O Windows não diz qual disco causou. Na mesma controladora estava: {string.Join(", ", pace.Mates)}. Repita só com este ligado.");
+        }
+        if (twoWay is { } tw)
+        {
+            var facts = $"No disco inteiro, lê a {tw.Read:N0} MB/s e grava a {tw.Write:N0}.";
+            var where = tw.Places.Count == 0 ? "" : $" Caiu mais em {string.Join(", ", tw.Places.Take(3).Select(p => $"{p.From / 1e9:N0} a {p.To / 1e9:N0} GB"))}{(tw.Places.Count > 3 ? " e outros trechos" : "")}.";
+            if (tw.Slow == "igual") Add(Level.Bom, 0, "Lê e grava no mesmo ritmo", facts + " É o normal num HD." + where);
+            else if (tw.Busy) Add(Level.Bom, 0, "Leitura e gravação diferentes, mas com o PC ocupado", facts + " Outro programa atrapalhou boa parte do trabalho, então não descontei. Repita com o PC livre.");
+            else
+            {
+                var bad = tw.Percent < 60; var write = tw.Slow == "gravacao";
+                Add(bad ? Level.Cuidado : Level.Bom, bad ? 31 : 5, write ? $"Lê bem, mas grava devagar: {tw.Percent}% da leitura" : $"Grava bem, mas lê devagar: {tw.Percent}% da gravação",
+                    facts + " Num HD bom, as duas são quase iguais." + where + (write ? " Pode ser a cabeça gravando mal, vibração ou falta de energia." : " O disco pode estar insistindo pra ler setores fracos.") + " Troque o cabo de energia e repita: se continuar, é o disco.");
+            }
         }
         if (knock is not null)
             Add(knock.Strong ? Level.Ruim : Level.Cuidado, knock.Strong ? 70 : 31, knock.Strong ? "Fortes sinais de batida de agulha" : "Possível batida de agulha",

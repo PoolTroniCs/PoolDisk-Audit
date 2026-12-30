@@ -318,6 +318,25 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
             while (done < total) { clock += 2; done += speed(done / gb2) * 2e6; if (c.Tell(new(stage, 0, 0, 0, (long)Math.Min(done, total), total, 0) { Phase = 2, Clock = clock, Crowded = crowd }).Rhythm is { } r) said.Add((done / gb2, r)); }
             return (said, c.Result);
         }
+        // Leitura contra gravação, com os números medidos nos dois HDs
+        Report Both(double[] c, double write, double[]? curve = null, double? fullRead = null, double[]? readCurve = null, DiskKind kind = DiskKind.Hdd, CruiseResult? cruise = null)
+        {
+            var r = Seen("HD", c, 5); r.Disk = r.Disk with { Kind = kind }; r.Cruise = cruise; r.Erase = new() { Size = gb2, Erased = gb2, Passed = true, WriteMbps = write, Curve = curve };
+            if (fullRead is { } v) r.FullRead = new() { Size = gb2, Read = gb2, Mbps = v, Curve = readCurve }; return r;
+        }
+        Verdict Told(TwoWayResult? t) => VerdictEngine.Evaluate(new() { Passed = true, Kind = DiskKind.Hdd }, new() { Planned = 400, Tested = 400 }, DiskKind.Hdd, twoWay: t);
+        var goodHd = TwoWay.Of(Both(two, 182), []); var weakHd = TwoWay.Of(Both(oneTb, 105), []);
+        Check($"Ler x gravar: o HD de 2 TB faz as duas iguais ({goodHd?.Read:0} e 182)", goodHd is { Slow: "igual", Percent: >= 95 } && Told(goodHd).Score == 100);
+        Check($"Ler x gravar: o HD de 1 TB grava mal ({weakHd?.Read:0} e 105)", weakHd is { Slow: "gravacao", Percent: > 70 and < 82 } && Told(weakHd) is { Level: Level.Bom, Score: 95 });
+        Check("Ler x gravar: menos de 60% é amarelo, com PC ocupado não julga", Told(TwoWay.Of(Both(oneTb, 60), [])).Level == Level.Cuidado && Told(TwoWay.Of(Both(oneTb, 60, cruise: new() { Seconds = 100, Crowded = 50 }), [])).Score == 100);
+        Check("Ler x gravar: aponta quando a leitura é que está ruim", TwoWay.Of(Both(two, 182, fullRead: 90), []) is { Slow: "leitura", Percent: 49 });
+        var evenly = Enumerable.Repeat(150.0, 20).ToArray(); var pitted = evenly.ToArray(); pitted[5] = pitted[6] = 40; pitted[12] = 0;
+        Check("Ler x gravar: mostra o trecho, e fatia sem medida não conta", TwoWay.Of(Both(two, 100, pitted, 150, evenly), []) is { Places: [{ Count: 2 } spot5] } && spot5.From == gb2 / 20 * 5 && spot5.To == gb2 / 20 * 7);
+        var later = Seen("HD", two, 9); var wroteBefore = Both(two, 182);
+        Check("Ler x gravar: junta trabalhos de dias diferentes, e outro cabo não vale", TwoWay.Of(later, [wroteBefore]) is { Slow: "igual" } && TwoWay.Of(Seen("HD", two, 9, "USB"), [wroteBefore]) is null);
+        Check("Ler x gravar: SSD e área vazia ficam de fora", TwoWay.Of(Both(two, 100, kind: DiskKind.Ssd), []) is null && TwoWay.Of(Both([228, 427, 341, 428, 430], 182), []) is null);
+        var wipedMem = Eraser.Run(new MemoryDisk(200 << 20, -1, false) { Delay = _ => 40 }, false, _ => { }, default);
+        Check("Ler x gravar: o zeramento guarda a curva", wipedMem.Curve is { Length: 20 } && wipedMem.Curve.Any(v => v > 0));
         var well = Walk(mineGoal, x => mineGoal.At(x) * .97);
         Check("Ao vivo: HD bom do começo ao fim nunca é acusado", well.Said.Count > 4000 && well.Said.All(x => x.R.Level == "ok") && well.Sum.Tell() is null && well.Said[^1].R.Text.Contains("perto do final"));
         Check("Ao vivo: a curva genérica também não acusa HD bom", Walk(new() { Curve = [220, 204.6, 180.4, 147.4, 105.6], Source = "fabricante" }, x => mineGoal.At(x)).Said.All(x => x.R.Level == "ok"));

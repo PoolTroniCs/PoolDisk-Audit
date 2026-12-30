@@ -8,7 +8,7 @@ host.addEventListener('message', async e => {
   $('verdict').className = tones[v.level];
   $('headline').textContent = v.headline; $('advice').textContent = v.advice; $('lifeText').textContent = v.lifeText ?? '';
   $('score').textContent = v.score ?? '–'; $('lifeBox').hidden = v.lifePercent == null; $('life').textContent = v.lifePercent + '%';
-  $('metrics').append(...metricItems(r)); $('reasons').append(...reasonItems(v.reasons)); $('speed').append(...speedItems(r));
+  $('metrics').append(...metricItems(r)); $('reasons').append(...reasonItems(v.reasons)); $('speed').append(...speedItems(r), ...twoWayItems(r));
   $('heatBox').hidden = !r.thermal; $('heatDone').append(...heatItems(r));
   const map = r.fullRead?.map ?? r.surface?.map ?? '', whole = !!r.fullRead;
   $('mapBox').hidden = !map;

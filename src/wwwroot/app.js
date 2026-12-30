@@ -299,7 +299,7 @@ function drawReport(r, s) {
   $('metrics').hidden = !items.length;
   $('metrics').replaceChildren(...items);
   $('reasons').replaceChildren(...reasonItems(r.verdict.reasons));
-  $('speed').replaceChildren(...speedItems(r));
+  $('speed').replaceChildren(...speedItems(r), ...twoWayItems(r));
   $('heatBox').hidden = !r.thermal; $('heatDone').replaceChildren(...heatItems(r));
   $('notes').replaceChildren(...r.notes.map(n => el('li', n)));
   $('attrs').replaceChildren(...attrRows(r));
@@ -866,7 +866,7 @@ const pages = [
   ['plug', '1. Ligue o disco', ['Pode ser dentro do PC ou por um adaptador USB. Ele aparece sozinho na lista da esquerda.', 'Se o Windows perguntar se você quer formatar, clique em Cancelar. Formatar pode apagar seus arquivos.']],
   ['click', '2. Clique em Analisar', ['Escolha o disco na lista e clique no botão azul Analisar. Costuma levar de segundos a poucos minutos.', 'Analisar só lê. Seus arquivos ficam como estão.']],
   ['lights', '3. Olhe a cor', [['bom', 'Verde:', 'pode usar de boa.'], ['cuidado', 'Amarelo:', 'copie o que é importante pra outro lugar e fique de olho.'], ['ruim', 'Vermelho:', 'salve seus arquivos agora e troque o disco.'], 'Mesmo no verde, tenha sempre uma cópia do que você não pode perder.']],
-  ['listen', 'Enquanto ele trabalha', [['bom', 'Verde:', 'a velocidade está normal pra esse disco.'], ['cuidado', 'Amarelo ou vermelho:', 'está mais lento do que devia. Eu digo se parece o disco ou o PC ocupado.'], 'Se um HD fizer um estalo repetido, tipo "clec, clec", clique em Parar. Pode ser a peça que lê o disco falhando.']],
+  ['listen', 'Enquanto ele trabalha', [['bom', 'Verde:', 'a velocidade está normal pra esse disco.'], ['cuidado', 'Amarelo ou vermelho:', 'está lendo ou gravando mais devagar do que devia. Eu digo se parece o disco ou o PC ocupado.'], 'Se um HD fizer um estalo repetido, tipo "clec, clec", clique em Parar. Pode ser a peça que lê o disco falhando.']],
   ['care', 'Só um cuidado', ['Alguns botões apagam o disco inteiro, como Zerar disco. Antes de apagar, eu sempre mostro o nome do disco e pergunto se você tem certeza.', 'Na dúvida, clique em Não.']],
 ];
 const goals = [
@@ -881,6 +881,7 @@ const goals = [
 ];
 // Novidades de cada versão, em português simples. Toda versão nova entra aqui: os testes conferem.
 const news = [
+  ['0.19.0', ['Comparo a velocidade de ler com a de gravar. Num HD bom elas são quase iguais: se só uma cai, eu digo qual e em que parte do disco.']],
   ['0.18.0', ['Se um HD travar demais, eu aviso que pode ser batida de agulha e peço pra você escutar ele.', 'Dar sobrevida agora isola os trechos que engasgam e aproveita o que está bom dos dois lados.', 'Depois de cada atualização, esta tela conta o que mudou.']],
   ['0.17.0', ['Enquanto o disco trabalha, eu mostro se a velocidade está normal pra ele.', 'Ao continuar um zeramento, o gráfico volta de onde parou.']],
   ['0.16.0', ['O botão "Me ajuda a usar" mostra onde clicar pra cada coisa.']],

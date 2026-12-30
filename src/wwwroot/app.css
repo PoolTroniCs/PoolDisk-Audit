@@ -244,3 +244,4 @@ pre{max-height:210px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;b
 #rhythmTitle{display:block;color:var(--r);font-size:16px}#rhythmText{color:var(--dim);font:14px/1.4 "Segoe UI",sans-serif}
 #knock{display:grid;gap:8px;margin-bottom:14px;padding:12px 14px;border:1px solid var(--bad);border-radius:8px;background:color-mix(in srgb,var(--bad) 12%,transparent)}#knock[hidden]{display:none}
 #knock strong{color:var(--bad);font-size:16px}#knock span{font:14px/1.4 "Segoe UI",sans-serif}#knock div{display:flex;flex-wrap:wrap;gap:8px}
+.twoway{margin-top:14px}.twoway h5{margin:0 0 8px;font-size:14px;color:var(--dim)}.twoway .low i{background:#ffc53d}.twoway .low b{color:#ffc53d}
