@@ -43,6 +43,7 @@ internal sealed class MainForm : Form
     private readonly CopyStore _copies = new(Path.Combine(DataFolder, "copias.json"));
     private readonly ConcurrentDictionary<string, DiskInfo> _imaging = new(); // continua na lista mesmo se cair no meio
     private string? _imageTo;
+    private readonly ReadStore _reads = new(Path.Combine(DataFolder, "Leituras"));
     private readonly ScanStore _scans = new(Path.Combine(DataFolder, "Buscas"));
     private const string PreviewHost = "https://previa.pooldisk/";
     private (string Url, byte[] Pdf)? _preview;
@@ -297,14 +298,21 @@ internal sealed class MainForm : Form
                 });
                 break;
             case "read" when id is not null:
+                var goOnReading = doc.RootElement.TryGetProperty("resume", out var again1) && again1.GetBoolean();
                 await RunAsync(id, async ct =>
                 {
                     if (!_reports.TryGetValue(id, out var report)) throw new AppException("Analise o disco antes do teste completo.");
                     var disk = DiskDetector.Require(id) with { Kind = report.Disk.Kind };
+                    // Só guarda o ponto com o serial do SMART: sem ele, não dá pra ter certeza que é o mesmo disco.
+                    var place = HistoryStore.KeyOf(report); var half = place is null || !goOnReading ? null : _reads.Load(place, disk.Size); var kept = false;
+                    if (half is not null) Send(new Dictionary<string, object?> { ["type"] = "trace", ["id"] = id, ["lendo tudo"] = half.Trace });
+                    Action<HalfRead>? hold = place is null ? null : x => { try { _reads.Save(place, x); kept = true; } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { kept = false; } }; // o teste segue igual
                     var (read, heat) = await WatchedAsync(id, disk, report, "writeProgress", (tick, rest) => ReadTester.RunOnDisk(disk, tick,
-                        (index, state) => Send(new { type = "surface", id, index, total = ReadTester.Cells, state }), ct, rest), true, CruiseWork.Leitura);
+                        (index, state) => Send(new { type = "surface", id, index, total = ReadTester.Cells, state }), ct, rest, half, hold), true, CruiseWork.Leitura);
+                    if (!read.Stopped && place is not null) _reads.Delete(place);
+                    SendResume(id, report);
                     // Parou sem achar nada: não prova nada, então não entra no resultado. Defeito achado sempre entra.
-                    if (read is { Stopped: true, Bad: 0 }) throw new AppException($"Você parou em {100.0 * read.Read / read.Size:0.#}%. Até ali, nenhum setor com defeito.{(read.Pace?.Areas is { Count: > 0 } slowOnes ? $" Trechos lentos: {string.Join("; ", slowOnes.Take(5).Select(a => $"{a.From / 1e9:N0} a {a.To / 1e9:N0} GB ({a.Mbps:N0} MB/s)"))}." : "")} Esse teste não continua de onde parou.");
+                    if (read is { Stopped: true, Bad: 0 }) throw new AppException($"Você parou em {100.0 * read.Read / read.Size:0.#}%. Até ali, nenhum setor com defeito.{(read.Pace?.Areas is { Count: > 0 } slowOnes ? $" Trechos lentos: {string.Join("; ", slowOnes.Take(5).Select(a => $"{a.From / 1e9:N0} a {a.To / 1e9:N0} GB ({a.Mbps:N0} MB/s)"))}." : "")}{(kept ? " Guardei o ponto: dá pra continuar daqui." : place is null ? " Sem o serial do disco, não dá pra continuar depois." : " Parou cedo demais pra guardar o ponto.")}");
                     report.FullRead = read;
                     Judge(report, heat);
                     SaveAndSend(id, report);
@@ -341,7 +349,7 @@ internal sealed class MainForm : Form
                     var disk = DiskDetector.Require(id); _found.TryRemove(id, out Recovery? stale);
                     (report.Revive, var letter) = await Reviver.RunAsync(disk, report.Disk.Kind, report.Smart, Reviver.MapOf(AllOf(report), report.Disk.Size), agreed, pct => Send(new { type = "progress", id, pct, stage = "Regravando os pontos ruins" }), ct);
                     _rescues.DeleteTo(RescueState.TargetOf(disk));
-                    if (HistoryStore.KeyOf(report) is { } key) { _erases.Delete(key); _scans.Delete(key); }
+                    if (HistoryStore.KeyOf(report) is { } key) { _erases.Delete(key); _scans.Delete(key); _reads.Delete(key); }
                     Judge(report, null); SaveAndSend(id, report);
                     await SendDisksAsync();
                     Send(new { type = "prepared", id, letter = string.Join(": e ", letter.ToCharArray()), system = "NTFS" });
@@ -379,7 +387,7 @@ internal sealed class MainForm : Form
                     if (state is not null) Send(new { type = "trace", id, zerando = state.WriteTrace, conferindo = state.ReadTrace });
                     Eraser.Check(disk, confirmed, mode);
                     _found.TryRemove(id, out _); // a lista de arquivos deixa de valer
-                    if (key is not null) _scans.Delete(key);
+                    if (key is not null) { _scans.Delete(key); _reads.Delete(key); } // zerou: o que foi lido antes não vale mais
                     _rescues.DeleteTo(RescueState.TargetOf(disk));
                     Action<EraseState>? save = key is null ? null : s =>
                     {
@@ -464,7 +472,7 @@ internal sealed class MainForm : Form
                     try
                     {
                         // O que estava no destino vai sumir, então os pontos de parada dele não servem mais.
-                        if (HistoryStore.KeyOf(goal) is { } goalKey) { _erases.Delete(goalKey); _rescues.Delete(goalKey); _scans.Delete(goalKey); }
+                        if (HistoryStore.KeyOf(goal) is { } goalKey) { _erases.Delete(goalKey); _reads.Delete(goalKey); _rescues.Delete(goalKey); _scans.Delete(goalKey); }
                         if (state is null) _rescues.DeleteTo(RescueState.TargetOf(target));
                         var canResume = false;
                         Action<RescueState>? save = key is null ? null : s =>
@@ -832,6 +840,8 @@ internal sealed class MainForm : Form
         if (state?.Size != report.Disk.Size) state = null;
         var rescue = HistoryStore.KeyOf(report) is { } bad ? _rescues.Load(bad) : null;
         if (rescue?.Size != report.Disk.Size) rescue = null;
+        var reading = HistoryStore.KeyOf(report) is { } mine ? _reads.Load(mine, report.Disk.Size) : null;
+        Send(new { type = "resumeRead", id, read = reading is null ? null : new { reading.Pct, reading.When } });
         Send(new { type = "resumeRescue", id, rescue = rescue is null ? null : new { Pct = rescue.SavedPct(), rescue.When, rescue.Target, rescue.TargetName } });
         Send(new { type = "resume", id, resume = state is null ? null : new { state.Pct, state.When, state.FullCheck, state.Checking } });
     }

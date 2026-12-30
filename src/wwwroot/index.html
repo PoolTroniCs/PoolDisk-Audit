@@ -253,8 +253,9 @@
   <p id="readDisk"></p>
   <p>Lê o disco do começo ao fim e mostra no mapa onde tem defeito. <b>Não apaga nem grava nada.</b></p>
   <p id="readBad" class="warn">Esse disco está em vermelho. Ler tudo força ele: copie antes o que for importante.</p>
-  <ul class="plain"><li id="readTime"></li><li>Dá pra parar quando quiser, mas ele não continua de onde parou.</li></ul>
-  <div class="actions"><button id="readNo" class="ghost">Cancelar</button><button id="readYes" class="primary">Começar</button></div>
+  <ul class="plain"><li id="readTime"></li><li>Dá pra parar quando quiser e continuar depois, em até 7 dias.</li></ul>
+  <p id="readSaved" hidden></p>
+  <div class="actions"><button id="readNo" class="ghost">Cancelar</button><button id="readAgain" class="ghost" hidden>Começar do zero</button><button id="readYes" class="primary">Começar</button></div>
 </dialog>
 <dialog id="reviveBox" aria-labelledby="reviveTitle">
   <h3 id="reviveTitle">Dar sobrevida</h3>

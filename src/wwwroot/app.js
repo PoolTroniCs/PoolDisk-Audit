@@ -62,6 +62,7 @@ function receive(m) {
       s.pause = m.on ? m : null; if (!m.on) chime('desconhecido');
       updateItem(m.id); if (m.id === current && s.live) { drawLive(s); drawHeat(s); } return;
     case 'resume': s.resume = m.resume; break;
+    case 'resumeRead': s.reading = m.read; break;
     case 'resumeRescue': s.rescue = m.rescue; break;
     case 'result': s.fresh = s.busy !== 'write'; if (s.fresh) chime(m.report.verdict.level); Object.assign(s, { report: m.report, changes: m.changes, rows: m.rows, message: m.warning ?? '', good: false, busy: null });
       if (viewing) post({ cmd: 'history' }); break;
@@ -267,6 +268,7 @@ function drawView() {
   $('certificate').disabled = $('pdf').disabled || !s.rows.some(h => h.certificate); $('certificate').title = $('certificate').disabled ? 'Sai depois de um zeramento completo que passou na conferência' : 'PDF com a prova do último zeramento completo';
   $('capacity').disabled = $('write').disabled || d.isSystem;
   $('capacity').title = d.isSystem ? 'Não faço esse teste no disco do Windows' : $('write').disabled ? $('write').title : 'Confere se o disco guarda mesmo o tamanho que promete';
+  $('read').textContent = s.reading && !s.busy ? `Continuar teste (${pctText(s.reading)})` : 'Teste completo';
   $('erase').textContent = s.resume && !s.busy ? `Continuar zerando (${pctText(s.resume)})` : 'Zerar disco';
   $('erase').disabled = !!s.busy || !r || d.isSystem || !admin || [...state.values()].some(x => x.busy === 'erase' || x.busy === 'rescue');
   $('erase').title = d.isSystem ? 'O disco do Windows nunca pode ser apagado' : !admin ? 'Abra o app como administrador' : 'Apaga dados e partições do disco inteiro';
@@ -504,7 +506,9 @@ const about = id => { const d = disks.find(x => x.id === id), r = of(id).report;
 function begin(id, busy, stage) { Object.assign(of(id), { busy, trace: null, aim: null, heard: 0, heat: null, pause: null, pct: 0, live: null, stage, message: '', failed: false, good: false }); updateItem(id); drawView(); }
 $('read').onclick = () => {
   asking = current; const d = disks.find(x => x.id === asking), r = of(asking).report, real = r.speed.map(p => p.mbps).filter(x => r.disk.kind !== 'hdd' || x <= 300);
-  const h = d.size / 1e6 / (real.length ? real.reduce((a, b) => a + b) / real.length : r.disk.kind === 'hdd' ? 130 : 400) / 3600;
+  const h = d.size / 1e6 / (real.length ? real.reduce((a, b) => a + b) / real.length : r.disk.kind === 'hdd' ? 130 : 400) / 3600 * (of(asking).reading ? 1 - of(asking).reading.pct / 100 : 1), p = of(asking).reading;
+  $('readSaved').hidden = $('readAgain').hidden = !p; $('readYes').textContent = p ? 'Continuar' : 'Começar';
+  if (p) $('readSaved').textContent = `Parou em ${pctText(p)}, em ${date(p.when)}. O mapa e o gráfico voltam junto.`;
   $('readDisk').textContent = about(asking); $('readBad').hidden = r.verdict.level !== 'ruim';
   $('readTime').textContent = 'Estimativa: ' + (h < 1 ? `uns ${Math.max(1, Math.round(h * 60))} minutos` : `umas ${nf(h, 1)} horas`) + '. Pode variar bastante.';
   $('readBox').showModal();
@@ -696,7 +700,9 @@ $('watchNow').onclick = () => { $('watchNow').disabled = true; $('watchNow').tex
 $('watchNo').onclick = () => $('watchBox').close();
 $('recoverYes').onclick = () => { $('recoverBox').close(); if (of(asking).busy) return; begin(asking, 'recover', 'Salvando os arquivos'); post({ cmd: 'recoverSave', id: asking, chosen: [...chosen], deleted: $('recoverDeleted').checked }); };
 $('readNo').onclick = () => $('readBox').close();
-$('readYes').onclick = () => { $('readBox').close(); of(asking).cells = []; begin(asking, 'read', 'Preparando a leitura'); post({ cmd: 'read', id: asking }); };
+const startRead = resume => { $('readBox').close(); of(asking).cells = []; begin(asking, 'read', 'Preparando a leitura'); post({ cmd: 'read', id: asking, resume }); };
+$('readYes').onclick = () => startRead(!!of(asking).reading);
+$('readAgain').onclick = () => startRead(false);
 $('prepare').onclick = () => {
   asking = current; const d = disks.find(x => x.id === asking);
   $('prepareDisk').textContent = about(asking); $('prepareResume').hidden = !of(asking).resume;
@@ -881,6 +887,7 @@ const goals = [
 ];
 // Novidades de cada versão, em português simples. Toda versão nova entra aqui: os testes conferem.
 const news = [
+  ['0.21.0', ['O Teste completo agora continua de onde parou, com o mapa e o gráfico. Vale também se o disco cair ou faltar luz.']],
   ['0.20.0', ['Agora eu mapeio os trechos lentos do disco inteiro. Volto em cada um pra confirmar, e o Dar sobrevida consegue isolar.']],
   ['0.19.0', ['Comparo a velocidade de ler com a de gravar. Num HD bom elas são quase iguais: se só uma cai, eu digo qual e em que parte do disco.']],
   ['0.18.0', ['Se um HD travar demais, eu aviso que pode ser batida de agulha e peço pra você escutar ele.', 'Dar sobrevida agora isola os trechos que engasgam e aproveita o que está bom dos dois lados.', 'Depois de cada atualização, esta tela conta o que mudou.']],

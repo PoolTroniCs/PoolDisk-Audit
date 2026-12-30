@@ -27,6 +27,7 @@ By **PoolTroniCs**
 - **Nota de velocidade:** de 0 a 100, comparando com discos do mesmo tipo e com o próprio disco no passado. Se o PC estava ocupado ou o limite pode ser o USB, não desconta.
 - **Disco lento ou PC congestionado:** nos testes longos, volta em cada engasgo. Se repetir no mesmo lugar é o disco; se não, foi passageiro.
 - **Leitura contra gravação:** em HD as duas são quase iguais. Se só uma cai, o app diz qual e em que parte do disco.
+- **Continuar o Teste completo:** guarda o ponto quando para, quando o disco cai ou quando falta luz.
 - **Mapa de trechos lentos:** compara cada parte do disco com as vizinhas, volta nela pra confirmar e deixa a sobrevida isolar.
 - **Possível batida de agulha:** em HD, junta os sinais mecânicos do SMART e as travadas longas, avisa na hora e pede pra pessoa escutar o disco.
 - **Dar sobrevida:** regrava os pontos ruins, isola os trechos com engasgos e cria as partições longe deles, pra usar um disco com defeito só com coisa sem importância. Não conserta peça gasta.

@@ -297,6 +297,35 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
         var mapDisk = Eraser.Run(new MemoryDisk(200 << 20, -1, false), false, _ => { }, default, pace: new Pace());
         Check("Mapa: zeramento segue normal com o mapa ligado", mapDisk is { Passed: true, Pace: not null });
 
+        // Continuar o Teste completo: para em vários pontos e tem que dar igual ao teste direto
+        const long rs = 4L << 30; long[] sickAt = [300L << 20, 1500L << 20, 3900L << 20];
+        (ReadResult R, string Cells, long Reads) Sweep(HalfRead? from, long stopAt, Action<HalfRead>? keep, int fall = 0)
+        {
+            var stop = new CancellationTokenSource(); var seen = new SortedDictionary<int, string>(); long count = 0; var p = new Pace { Spots = from?.Spots ?? [] };
+            var r = ReadTester.Run(rs, DiskKind.Hdd, (at, n) =>
+            {
+                count++; if (at >= stopAt) { if (fall != 0) return (fall, 1); stop.Cancel(); }
+                return (sickAt.Any(b => b >= at && b < at + n) ? 23 : 0, at is > 2000L << 20 and < 2200L << 20 ? 400 : 25);
+            }, _ => { }, (i, c) => seen[i] = c, stop.Token, null, p, from, keep);
+            return (r, string.Join(",", seen.Select(x => x.Key + x.Value)), count);
+        }
+        var straight = Sweep(null, long.MaxValue, null);
+        var sameEverywhere = true; var diff = ""; var saves = 0;
+        foreach (var mb in new long[] { 100, 299, 304, 1000, 1501, 2100, 3000, 4090 })
+        {
+            HalfRead? kept1 = null; Sweep(null, mb << 20, x => { kept1 = System.Text.Json.JsonSerializer.Deserialize<HalfRead>(System.Text.Json.JsonSerializer.Serialize(x, AppJson.Options), AppJson.Options); saves++; });
+            var at1 = kept1?.Done ?? long.MaxValue; var rest1 = Sweep(kept1, long.MaxValue, null);
+            if (rest1.Cells != straight.Cells) diff += $" mapa em {mb}"; if (rest1.R.Slow != straight.R.Slow) diff += $" lentos em {mb}: {rest1.R.Slow}/{straight.R.Slow}"; if (rest1.R.Pace!.Areas.Count != straight.R.Pace!.Areas.Count) diff += $" trechos em {mb}";
+            sameEverywhere &= at1 < (mb << 20) + RawIo.Size && rest1.R.Bad == 3 && rest1.R.BadAt.SequenceEqual(straight.R.BadAt) && rest1.R.Read == rs && rest1.R.Map == straight.R.Map && rest1.Cells == straight.Cells
+                && rest1.Reads < straight.Reads - at1 / RawIo.Size + 20 && rest1.R.Slow == straight.R.Slow && rest1.R.Pace!.Areas.Count == straight.R.Pace!.Areas.Count;
+        }
+        Check("Continuar leitura: parar em 8 pontos dá o mesmo mapa e os mesmos defeitos" + diff, straight.R is { Bad: 3 } && sameEverywhere && saves == 8);
+        HalfRead? fell = null; var threw = false; try { Sweep(null, 2500L << 20, x => fell = x, 1167); } catch (AppException) { threw = true; }
+        Check("Continuar leitura: se o disco cair, guarda o ponto", threw && fell is { Done: > 2_400_000_000 } && Sweep(fell, long.MaxValue, null).R is { Bad: 3, Read: rs });
+        var halfDir = Path.Combine(Path.GetTempPath(), "pda-" + Guid.NewGuid().ToString("N")); var halves = new ReadStore(halfDir); halves.Save("HD|1", fell!); var backHalf = halves.Load("HD|1", rs); var wrongSize = halves.Load("HD|1", rs * 2); halves.Delete("HD|1");
+        Check("Continuar leitura: o ponto salvo no PC volta igual e some quando termina", backHalf?.Done == fell!.Done && backHalf.Map == fell.Map && wrongSize is null && halves.Load("HD|1", rs) is null); Directory.Delete(halfDir);
+        Check("Continuar leitura: não aceita outro tamanho nem ponto velho", fell!.Fits(rs) && !fell.Fits(rs * 2) && !new HalfRead { Size = rs, Done = 9, Map = fell.Map, Trace = fell.Trace, Speeds = fell.Speeds, Started = DateTime.Now.AddDays(-8) }.Fits(rs));
+
         // Batida de agulha
         SmartData Mech(string model, long seek, long spin = 0, long timeout = 24) => new() { Model = model, Passed = true, Kind = DiskKind.Hdd, Attributes = [new(7, "Seek_Error_Rate", 89, 60, 45, seek.ToString(), false), new(10, "Spin_Retry_Count", 100, 100, 97, spin.ToString(), false), new(188, "Command_Timeout", 100, 100, 0, timeout.ToString(), false)] };
         Report Hd(SmartData s, int day = 5, int hangs = 0, bool? heard = null) { var r = Rep("0", day); r.Disk = r.Disk with { Kind = DiskKind.Hdd }; r.Smart = s; r.Heard = heard; if (hangs > 0) r.Erase = new() { Pace = new() { Hangs = hangs } }; return r; }
