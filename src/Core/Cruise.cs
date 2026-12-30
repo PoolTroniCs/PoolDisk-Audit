@@ -29,7 +29,7 @@ public sealed class SpeedGoal
     /// </summary>
     public static SpeedGoal? For(DiskKind kind, string bus, SmartData? smart, string? model, long size, IEnumerable<Report> own, IEnumerable<Report> twins)
     {
-        if (kind == DiskKind.Desconhecido) return null;
+        if (kind is DiskKind.Desconhecido or DiskKind.Flash) return null;
         bool Fits(Report r) => r.Disk.Kind == kind && r.Disk.Bus == bus && r.Smart?.LinkSpeed == smart?.LinkSpeed && r.SpeedScore is not { Busy: true };
         var mine = Learn(kind, own.Where(Fits), "disco", .92);
         var other = Learn(kind, twins.Where(Fits), "modelo", .8);

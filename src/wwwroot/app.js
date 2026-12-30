@@ -15,7 +15,7 @@ function receive(m) {
     for (const id of state.keys()) if (!disks.some(d => d.id === id)) state.delete(id);
     if (!disks.some(d => d.id === current)) current = disks[0]?.id ?? null;
     if (target && !disks.some(d => d.id === target)) { target = null; closeErase(); }
-    if (asking && !disks.some(d => d.id === asking)) { asking = null; for (const x of ['readBox', 'auditBox', 'swapBox', 'reviveBox', 'prepareBox', 'quickBox', 'stableBox', 'selfBox', 'imageBox', 'rescueBox', 'photoBox', 'recoverBox', 'leftBox', 'sureBox']) if ($(x).open) $(x).close(); } // tiraram o disco com a janela aberta
+    if (asking && !disks.some(d => d.id === asking)) { asking = null; for (const x of ['readBox', 'auditBox', 'swapBox', 'reviveBox', 'prepareBox', 'quickBox', 'stableBox', 'selfBox', 'imageBox', 'rescueBox', 'photoBox', 'recoverBox', 'leftBox', 'flashBox', 'sureBox']) if ($(x).open) $(x).close(); } // tiraram o disco com a janela aberta
     if (goal && !disks.some(d => d.id === goal)) { goal = null; for (const x of ['sureBox', 'rescueBox']) if ($(x).open) $(x).close(); }
     drawList(); drawView(); return;
   }
@@ -87,7 +87,8 @@ function receive(m) {
     case 'reviveSetup': if (m.id === current && !s.busy) openRevive(m); return;
     case 'imageFolder': if (m.path) imageTo = m.path; $('imageError').textContent = m.error ?? ''; $('imageError').hidden = !m.error; readyToImage(); return;
     case 'imageDone': s.busy = null; s.failed = false; s.good = m.good; s.message = m.message; chime(m.good ? 'bom' : 'cuidado'); break;
-    case 'prepared': s.busy = null; s.resume = null; s.good = true; s.failed = false; s.message = `Disco pronto pra usar: letra ${m.letter}:, em ${m.system}.`; chime('bom'); break;
+    case 'ejected': s.busy = null; $('ejected').textContent = `Pode tirar: ${m.name}.`; $('ejected').hidden = false; chime('bom'); break;
+    case 'prepared': s.busy = null; s.resume = null; s.good = true; s.failed = false; s.message = m.letter ? `Pronto pra usar: letra ${m.letter}:, em ${m.system}.${m.use ? ` Usei só os ${size(m.use)} que ele guarda mesmo.` : ''}` : `Formatado em ${m.system}, mas o Windows ainda não deu uma letra. Tire e ligue de novo.`; chime('bom'); break;
     case 'canceled': s.busy = null; s.failed = s.good = false; s.message = 'Você parou o teste.'; break;
     case 'error': s.busy = null; s.good = false; s.message = m.message; s.failed = !!m.unexpected; break;
   }
@@ -110,16 +111,17 @@ const kindArt = {
   hdd: '<rect x="3" y="2" width="18" height="20" rx="2"/><circle cx="12" cy="10" r="5.5"/><circle cx="12" cy="10" r="1"/><path d="M17 19l-4-6"/>',
   ssd: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h4v4H7zM13 8h4v4h-4zM7 16h10"/>',
   nvme: '<rect x="1" y="8" width="22" height="8" rx="1"/><path d="M5 11h4v2H5zM12 11h4v2h-4zM20 8v8"/>',
+  flash: '<rect x="7" y="8" width="10" height="14" rx="2"/><path d="M9 8V2h6v6M11 4.500v1M13 4.500v1"/>',
   desconhecido: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.7.400-1 .8-1 1.700M12 17v.01"/>'
 };
 function kindOf(d) {
   const r = of(d.id).report, kind = r?.disk.kind ?? d.kind;
-  return { kind, sure: kind !== 'desconhecido' && (d.bus !== 'USB' || (r?.smart && r.smart.kind !== 'desconhecido')) };
+  return { kind, sure: kind !== 'desconhecido' && (kind === 'flash' || d.bus !== 'USB' || (r?.smart && r.smart.kind !== 'desconhecido')) };
 }
 function kindBadge(d) {
   const { kind, sure } = kindOf(d), e = el('span', null, `kind ${kind}${sure ? '' : ' unsure'}`);
   e.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${kindArt[kind]}</svg>`; // desenho fixo, nada vem do disco
-  e.append(el('span', { hdd: 'HDD', ssd: 'SSD', nvme: 'NVMe', desconhecido: '' }[kind] + (sure ? '' : '?')));
+  e.append(el('span', { hdd: 'HDD', ssd: 'SSD', nvme: 'NVMe', flash: 'PEN', desconhecido: '' }[kind] + (sure ? '' : '?')));
   if (!sure) e.title = 'Tipo ainda não confirmado: o adaptador USB pode informar errado. Analise o disco pra confirmar.';
   return e;
 }
@@ -246,7 +248,7 @@ function drawView() {
   const s = of(d.id), r = s.report, v = r?.verdict;
   $('kind').replaceChildren(kindBadge(d));
   $('name').textContent = s.nick || (r?.smart?.model ?? d.model);
-  $('nick').textContent = s.nick ? 'Trocar apelido' : 'Dar apelido'; $('nick').disabled = !s.nick && !r?.smart?.serial;
+  $('nick').textContent = s.nick ? 'Trocar apelido' : 'Dar apelido'; $('nick').disabled = !s.nick && !serialOf(r);
   $('nick').title = !$('nick').disabled ? '' : r ? 'Não consegui ler o serial desse disco, então não dá pra lembrar o apelido' : 'Analise o disco primeiro, pra eu ler o serial dele';
   $('meta').textContent = [s.nick && (r?.smart?.model ?? d.model), size(d.size), d.bus, 'serial ' + (r?.smart?.serial ?? (d.serial || 'não informado'))].filter(Boolean).join(' · ');
   $('go').textContent = s.busy ? 'Parar' : r ? 'Analisar de novo' : 'Analisar';
@@ -286,6 +288,11 @@ function drawView() {
   $('erase').title = d.isSystem ? 'O disco do Windows nunca pode ser apagado' : !admin ? 'Abra o app como administrador' : 'Apaga dados e partições do disco inteiro';
   $('wrong').disabled = $('label').disabled = $('pdf').disabled; $('laudo').disabled = $('pdf').disabled || !r?.audit; $('laudo').title = r?.audit ? 'PDF com o resultado da Auditoria Full' : 'Sai depois da Auditoria Full';
   $('audit').hidden = copy || !!s.busy; $('audit').disabled = !admin; $('audit').title = !admin ? 'Abra o app como administrador' : 'O teste mais confiável em até 1 hora, com laudo';
+  const pen = isPen(d, r);
+  $('flash').disabled = $('fixFlash').disabled = !!s.busy || !admin || d.isSystem; $('flash').title = !admin ? 'Abra o app como administrador' : 'Vê se é falso, se grava bem e qual a velocidade. Apaga tudo e já deixa formatado';
+  $('fixFlash').title = !admin ? $('flash').title : 'Pra pendrive que o Windows não abre ou não formata. Apaga tudo'; $('eject').disabled = !!s.busy || !d.flash; $('eject').title = d.flash ? 'Fecha tudo antes, pra não estragar arquivo' : 'Só pra pendrive e cartão';
+  for (const x of ['self', 'revive', 'prepare']) $(x).parentNode.hidden = pen;
+  if (pen) { $('audit').hidden = true; if (d.flash && r && !d.isSystem && d.letters.length) { $('capacity').disabled = !!s.busy; $('capacity').title = 'Enche o espaço livre e confere, sem apagar o que tem. Precisa estar quase vazio'; } }
   drawTabs(d, s, copy);
   $('messageText').textContent = s.message; $('message').classList.toggle('good', !!s.good); $('report1').hidden = !s.failed; $('message').hidden = !s.message;
 
@@ -314,8 +321,10 @@ function drawView() {
 
 /* Uma parte por vez: resultado, testes, arquivos, apagar e histórico. Trabalhando, só o andamento aparece. */
 let tab = 'result';
+// Pendrive, cartão ou um USB que esconde a saúde
+const isPen = (d, r) => d.flash || (['USB', 'SD'].includes(d.bus) && !!r && !r.smart);
 function drawTabs(d, s, copy) {
-  const off = copy || !!s.busy, now = off ? 'result' : tab;
+  const off = copy || !!s.busy, pen = isPen(d, s.report); $('penTab').hidden = !pen; const now = off || (tab === 'flash' && !pen) ? 'result' : tab;
   $('tabs').hidden = off; $('stage').hidden = now !== 'result';
   for (const b of $('tabs').children) { const on = b.dataset.tab === now; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; }
   for (const x of document.querySelectorAll('[data-panel]')) x.hidden = off || x.dataset.panel !== now || (now === 'result' && !s.report);
@@ -323,7 +332,7 @@ function drawTabs(d, s, copy) {
   $('smartBox').hidden = !s.report?.smart; $('pastNone').hidden = !!s.report; if (!s.report) $('historyBox').hidden = true;
 }
 for (const b of $('tabs').children) b.onclick = () => { tab = b.dataset.tab; drawView(); document.querySelector('main').scrollTop = 0; };
-$('tabs').onkeydown = e => { const list = [...$('tabs').children], step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!step) return; const b = list.at((list.findIndex(x => x.dataset.tab === tab) + step) % list.length); b.click(); b.focus(); };
+$('tabs').onkeydown = e => { const list = [...$('tabs').children].filter(x => !x.hidden), step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!step) return; const b = list.at((list.findIndex(x => x.dataset.tab === tab) + step) % list.length); b.click(); b.focus(); };
 
 const outcomes = { aprovado: 'good', ressalvas: 'care', reprovado: 'bad', inconclusivo: 'unknown' };
 function drawAudit(r) {
@@ -500,7 +509,7 @@ function chip(s, t, now, tone) {
   g.globalAlpha = 1; s.busy ? percent(s, tone) : pulse(t, tone, 70);
 }
 function percent(s, tone) { // no meio do desenho: o que está rodando e quanto já foi
-  const name = s.pause ? 'PAUSADO' : s.live ? { Zerando: 'ZERANDO', Conferindo: 'CONFERINDO', Gravando: 'GRAVANDO', 'Lendo tudo': 'LENDO', Estabilidade: 'ESTABILIDADE', 'Lendo e gravando': 'TESTANDO', 'Lendo pontos': 'TESTANDO', 'Varrendo o disco': 'VARRENDO', Copiando: 'RESGATANDO', 'Buscando arquivos': 'BUSCANDO', 'Procurando restos': 'PROCURANDO', Salvando: 'SALVANDO', 'Voltando nos pulados': 'VOLTANDO', 'Insistindo nos difíceis': 'INSISTINDO', 'Copiando os arquivos': 'COPIANDO', 'Copiando o resto': 'COPIANDO' }[s.live.stage] ?? 'GRAVAÇÃO' : { write: 'GRAVAÇÃO', audit: 'AUDITORIA', read: 'PREPARANDO', stable: 'PREPARANDO', quick: 'PREPARANDO', rescue: 'PREPARANDO', recover: 'PROCURANDO', target: 'RECEBENDO', self: 'AUTOTESTE', image: 'COPIANDO', prepare: 'FORMATANDO', revive: 'REGRAVANDO', capacity: 'PREPARANDO', erase: s.pct ? 'ANALISANDO' : 'PREPARANDO' }[s.busy] ?? 'ANALISANDO';
+  const name = s.pause ? 'PAUSADO' : s.live ? { Zerando: 'ZERANDO', Conferindo: 'CONFERINDO', Gravando: 'GRAVANDO', 'Lendo tudo': 'LENDO', Estabilidade: 'ESTABILIDADE', 'Lendo e gravando': 'TESTANDO', 'Lendo pontos': 'TESTANDO', 'Varrendo o disco': 'VARRENDO', Copiando: 'RESGATANDO', 'Buscando arquivos': 'BUSCANDO', 'Procurando restos': 'PROCURANDO', Salvando: 'SALVANDO', 'Procurando capacidade falsa': 'PROCURANDO', 'Medindo a velocidade': 'MEDINDO', 'Voltando nos pulados': 'VOLTANDO', 'Insistindo nos difíceis': 'INSISTINDO', 'Copiando os arquivos': 'COPIANDO', 'Copiando o resto': 'COPIANDO' }[s.live.stage] ?? 'GRAVAÇÃO' : { write: 'GRAVAÇÃO', audit: 'AUDITORIA', read: 'PREPARANDO', stable: 'PREPARANDO', quick: 'PREPARANDO', rescue: 'PREPARANDO', recover: 'PROCURANDO', target: 'RECEBENDO', self: 'AUTOTESTE', image: 'COPIANDO', prepare: 'FORMATANDO', revive: 'REGRAVANDO', capacity: 'PREPARANDO', erase: s.pct ? 'ANALISANDO' : 'PREPARANDO' }[s.busy] ?? 'ANALISANDO';
   g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = tone; g.shadowBlur = 18; g.fillStyle = '#ffffff';
   g.font = '700 82px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(Math.floor(s.pct) + '%', 0, 24);
   g.shadowBlur = 0; g.fillStyle = tone; g.font = '600 25px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(name, 0, 62);
@@ -529,7 +538,7 @@ function analyses(m, want) { // os discos ligados e a última análise de cada d
   const seen = new Set();
   for (const d of disks) {
     const r = of(d.id).report; if (!r) continue;
-    const model = r.smart?.model ?? d.model, serial = r.smart?.serial;
+    const model = r.smart?.model ?? d.model, serial = serialOf(r);
     if (serial) seen.add(model + '|' + serial);
     if (want?.key && past.some(p => p.key === want.key && p.model === model && p.serial === serial)) continue; // pediu uma análise antiga desse disco
     add({ id: d.id }, of(d.id).nick || model, `${size(d.size)} · ${serial ?? 'sem serial'} · conectado`, r.verdict.level, want?.id === d.id);
@@ -623,7 +632,7 @@ let goal = null;
 const hardId = id => id.slice(id.indexOf('|') + 1); // sem o número do Windows, que muda
 $('rescue').onclick = () => {
   asking = current; goal = null; const from = disks.find(d => d.id === asking), p = of(asking).rescue;
-  $('rescueDisk').textContent = about(asking); $('rescueNoResume').hidden = !!of(asking).report.smart?.serial;
+  $('rescueDisk').textContent = about(asking); $('rescueNoResume').hidden = !!serialOf(of(asking).report);
   const others = disks.filter(d => d.id !== asking && !isCopy(d));
   $('rescueList').replaceChildren(...(others.length ? others.map(d => {
     const s = of(d.id), r = s.report, back = p && hardId(d.id) === p.target;
@@ -794,6 +803,26 @@ $('prepareYes').onclick = () => {
   $('prepareBox').close(); begin(asking, 'prepare', 'Preparando o disco');
   post({ cmd: 'prepare', id: asking, system: document.querySelector('[name=prepareSystem]:checked').value, mbr: $('prepareMbr').checked, name: $('prepareName').value });
 };
+// Pendrive: a mesma janela serve pra testar e pra consertar
+let fixing = false;
+function openFlash(fix) {
+  asking = current; fixing = fix; const d = disks.find(x => x.id === asking), f = of(asking).report?.flash, small = d.size <= 32 * 2 ** 30;
+  $('flashTitle').textContent = fix ? 'Consertar e formatar' : 'Testar pendrive'; $('flashYes').textContent = fix ? 'Formatar' : 'Testar'; $('flashModes').hidden = fix;
+  $('flashDisk').textContent = about(asking); $('flashFake').hidden = !(fix && f?.fake); if (f?.fake) $('flashFake').textContent = f.real ? `Ele é falso: vou usar só o começo, uns ${size(f.real * .95)}. Depois, confirme com "É falso?".` : 'Ele é falso e quase não guarda nada.';
+  document.querySelector(`[name=flashSystem][value=${small ? 'FAT32' : 'exFAT'}]`).checked = true; document.querySelector('[name=flashMode][value=quick]').checked = true;
+  $('flashName').value = (of(asking).nick || '').slice(0, 11); $('flashBox').showModal();
+}
+$('flash').onclick = () => openFlash(false); $('fixFlash').onclick = () => openFlash(true);
+$('flashNo').onclick = () => $('flashBox').close();
+$('flashYes').onclick = () => {
+  const id = asking, what = { id, confirmed: true, system: document.querySelector('[name=flashSystem]:checked').value, name: $('flashName').value, full: document.querySelector('[name=flashMode]:checked').value === 'full' };
+  askSure(id, 'Tudo que está nele será apagado e não volta.' + (fixing ? '' : ' No final, ele fica formatado e vazio.'), () => {
+    for (const x of ['sureBox', 'flashBox']) if ($(x).open) $(x).close();
+    if (!disks.some(d => d.id === id) || of(id).busy) return;
+    of(id).cells = []; of(id).total = 800; begin(id, fixing ? 'prepare' : 'flash', fixing ? 'Destravando' : 'Preparando o pendrive'); post({ cmd: fixing ? 'fixFlash' : 'flash', ...what });
+  });
+};
+$('eject').onclick = () => { begin(current, 'prepare', 'Soltando'); post({ cmd: 'eject', id: current }); };
 // Sobrevida: o mapa dos pontos ruins vem do último zeramento com conferência completa
 let reviveErase = false, reviveRead = false;
 $('revive').onclick = () => post({ cmd: 'reviveSetup', id: current });
@@ -835,7 +864,7 @@ $('erase').onclick = () => {
   const rows = [['Tipo', kindBadge(d)], ...(of(target).nick ? [['Apelido', of(target).nick]] : []), ['Modelo', r.smart?.model ?? d.model], ['Serial', r.smart?.serial ?? (d.serial || 'não informado')], ['Tamanho', size(d.size)], ['Letras', d.letters.map(l => l + ':').join(' ') || 'nenhuma']];
   $('eraseDisk').replaceChildren(...rows.map(([k, x]) => { const e = el('div'), v = el('dd'); v.append(x); e.append(el('dt', k), v); return e; }));
   const p = of(target).resume;
-  $('modeResume').hidden = !p; $('eraseNoResume').hidden = !!r.smart?.serial;
+  $('modeResume').hidden = !p; $('eraseNoResume').hidden = !!serialOf(r);
   if (p) { $('resumeTitle').textContent = `Continuar de onde parou: ${pctText(p)}`; $('resumeText').textContent = `Parou em ${date(p.when)}, ${p.checking ? 'na conferência' : 'na gravação'}. Antes de seguir, o app confere se o disco não foi usado.`; }
   document.querySelector(`[name=eraseMode][value=${p ? 'continuar' : 'completo'}]`).checked = true;
   $('eraseFull').checked = !!p?.fullCheck; eraseTime();
@@ -862,11 +891,11 @@ let onSure = null;
 function askSure(victim, text, go) {
   onSure = go;
   const d = disks.find(x => x.id === victim), r = of(victim).report, { kind, sure } = kindOf(d);
-  const name = sure ? { hdd: 'HDD', ssd: 'SSD', nvme: 'NVMe' }[kind] ?? 'disco' : 'disco';
+  const name = sure ? { hdd: 'HDD', ssd: 'SSD', nvme: 'NVMe', flash: d.bus === 'SD' ? 'cartão' : 'pendrive' }[kind] ?? 'disco' : 'disco';
   $('sureTitle').textContent = `Tem certeza que quer apagar este ${name}?`;
   $('sureKind').replaceChildren(kindBadge(d));
-  $('sureName').textContent = (of(victim).nick ? of(victim).nick + ' · ' : '') + (r.smart?.model ?? d.model);
-  $('sureInfo').textContent = [size(d.size), 'serial ' + (r.smart?.serial ?? (d.serial || 'não informado')), d.letters.length ? 'letra ' + d.letters.map(l => l + ':').join(' ') : 'sem letra'].join(' · ');
+  $('sureName').textContent = (of(victim).nick ? of(victim).nick + ' · ' : '') + (r?.smart?.model ?? d.model);
+  $('sureInfo').textContent = [size(d.size), 'serial ' + (r?.smart?.serial ?? (d.serial || 'não informado')), d.letters.length ? 'letra ' + d.letters.map(l => l + ':').join(' ') : 'sem letra'].join(' · ');
   $('sureText').textContent = text;
   const yes = $('sureYes'); let left = 2;
   yes.disabled = true; clearInterval(unlock);
@@ -952,6 +981,7 @@ const pages = [
   ['lights', '3. Olhe a cor', [['bom', 'Verde:', 'pode usar de boa.'], ['cuidado', 'Amarelo:', 'copie o que é importante pra outro lugar e fique de olho.'], ['ruim', 'Vermelho:', 'salve seus arquivos agora e troque o disco.'], 'Mesmo no verde, tenha sempre uma cópia do que você não pode perder.']],
   ['click', 'Onde fica cada coisa', ['Em cima ficam as abas. Testes procura defeito. Salvar arquivos tira o que é seu de um disco com problema. Apagar e preparar deixa o disco pronto pra outro uso.', 'Quer o máximo de certeza? Use a Auditoria Full: leva até 1 hora e gera um laudo.']],
   ['listen', 'Enquanto ele trabalha', [['bom', 'Verde:', 'a velocidade está normal pra esse disco.'], ['cuidado', 'Amarelo ou vermelho:', 'está lendo ou gravando mais devagar do que devia. Eu digo se parece o disco ou o PC ocupado.'], 'Se um HD fizer um estalo repetido, tipo "clec, clec", clique em Parar. Pode ser a peça que lê o disco falhando.']],
+  ['plug', 'Pendrive e cartão', ['Eles ganham uma aba só deles. Testar pendrive mostra se o tamanho é verdadeiro e se a memória está boa, mas apaga tudo: copie seus arquivos antes.', 'Ele não abre ou não formata? Use Consertar e formatar. Se ele se travou sozinho, eu aviso que não tem conserto.']],
   ['care', 'Só um cuidado', ['Alguns botões apagam o disco inteiro, como Zerar disco. Antes de apagar, eu sempre mostro o nome do disco e pergunto se você tem certeza.', 'Na dúvida, clique em Não.']],
 ];
 const goals = [
@@ -961,6 +991,7 @@ const goals = [
   ['erase', 'Apagar tudo pra vender ou doar', 'Não tem volta: os arquivos somem.', true],
   ['prepare', 'Deixar um disco vazio pronto pra usar', 'Pra ele aparecer no Explorador do Windows.'],
   ['capacity', 'Descobrir se o disco é falso', 'Pra disco que diz ter mais espaço do que tem.'],
+  ['flash', 'Testar ou consertar um pendrive', 'Vejo se é falso e se grava bem. Apaga tudo.', true],
   ['revive', 'Usar mais um pouco um disco com defeito', 'Só pra coisa que você pode perder. Apaga tudo.', true],
   ['audit', 'Ter o máximo de certeza e um laudo', 'Em até 1 hora, junto vários testes num só.'],
   ['quick', 'Saber logo se o disco presta', 'Em 5 ou 10 minutos, testo pontos espalhados.'],
@@ -968,6 +999,7 @@ const goals = [
 ];
 // Novidades de cada versão, em português simples. Toda versão nova entra aqui: os testes conferem.
 const news = [
+  ['0.24.0', ['Aba Pendrive: descobre se ele é falso, mede quanto lê e grava, e acha memória com defeito.', 'Consertar e formatar: refaz pendrive que o Windows não formata mais, em FAT32, exFAT ou NTFS.', 'Remover com segurança, e pendrive e cartão de memória agora aparecem com o nome certo.']],
   ['0.23.1', ['O laudo não conta mais como lida a parte vazia que o HD responde sem ler o prato, e diz de quando é a prova dela.']],
   ['0.23.0', ['Auditoria Full: em até 1 hora, junta vários testes num só e gera um laudo em PDF. A etiqueta sai com o resultado.', 'Tela organizada em abas: Resultado, Testes, Salvar arquivos, Apagar e preparar, Histórico e SMART.', 'A nota de cada disco aparece na lista da esquerda.', 'Disco ou cabo? Quando um disco trava, eu mostro o que aponta pra cada lado e só confirmo depois da troca.']],
   ['0.22.1', ['A nota de velocidade agora conta a gravação e as travadas, e não só a leitura.', 'Se o Diagnóstico rápido terminar antes, eu explico o motivo.']],
@@ -1017,6 +1049,7 @@ function nextStep(d) {
   if (d.isSystem && ['image', 'erase', 'prepare', 'capacity', 'revive'].includes(wanted)) return ['Esse é o disco do Windows.', 'Não faço isso nele. Clique em outro disco na lista.'];
   if (wanted === 'image') return ['Não analise esse disco.', 'Vá direto em Resgate pra arquivo: cada leitura pode ser uma das últimas.' + other, 'image'];
   if (wanted === 'audit') return $('audit').disabled ? ['Agora não dá.', $('audit').title] : ['Clique em Auditoria Full.', 'Não precisa analisar antes. Seus arquivos não são tocados.' + other, 'audit'];
+  if (wanted === 'flash') return !isPen(d, r) ? ['Escolha o pendrive na lista.', 'Se ele não aparece, ligue direto no PC. Pra HD e SSD, os testes são outros.'] : $('flash').disabled ? ['Agora não dá.', $('flash').title] : ['Clique em Testar pendrive.', 'Se tem arquivo importante, copie antes: o teste apaga tudo. Se o Windows não abre ele, use Consertar e formatar.' + other, 'flash'];
   if (!r) return ['Clique em Analisar.', 'Só leio, não apago nada. Quando terminar, eu mostro o próximo passo.' + other, 'go'];
   const level = r.verdict.level;
   if (wanted === 'check') return { bom: ['Verde: pode usar de boa.', 'Só mantenha uma cópia do que é importante.'], cuidado: ['Amarelo: tome cuidado.', 'Copie o que é importante pra outro lugar. O motivo está em "Por que esse resultado".'],

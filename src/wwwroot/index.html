@@ -16,6 +16,7 @@
   <button id="update" class="link">Procurar versão nova</button>
   <div class="rail-head"><h2>Discos</h2><button id="refresh" class="link">Recarregar</button></div>
   <nav id="disks" aria-label="Discos conectados"></nav>
+  <p id="ejected" role="status" hidden></p>
   <button id="all" class="ghost">Analisar todos</button>
   <div class="rail-grid"><button id="history" class="ghost">Histórico</button><button id="compare" class="ghost">Comparar</button><button id="watch" class="ghost">Vigia desligado</button><button id="guide" class="ghost">Ajuda</button></div>
   <div class="rail-foot"><button id="sound" class="link" aria-pressed="true">Som ligado</button><button id="report2" class="link">Relatar problema</button></div>
@@ -39,7 +40,7 @@
     </header>
     <p id="message" class="warn" role="status" hidden><span id="messageText"></span> <button id="report1" class="link">Enviar erro</button></p>
     <nav id="tabs" role="tablist" aria-label="Partes da tela">
-      <button role="tab" data-tab="result">Resultado</button><button role="tab" data-tab="tests">Testes</button><button role="tab" data-tab="files">Salvar arquivos</button><button role="tab" data-tab="wipe">Apagar e preparar</button><button role="tab" data-tab="past">Histórico e SMART</button>
+      <button role="tab" data-tab="result">Resultado</button><button role="tab" data-tab="flash" id="penTab" hidden>Pendrive</button><button role="tab" data-tab="tests">Testes</button><button role="tab" data-tab="files">Salvar arquivos</button><button role="tab" data-tab="wipe">Apagar e preparar</button><button role="tab" data-tab="past">Histórico e SMART</button>
     </nav>
 
     <section class="stage" id="stage">
@@ -77,6 +78,12 @@
         <section class="card"><h4>Velocidade</h4><div id="speed"></div><div id="heatBox"><h4>Temperatura no trabalho</h4><div id="heatDone"></div></div><ul id="notes"></ul></section>
       </div>
       <div class="docs"><span>Guardar</span><button id="laudo" class="ghost">Laudo da auditoria</button><button id="pdf" class="ghost">Relatório PDF</button><button id="label" class="ghost">Etiqueta</button><button id="certificate" class="ghost">Certificado</button><button id="wrong" class="link">Veredito errado?</button></div>
+    </div>
+    <div data-panel="flash"><h4>Pendrive e cartão de memória</h4><div class="tiles">
+        <div class="tool danger"><button id="flash" class="ghost danger">Testar pendrive</button><p></p></div>
+        <div class="tool danger"><button id="fixFlash" class="ghost danger">Consertar e formatar</button><p></p></div>
+        <div class="tool"><button id="eject" class="ghost">Remover com segurança</button><p></p></div>
+      </div>
     </div>
     <div data-panel="tests" id="tools">
       <h4>Descobrir se o disco presta</h4><div class="tiles">
@@ -310,6 +317,24 @@
   <ul class="plain"><li>Preciso antes de um zeramento completo e de uma leitura do disco inteiro, pra saber onde estão os problemas.</li><li>Regravo cada ponto ruim 3 vezes, pro disco trocar os setores pela reserva dele, e leio de volta.</li><li>Em HD, isolo o que continuou ruim e os trechos lentos. Se sobrar espaço bom dos dois lados, crio mais de uma partição. Em SSD, deixo 10% livre pra controladora.</li><li>Isolar evita a parte ruim, mas não para o desgaste. O nome no Explorador fica SOBREVIDA, e o veredito nunca volta pra verde.</li></ul>
   <p id="reviveInfo"></p>
   <div class="actions"><button id="reviveNo" class="ghost">Cancelar</button><button id="reviveYes" class="primary">Dar sobrevida</button></div>
+</dialog>
+<dialog id="flashBox" class="danger" aria-labelledby="flashTitle">
+  <h3 id="flashTitle"></h3>
+  <p id="flashDisk"></p>
+  <p class="warn">Apaga tudo que tem nele. Se precisa de algum arquivo, cancele e copie antes.</p>
+  <p id="flashFake" class="warn" hidden></p>
+  <fieldset class="options" id="flashModes"><legend>Teste</legend>
+    <label><input type="radio" name="flashMode" value="quick" checked><span><b>Rápido</b><small>Poucos minutos. Pega quase todo pendrive falso e mede a velocidade, mas é amostra.</small></span></label>
+    <label><input type="radio" name="flashMode" value="full"><span><b>Completo</b><small>Enche tudo e confere tudo. Dá certeza, mas pode levar horas num pendrive grande ou lento.</small></span></label>
+  </fieldset>
+  <fieldset class="options"><legend>Formato no final</legend>
+    <label><input type="radio" name="flashSystem" value="FAT32"><span><b>FAT32</b><small>Abre em quase tudo: som de carro, TV, videogame. Não aceita arquivo de 4 GB ou mais.</small></span></label>
+    <label><input type="radio" name="flashSystem" value="exFAT"><span><b>exFAT</b><small>Aceita arquivo grande. Abre em Windows, Mac e aparelhos mais novos.</small></span></label>
+    <label><input type="radio" name="flashSystem" value="NTFS"><span><b>NTFS</b><small>Só pra usar no Windows.</small></span></label>
+  </fieldset>
+  <label for="flashName">Nome que aparece no Explorador</label>
+  <input id="flashName" type="text" maxlength="11" autocomplete="off" spellcheck="false">
+  <div class="actions"><button id="flashNo" class="ghost">Cancelar</button><button id="flashYes" class="primary"></button></div>
 </dialog>
 <dialog id="prepareBox" aria-labelledby="prepareTitle">
   <h3 id="prepareTitle">Preparar disco pra uso</h3>

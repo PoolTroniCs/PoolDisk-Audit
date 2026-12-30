@@ -361,11 +361,63 @@ internal sealed class MainForm : Form
                 if (clicking) listening.Cancel();
                 break;
             case "history": await SendHistoryAsync(); break;
+            case "flash" when id is not null:
+                var (wholeFlash, flashSystem, flashName, flashSure) = (doc.RootElement.GetProperty("full").GetBoolean(), doc.RootElement.GetProperty("system").GetString()!, doc.RootElement.GetProperty("name").GetString(), doc.RootElement.GetProperty("confirmed").GetBoolean());
+                await RunAsync(id, async ct =>
+                {
+                    var disk = StartFlash(id, flashSure, out var before);
+                    before ??= new Report { Disk = disk, Verdict = new(Level.Desconhecido, null, "", "", null, null, []) };
+                    var (flash, heat) = await WatchedAsync(id, disk, before, "writeProgress", (tick, _) => FlashTester.RunOnDisk(disk, wholeFlash, tick,
+                        (index, state) => Send(new { type = "surface", id, index, total = FlashTester.Cells, state, keep = true }), ct), false);
+                    if (flash.Stopped) throw new AppException("Você parou. O que tinha nele já foi apagado, e ele ficou sem formato: clique em Consertar e formatar pra voltar a usar.");
+                    var notes = new List<string>(); Report report;
+                    if (flash.Passed)
+                    {
+                        // Um erro ao formatar não pode jogar fora o resultado do teste.
+                        try
+                        {
+                            var letter = await FlashFormatter.RunAsync(disk, flashSystem, flashName, null, (stage, pct) => Send(new { type = "progress", id, stage, pct }));
+                            notes.Add(letter.Length > 0 ? $"Testado e formatado em {flashSystem}, letra {letter}:." : $"Testado e formatado em {flashSystem}. O Windows ainda não deu uma letra: tire e ligue de novo.");
+                        }
+                        catch (AppException e) { notes.Add("Passou no teste, mas não consegui formatar: " + e.Message); }
+                        report = await Analyzer.RunAsync(id, Send, ct);
+                    }
+                    else report = new Report { Disk = DiskDetector.List().FirstOrDefault(d => d.Id == id) ?? disk, Smart = before.Smart, Verdict = before.Verdict, Notes = ["Ele ficou sem formato. " + (flash.Fake ? "Se quiser usar só a parte que funciona, clique em Consertar e formatar." : "Não formatei, porque ele não é confiável.")] };
+                    report.Flash = flash; report.WriteMbps = flash.WriteMbps > 0 ? flash.WriteMbps : null; report.Notes.InsertRange(0, notes);
+                    Judge(report, heat); _reports[id] = report; _keys[id] = HistoryStore.KeyOf(report) ?? "";
+                    SaveAndSend(id, report);
+                });
+                await SendDisksAsync();
+                break;
+            case "fixFlash" when id is not null:
+                var (fixSystem, fixName, fixSure) = (doc.RootElement.GetProperty("system").GetString()!, doc.RootElement.GetProperty("name").GetString(), doc.RootElement.GetProperty("confirmed").GetBoolean());
+                await RunAsync(id, async _ =>
+                {
+                    var disk = StartFlash(id, fixSure, out var report);
+                    // Falso: só os 95% do começo que ele guarda de verdade. O resto perderia arquivo sem avisar.
+                    long? use = report?.Flash is { Fake: true } fake ? fake.Real is > 64 << 20 and var real ? real / 100 * 95 : throw new AppException("Ele quase não guarda nada. Não compensa formatar.") : null;
+                    var letter = await FlashFormatter.RunAsync(disk, fixSystem, fixName, use, (stage, pct) => Send(new { type = "progress", id, stage, pct }));
+                    if (report is not null)
+                    {
+                        report.Disk = DiskDetector.Require(id) with { Kind = report.Disk.Kind }; report.Protected = null; Judge(report, null); SaveAndSend(id, report);
+                    }
+                    await SendDisksAsync();
+                    Send(new { type = "prepared", id, letter, system = fixSystem, use });
+                });
+                break;
+            case "eject" when id is not null:
+                await RunAsync(id, async _ =>
+                {
+                    var disk = DiskDetector.Require(id); FlashFormatter.Eject(disk);
+                    Send(new { type = "ejected", id, name = disk.Model });
+                    await SendDisksAsync();
+                });
+                break;
             case "capacity" when id is not null:
                 await RunAsync(id, async ct =>
                 {
                     if (!_reports.TryGetValue(id, out var report)) throw new AppException("Analise o disco antes de testar a capacidade.");
-                    if (report.Verdict.Level == Level.Ruim) throw new AppException("Não vou gravar num disco em vermelho: isso pode terminar de matar ele.");
+                    if (report.Verdict.Level == Level.Ruim && !report.Disk.Flash) throw new AppException("Não vou gravar num disco em vermelho: isso pode terminar de matar ele.");
                     var disk = DiskDetector.Require(id);
                     (report.Capacity, var heat) = await WatchedAsync(id, disk, report, "writeProgress", (tick, rest) => CapacityTester.RunOnDisk(disk, tick, ct, rest), true, CruiseWork.Gravacao);
                     Judge(report, heat);
@@ -935,6 +987,13 @@ internal sealed class MainForm : Form
     private void Judge(Report report, ThermalResult? heat)
     {
         if (heat is not null && (report.Thermal is null || heat.Max >= report.Thermal.Max)) report.Thermal = heat;
+        if (report.Disk.Flash || report.Flash is not null)
+        {
+            // Analisar de novo não apaga o que o teste de gravação provou. Só com serial próprio: sem ele, pode ser outro igual.
+            try { if (HistoryStore.KeyOf(report) is { } own) report.Flash ??= _history.Load(own).LastOrDefault(r => r.Flash is { } f && r.When < report.When && (f.Fake || report.When - f.When < TimeSpan.FromDays(30)))?.Flash; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            _cruises.TryRemove(report.Disk.Id, out _); report.Verdict = FlashVerdict.Of(report); return;
+        }
         if (_cruises.TryRemove(report.Disk.Id, out var pace)) { report.Cruise = pace; if (pace.Tell() is { } slow) report.Notes.Insert(0, slow); }
         DateTime? proven = null; KnockResult? knock = null; List<Report> past = [];
         try
@@ -955,6 +1014,17 @@ internal sealed class MainForm : Form
     }
 
     private readonly ConcurrentDictionary<string, CruiseResult> _cruises = new();
+
+    /// <summary>Confere as travas e esquece o que valia pro conteúdo antigo.</summary>
+    private DiskInfo StartFlash(string id, bool confirmed, out Report? report)
+    {
+        var disk = DiskDetector.Require(id);
+        if (!_reports.TryGetValue(id, out report) && !disk.Flash) throw new AppException("Analise o disco antes, pra eu saber se ele é mesmo um pendrive.");
+        FlashTester.Check(disk, report?.Smart, confirmed);
+        _found.TryRemove(id, out Recovery? _); _rescues.DeleteTo(RescueState.TargetOf(disk));
+        if (report is not null && HistoryStore.KeyOf(report) is { } key) { _erases.Delete(key); _scans.Delete(key); _reads.Delete(key); }
+        return disk;
+    }
     private SpeedGoal? GoalOf(DiskInfo disk, Report last)
     {
         List<Report> own = [last], twins = [];
@@ -1121,6 +1191,8 @@ internal sealed class MainForm : Form
         {
             var copies = _copies.All();
             var real = DiskDetector.List().Select(d => CopyStore.KeyOf(d) is { Length: > 0 } key ? d with { Copy = copies.Find(c => c.Key == key) } : d).ToList();
+            // Pendrive barato repete o serial: o que saiu não pode emprestar o resultado pro próximo igual.
+            foreach (var (gone, r) in _reports) if (r.Disk.Flash && !_running.ContainsKey(gone) && !real.Exists(d => d.Id == gone)) { _reports.TryRemove(gone, out Report? _); _keys.TryRemove(gone, out _); _found.TryRemove(gone, out Recovery? _); }
             real.AddRange(_imaging.Values.Where(x => !real.Exists(d => d.Id == x.Id)));
             return real.Concat(copies.Select(AsDisk)).ToList();
         });

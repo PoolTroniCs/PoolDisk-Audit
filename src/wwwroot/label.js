@@ -11,7 +11,7 @@ function tag({ report: r, nick, qr }) {
   set('h1', r.audit ? 'AUDITORIA: ' + r.audit.title.toUpperCase() : v.headline); if (r.audit) e.classList.add('audit'); set('.score', v.score ?? '–');
   e.querySelector('.lifeBox').hidden = v.lifePercent == null; set('.life', v.lifePercent + '%');
   set('.why', v.reasons.slice(0, 2).map(x => x.title).join('. ')); set('.name', nick || model);
-  set('.meta', [nick && model, kindNames[r.disk.kind], size(r.disk.size), r.smart?.hours != null && nf(r.smart.hours) + ' h', 'S/N ' + (r.smart?.serial ?? 'não lido')].filter(Boolean).join(' · '));
+  set('.meta', [nick && model, kindNames[r.disk.kind], size(r.disk.size), r.smart?.hours != null && nf(r.smart.hours) + ' h', 'S/N ' + serialOf(r, 'não lido')].filter(Boolean).join(' · '));
   set('.when', date(r.when)); e.querySelector('.qr').append(qrImage(qr)); return e;
 }
 host.addEventListener('message', async e => {

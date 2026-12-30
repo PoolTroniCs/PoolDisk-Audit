@@ -17,7 +17,7 @@ public static class DiskCompare
             rows.Add(new(name, x is null ? "–" : show(x.Value), y is null ? "–" : show(y.Value), better));
         }
         static string N(double v) => v.ToString("N0"); static string Speed(double v) => $"{v:N0} MB/s"; static string Size(double v) => v >= 1e12 ? $"{v / 1e12:0.#} TB" : $"{v / 1e9:N0} GB";
-        static string Kind(Report r) => r.Disk.Kind switch { DiskKind.Hdd => "HDD", DiskKind.Ssd => "SSD", DiskKind.Nvme => "NVMe", _ => "Não sei" };
+        static string Kind(Report r) => r.Disk.Kind switch { DiskKind.Hdd => "HDD", DiskKind.Ssd => "SSD", DiskKind.Nvme => "NVMe", DiskKind.Flash => "Pendrive", _ => "Não sei" };
         static double? Read(Report r) => r.Speed.Count > 0 ? r.Speed.Average(p => p.Mbps) : null;
         static double? Write(Report r) => r.WriteMbps ?? (r.Erase is { Quick: false, WriteMbps: > 0 } e ? e.WriteMbps : null);
         static double? Errors(Report r) => r.Smart is { } s && (s.ReportedErrors ?? s.MediaErrors) is not null ? (s.ReportedErrors ?? 0) + (s.MediaErrors ?? 0) : null;

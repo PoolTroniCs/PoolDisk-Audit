@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace PoolDiskAudit.Core;
 
-public enum DiskKind { Desconhecido, Hdd, Ssd, Nvme }
+public enum DiskKind { Desconhecido, Hdd, Ssd, Nvme, Flash }
 public enum Level { Desconhecido, Bom, Cuidado, Ruim }
 
 public sealed record DiskInfo(
@@ -13,6 +13,10 @@ public sealed record DiskInfo(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public CopyInfo? Copy { get; init; }
     /// <summary>Em que entrada do PC está ligado: controladora/canal/posição.</summary>
     public string? Port { get; init; }
+    /// <summary>Pendrive ou cartão de memória.</summary>
+    public bool Flash => Kind == DiskKind.Flash;
+    /// <summary>O serial é do próprio pendrive, e não um número repetido de fábrica. Num disco comum por USB ele pode ser do adaptador.</summary>
+    public bool OwnSerial => Flash && Serial.Trim('0', ' ') is { Length: >= 6 } s && s.Distinct().Count() >= 4 && !"0123456789ABCDEF0123456789".Contains(s.ToUpperInvariant());
 }
 
 public sealed record SmartAttribute(int Id, string Name, int Value, int Worst, int Threshold, string Raw, bool FailingNow, bool FailedBefore = false);
@@ -208,6 +212,9 @@ public sealed class Report
     public SelfTestResult? SelfTest { get; set; }
     public RescueResult? Rescue { get; set; }
     public CapacityResult? Capacity { get; set; }
+    public FlashResult? Flash { get; set; }
+    /// <summary>Por que não aceita gravação, quando está travado.</summary>
+    public string? Protected { get; set; }
     public EraseResult? Erase { get; set; }
     public LeftoverResult? Leftover { get; set; }
     public ThermalResult? Thermal { get; set; }

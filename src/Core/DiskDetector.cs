@@ -64,17 +64,18 @@ public static class DiskDetector
 
             var bus = BitConverter.ToInt32(d, 28);
             var size = BitConverter.ToInt64(g, 24);
-            if (size <= 0 || bus is 12 or 13 || onlyVirtual != bus is 14 or 15) return null; // leitor vazio, cartão SD ou disco virtual
+            if (size <= 0 || bus is 12 or 13 && d[10] == 0 || onlyVirtual != bus is 14 or 15) return null; // leitor vazio, memória soldada na placa ou disco virtual
 
             var model = $"{Text(d, 12)} {Text(d, 16)}".Trim();
             var serial = Text(d, 24);
             var kind = DiskKind.Desconhecido;
             if (bus == 17) kind = DiskKind.Nvme;
+            else if (bus is 12 or 13 || bus == 7 && d[10] != 0) kind = DiskKind.Flash; // mídia removível
             else if (Native.Ioctl(h, QueryProperty, [7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 12) is { } seek)
                 kind = seek[8] != 0 ? DiskKind.Hdd : DiskKind.Ssd;
 
             return new DiskInfo($"{n}|{model}|{serial}|{size}", n, model.Length > 0 ? model : $"Disco {n}", serial, size,
-                bus switch { 3 or 11 => "SATA", 7 => "USB", 8 => "RAID", 10 => "SAS", 17 => "NVMe", _ => "Outro" },
+                bus switch { 3 or 11 => "SATA", 7 => "USB", 12 or 13 => "SD", 8 => "RAID", 10 => "SAS", 17 => "NVMe", _ => "Outro" },
                 kind, system.Contains(n), letters) { Port = bus is 7 or 14 or 15 ? null : Native.Ioctl(h, 0x41018, [], 8) is { } a ? $"{a[4]}/{a[5]}/{a[6]}" : null };
         }
         catch (Win32Exception) { return null; }

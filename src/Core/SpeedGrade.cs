@@ -56,7 +56,7 @@ public static class SpeedGrade
 
     public static SpeedScore? Grade(DiskKind kind, string bus, SmartData? s, long size, IReadOnlyList<SpeedPoint> points, bool busy)
     {
-        if (kind == DiskKind.Desconhecido || Measure(kind, points) is not { } mbps) return null;
+        if (kind is DiskKind.Desconhecido or DiskKind.Flash || Measure(kind, points) is not { } mbps) return null;
         var expected = Expected(kind, s, size); var score = (int)Math.Clamp(Math.Round(100 * mbps / expected), 0, 100);
         var adapter = bus == "USB" && score < 80;
         return new() { Points = adapter || busy && score < 80 ? null : score, Mbps = mbps, Expected = expected, Busy = busy, Adapter = adapter, Dips = busy ? [] : Dips(kind, points) };

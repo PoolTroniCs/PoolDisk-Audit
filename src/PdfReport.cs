@@ -42,7 +42,7 @@ internal static class PdfReport
         });
     }
 
-    public static string NameOf(Report r) => HistoryStore.Clean($"{r.Smart?.Model ?? r.Disk.Model}_{r.Smart?.Serial ?? "sem-serial"}");
+    public static string NameOf(Report r) => HistoryStore.Clean($"{r.Smart?.Model ?? r.Disk.Model}_{r.Smart?.Serial ?? (r.Disk.OwnSerial ? r.Disk.Serial : "sem-serial")}");
 
     private static async Task<string> ToFileAsync(CoreWebView2 core, CoreWebView2PrintSettings settings, string folder, string name)
     {

@@ -4,7 +4,7 @@ host.addEventListener('message', async e => {
   const { report: r, version, nick } = e.data, a = r.audit, c = r.culprit, w = a.sweep, pace = r.speedScore?.overall ?? r.speedScore?.points;
   $('when').textContent = `${date(a.when)}, ${nf(Math.max(1, a.minutes))} min de teste`;
   $('name').textContent = (nick ? nick + ' · ' : '') + (r.smart?.model ?? r.disk.model);
-  $('meta').textContent = [kindNames[r.disk.kind], size(r.disk.size), r.disk.bus, 'serial ' + (r.smart?.serial ?? 'não lido'), r.smart?.firmware && 'firmware ' + r.smart.firmware].filter(Boolean).join(' · ');
+  $('meta').textContent = [kindNames[r.disk.kind], size(r.disk.size), r.disk.bus, 'serial ' + serialOf(r, 'não lido'), r.smart?.firmware && 'firmware ' + r.smart.firmware].filter(Boolean).join(' · ');
   $('verdict').className = { aprovado: 'good', ressalvas: 'care', reprovado: 'bad', inconclusivo: 'unknown' }[a.outcome];
   $('headline').textContent = a.title; $('advice').textContent = a.text; $('score').textContent = r.verdict.score ?? '–';
   $('paceBox').hidden = pace == null; $('pace').textContent = pace;

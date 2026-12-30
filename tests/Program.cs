@@ -940,6 +940,45 @@ if (args.Contains("--real"))
         Console.WriteLine($"  superfície {r.Surface?.Tested}/{r.Surface?.Planned} ruins {r.Surface?.Bad} lentos {r.Surface?.Slow}; velocidade {string.Join(" ", r.Speed.Select(p => $"{p.Mbps:0}"))}");
         foreach (var n in r.Notes) Console.WriteLine($"  nota: {n}");
     }
+
+// Pendrive: falso, com defeito, bom, e a formatação FAT32
+{
+    static FlashResult Stick(FakeStick s, bool full) => FlashTester.Run(s, full, () => { }, _ => { }, (_, _) => { }, default, 4096);
+    foreach (var entire in new[] { false, true })
+    {
+        var pass = Stick(new FakeStick(4096, 4096, 0), entire); Check($"Pendrive bom passa ({entire})", pass is { Passed: true, Fake: false } && pass.Full == entire && (!entire || pass.Tested == pass.Size && !pass.Map.Contains('-')));
+        foreach (var kind in new[] { 1, 2, 3 }) foreach (var real in new long[] { 512, 1024, 700 })
+        {
+            var lie = Stick(new FakeStick(4096, real, kind), entire);
+            Check($"Pendrive falso tipo {kind}, {real} de 4096 ({entire}): {lie.Real / 4096}", lie is { Passed: false, Fake: true, Real: > 0 } && lie.Real / 4096 >= real * .85 && lie.Real / 4096 <= real * 1.02);
+        }
+    }
+    var worn = Stick(new FakeStick(4096, 4096, 0) { Bad = i => i == 2001 }, true); Check("Um ponto ruim no completo não vira falso", worn is { Passed: false, Fake: false, Wrong: 1 } && worn.Map.Count(c => c == 'x') == 1);
+    var vanish = false; try { Stick(new FakeStick(4096, 4096, 0) { GoneAfter = 900 }, true); } catch (AppException e) { vanish = e.Message.Contains("sumiu"); } Check("Pendrive que some avisa", vanish);
+    var lockd = false; try { Stick(new FakeStick(4096, 4096, 0) { WriteError = 19 }, false); } catch (AppException e) { lockd = e.Message == FlashFormatter.Locked; } Check("Pendrive travado avisa", lockd);
+    using (var halt = new CancellationTokenSource()) { var halting = new FakeStick(4096, 4096, 0) { Every = n => { if (n == 700) halt.Cancel(); } }; Check("Parar o teste de pendrive", FlashTester.Run(halting, true, () => { }, _ => { }, (_, _) => { }, halt.Token, 4096) is { Stopped: true, Passed: false }); }
+
+    DiskInfo pen = new("p", 9, "Pen", "4C530001230415", 64_000_000_000, "USB", DiskKind.Flash, false, ["F"]);
+    Report Of(FlashResult? f, DiskInfo? d = null) => new() { Disk = d ?? pen, Verdict = null!, Flash = f };
+    Check("Pendrive sem teste não é aprovado", FlashVerdict.Of(Of(null)).Level == Level.Desconhecido);
+    Check("Pendrive falso é ruim", FlashVerdict.Of(Of(new() { Fake = true, Real = 8_000_000_000, Wrong = 9, Tested = 1 })) is { Level: Level.Ruim, Score: <= 30 });
+    Check("Pendrive bom", FlashVerdict.Of(Of(new() { Tested = 64_000_000_000, Full = true, WriteMbps = 20, ReadMbps = 90 })) is { Level: Level.Bom, Score: 100 });
+    Check("Pendrive travado pede cuidado", FlashVerdict.Of(new Report { Disk = pen, Verdict = null!, Protected = "x" }).Level == Level.Cuidado);
+    Check("Serial próprio do pendrive", pen.OwnSerial && HistoryStore.KeyOf(Of(null)) is not null && HistoryStore.KeyOf(Of(null, pen with { Serial = "123456789" })) is null && HistoryStore.KeyOf(Of(null, pen with { Serial = "0000000000" })) is null && HistoryStore.KeyOf(Of(null, pen with { Kind = DiskKind.Ssd })) is null);
+    foreach (var (d2, isAta, sure2) in new[] { (pen with { Bus = "SATA" }, false, true), (pen with { IsSystem = true }, false, true), (pen, false, false), (pen with { Kind = DiskKind.Hdd }, true, true) })
+    { var blocked = false; try { FlashTester.Check(d2, isAta ? new SmartData() : null, sure2); } catch (AppException) { blocked = true; } Check($"Trava do pendrive {d2.Bus} {isAta} {sure2}", blocked); }
+
+    foreach (var gb in new[] { .06, .5, 4, 15, 31, 64, 256, 1000 })
+    {
+        var len = (long)(gb * 1e9) >> 20 << 20; var plan = FlashFormatter.PlanFat32(len, "FOTOS"); var vol = new PlanSource(len, plan);
+        var opened = Fat32.Open(vol, 0); var bt = plan.Parts[^1].Data; uint n32(int a) => BitConverter.ToUInt32(bt, a);
+        long resv = BitConverter.ToUInt16(bt, 14), fats = n32(36), secs = n32(32), cl = (secs - resv - 2 * fats) / bt[13];
+        Check($"FAT32 de {gb} GB", opened is not null && secs * 512 == len && fats * 128 >= cl + 2 && cl >= 65525 && (resv + 2 * fats) % 2048 == 0 && (resv + 2 * fats) * 512 + cl * bt[13] * 512 <= len);
+    }
+    Check("Nome em FAT32", FlashFormatter.Label("Música do João!", "FAT32") == "MUSICA DO J");
+    var mbr = FlashFormatter.Mbr(8L << 30, 0x0C); Check("Tabela do pendrive", mbr[450] == 0x0C && BitConverter.ToUInt32(mbr, 454) == 2048 && BitConverter.ToUInt32(mbr, 458) == (8L << 30) / 512);
+}
+
 Console.WriteLine(failed == 0 ? "\nTudo certo." : $"\n{failed} falha(s).");
 return failed;
 
@@ -1063,6 +1102,37 @@ sealed class FakeQuick(long size) : IQuickDisk
     {
         ms = Cost(at, count, true); _ms += ms; Writes++; OnWrite?.Invoke(Writes); if (Writes >= DieAtWrite) return 1167;
         if (_data[0] == Mark(at) && !_data.AsSpan(1).ContainsAnyExcept((byte)0)) _changed.Remove(at); else _changed[at] = [.. _data];
+        return 0;
+    }
+}
+
+/// <summary>Pendrive na memória: 1 dá a volta, 2 finge que grava, 3 erra depois do tamanho real.</summary>
+sealed class FakeStick(long claimed, long real, int mode) : IQuickDisk
+{
+    private readonly Dictionary<long, byte[]> _data = []; private readonly byte[] _buffer = new byte[4096]; private int _writes, _uses;
+    public Func<long, bool>? Bad { get; init; }
+    public int GoneAfter { get; init; } = int.MaxValue;
+    public int WriteError { get; init; }
+    public Action<int>? Every { get; init; }
+    public long Size => claimed * 4096;
+    public Span<byte> Data => _buffer;
+    public double Clock => _uses / 1000.0;
+    public int Write(long at, int count, out double ms)
+    {
+        ms = 1; _uses++; _writes++; Every?.Invoke(_writes); var i = at / 4096; if (_writes > GoneAfter) return 1167; if (WriteError != 0) return WriteError;
+        if (i >= real && mode == 3) return 1117;
+        if (i < real || mode == 1) { var d = _buffer.ToArray(); if (Bad?.Invoke(i) == true) d[77] ^= 1; _data[i % real] = d; }
+        return 0;
+    }
+    public int Read(long at, int count, out double ms) { ms = 1; _uses++; var i = at / 4096; if (_data.TryGetValue(mode == 1 ? i % real : i, out var x)) x.CopyTo(_buffer, 0); else Array.Clear(_buffer); return 0; }
+}
+sealed class PlanSource(long size, FlashFormatter.Fat32Plan plan) : RawSource
+{
+    public override long Size => size;
+    protected override int ReadAligned(long at, Span<byte> d)
+    {
+        d.Clear();
+        foreach (var (pos, data) in plan.Parts) for (var i = 0; i < data.Length; i++) if (pos + i >= at && pos + i < at + d.Length) d[(int)(pos + i - at)] = data[i];
         return 0;
     }
 }

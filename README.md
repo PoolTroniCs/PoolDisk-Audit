@@ -46,6 +46,7 @@ By **PoolTroniCs**
 - Analisa vários discos ao mesmo tempo e percebe quando um é ligado ou retirado.
 - Guarda o histórico por serial e avisa o que piorou.
 - Gera relatório em PDF e etiqueta de 60 x 40 mm com QR code, que abre no celular o resumo do disco sem internet. Imprime uma ou várias, em rolo ou em folha A4.
+- Pendrive e cartão: descobre capacidade falsa, mede leitura e gravação, acha memória com defeito, refaz e formata em FAT32 (até acima de 32 GB), exFAT ou NTFS, e remove com segurança. O teste e a formatação apagam tudo.
 - Descobre disco com capacidade falsa, enchendo o espaço livre e lendo tudo de volta. Só roda em disco praticamente vazio e com confirmação.
 - Zera o disco inteiro, um por vez: some com dados, partições e a cópia da tabela no final do disco, e depois lê de volta pra conferir. Roda em 2 estágios: primeiro o rápido, depois zeros no disco inteiro. Dá pra parar a qualquer momento e **continuar depois**, mesmo se faltar luz. O disco do Windows é sempre bloqueado, e o app mostra o desenho, o nome e o serial do disco e pede confirmação antes de começar.
 - Tem também um modo rápido, de segundos, que some com as partições e mede por amostra quanto dado antigo ainda ficou no disco.

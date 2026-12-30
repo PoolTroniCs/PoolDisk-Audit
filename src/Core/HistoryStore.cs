@@ -22,7 +22,7 @@ public sealed partial class HistoryStore(string folder)
     private readonly Lock _lock = new();
 
     /// <summary>Só vale o serial lido pelo SMART: sem SMART, o serial pode ser do adaptador e misturaria discos diferentes.</summary>
-    public static string? KeyOf(Report r) => KeyOf(r.Smart?.Model, r.Smart?.Serial);
+    public static string? KeyOf(Report r) => r.Disk is { OwnSerial: true } d ? KeyOf(d.Model, d.Serial) : KeyOf(r.Smart?.Model, r.Smart?.Serial);
     public static string? KeyOf(string? model, string? serial) => string.IsNullOrWhiteSpace(serial) ? null : Clean($"{model}_{serial}");
 
     public static string Clean(string text) => Unsafe().Replace(text.Trim(), "_");
@@ -74,7 +74,7 @@ public sealed partial class HistoryStore(string folder)
             var key = Path.GetFileNameWithoutExtension(file);
             if (Load(key) is not { Count: > 0 } list) continue;
             var last = list[^1];
-            disks.Add(new(key, last.Smart?.Model ?? last.Disk.Model, last.Smart?.Serial ?? "", last.Disk.Size, Rows(list)));
+            disks.Add(new(key, last.Smart?.Model ?? last.Disk.Model, last.Smart?.Serial ?? last.Disk.Serial, last.Disk.Size, Rows(list)));
         }
         return disks.OrderByDescending(d => d.Rows[0].When).ToList();
     }

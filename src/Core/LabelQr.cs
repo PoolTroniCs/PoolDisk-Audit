@@ -11,11 +11,11 @@ public static class LabelQr
     public static string Text(Report r, string? nick)
     {
         var s = r.Smart;
-        var kind = r.Disk.Kind switch { DiskKind.Hdd => "HDD", DiskKind.Ssd => "SSD", DiskKind.Nvme => "NVMe", _ => "Disco" };
+        var kind = r.Disk.Kind switch { DiskKind.Hdd => "HDD", DiskKind.Ssd => "SSD", DiskKind.Nvme => "NVMe", DiskKind.Flash => "Pendrive", _ => "Disco" };
         var size = r.Disk.Size >= 1e12 ? $"{r.Disk.Size / 1e12:0.#} TB" : $"{r.Disk.Size / 1e9:0} GB";
         string?[] lines =
         [
-            nick, $"{s?.Model ?? r.Disk.Model} {kind} {size}", $"SN {s?.Serial ?? "nao lido"}",
+            nick, $"{s?.Model ?? r.Disk.Model} {kind} {size}", $"SN {s?.Serial ?? (r.Disk.OwnSerial ? r.Disk.Serial : "nao lido")}",
             r.Audit is { } audit ? $"AUDITORIA FULL: {audit.Title}" : null,
             r.Verdict.Headline + (r.Verdict.Score is { } score ? $", nota {score}" : "") + (r.Verdict.LifePercent is { } life ? $", vida {life}%" : ""),
             s?.Hours is { } h ? $"{h} h ligado" : null, $"PoolDisk Audit {r.When:dd/MM/yyyy}"

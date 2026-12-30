@@ -10,8 +10,8 @@ public static class Analyzer
 
         Stage("Lendo a saúde do disco", 3);
         var notes = new List<string>();
-        var smart = await SmartReader.ReadAsync(disk, ct);
-        var kind = smart is { Kind: not DiskKind.Desconhecido } ? smart.Kind : disk.Kind;
+        var smart = disk.Flash ? null : await SmartReader.ReadAsync(disk, ct);
+        var kind = disk.Flash ? disk.Kind : smart is { Kind: not DiskKind.Desconhecido } ? smart.Kind : disk.Kind;
 
         SurfaceResult? surface = null;
         List<SpeedPoint> speed = []; SpeedScore? score = null;
@@ -41,13 +41,13 @@ public static class Analyzer
         }, ct, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
         ct.ThrowIfCancellationRequested();
-        if (disk.Bus == "USB")
+        if (disk.Bus == "USB" && !disk.Flash)
             notes.Add(speed.Count > 0 && speed.Max(p => p.Mbps) < 45
                 ? "Velocidade típica de USB 2.0: o limite parece ser a porta ou o adaptador, não o disco."
                 : "Ligado por USB: o adaptador pode limitar a velocidade.");
         if (kind == DiskKind.Hdd && speed.Any(p => p.Mbps > 300))
             notes.Add("Velocidade acima do que um HD consegue: ele respondeu áreas vazias sem ler o prato. Só o valor abaixo de 300 MB/s é real.");
         if (smart is not null && surface is null) notes.Insert(0, "O veredito usa só o SMART, porque a superfície não foi testada.");
-        return new Report { Disk = disk with { Kind = kind }, Smart = smart, Surface = surface, Speed = speed, SpeedScore = score, Notes = notes, Verdict = VerdictEngine.Evaluate(smart, surface, kind) };
+        return new Report { Disk = disk with { Kind = kind }, Smart = smart, Surface = surface, Speed = speed, SpeedScore = score, Notes = notes, Verdict = VerdictEngine.Evaluate(smart, surface, kind), Protected = disk.Bus is "USB" or "SD" ? FlashFormatter.WhyLocked(disk) : null };
     }
 }

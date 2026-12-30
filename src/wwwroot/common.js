@@ -3,7 +3,8 @@
 const $ = id => document.getElementById(id);
 const tones = { bom: 'good', cuidado: 'care', ruim: 'bad', desconhecido: 'unknown' };
 const levelNames = { bom: 'Bom', cuidado: 'Cuidado', ruim: 'Ruim', desconhecido: 'Sem dados' };
-const kindNames = { hdd: 'HDD', ssd: 'SSD', nvme: 'SSD NVMe', desconhecido: 'Disco' };
+const kindNames = { hdd: 'HDD', ssd: 'SSD', nvme: 'SSD NVMe', flash: 'Pendrive', desconhecido: 'Disco' };
+const serialOf = (r, none) => r?.smart?.serial ?? (r?.disk.ownSerial ? r.disk.serial : none);
 const nf = (n, d = 0) => n.toLocaleString('pt-BR', { maximumFractionDigits: d });
 const size = b => b >= 1e12 ? nf(b / 1e12, 1) + ' TB' : nf(b / 1e9) + ' GB';
 const bytes = b => b >= 1e9 ? size(b) : b >= 1e6 ? nf(b / 1e6, 1) + ' MB' : nf(b / 1024) + ' KB';
@@ -20,6 +21,8 @@ function metricItems(r) {
     ['Reserva', m.spare != null && m.spare + '%'], ['Conexão', m.linkSpeed],
     ['Apagamento', r.erase && (!r.erase.passed ? 'Com falhas' : r.erase.quick ? 'Rápido' : 'Zerado e conferido')],
     ['Restos', r.leftover && (r.leftover.data || r.leftover.badBytes ? r.leftover.files || r.leftover.partitions ? 'Dá pra recuperar' : 'Tem dado' : 'Só zeros')],
+    ['Teste de pendrive', r.flash && (r.flash.fake ? 'Falso' : r.flash.passed ? r.flash.full ? 'Completo, passou' : 'Rápido, passou' : 'Falhou')],
+    ['Guarda mesmo', r.flash?.fake && r.flash.real && 'uns ' + size(r.flash.real)], ['Lê e grava', r.flash?.writeMbps && `${nf(r.flash.readMbps)} e ${nf(r.flash.writeMbps)} MB/s`],
     ['Capacidade', r.capacity && (r.capacity.passed ? 'Confere' : 'Não confere')],
     ['Diagnóstico rápido', r.quick && (r.quick.disconnected || r.quick.readErrors || r.quick.writeErrors || r.quick.mismatches || r.quick.stalls || r.quick.crcAdded ? 'Com problema' : 'Passou')],
     ['Estabilidade', r.stability && (r.stability.disconnected || r.stability.failed || r.stability.mismatches || r.stability.crcAdded || r.stability.hangs ? 'Com problema' : 'Estável')],

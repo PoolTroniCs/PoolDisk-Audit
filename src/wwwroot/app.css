@@ -30,12 +30,13 @@ aside{background:var(--panel);border-right:1px solid var(--line);padding:22px 16
 .disk:hover{border-color:var(--cyan)}
 .disk i{position:absolute;left:0;bottom:0;height:3px;width:100%;background:linear-gradient(90deg,var(--cyan),var(--violet));transform-origin:left;transform:scaleX(0);transition:transform .3s}
 .disk.busy::before{animation:blink 1s infinite alternate}
+.rail #ejected,#ejected{color:var(--good);font-weight:600}
 .warn{color:var(--care);font-size:14px}
 
 /* Tipo do disco: cor, desenho e texto diferentes, pra não confundir */
 .kind{display:grid;justify-items:center;gap:3px;padding:7px 4px 5px;border-radius:7px;border:2px solid var(--k);color:var(--k);background:color-mix(in srgb,var(--k) 14%,transparent);font:700 15px/1 Bahnschrift,"Segoe UI",sans-serif;--k:var(--dim)}
 .kind svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.kind.hdd{--k:#ff9d5c}.kind.ssd{--k:#c08bff}.kind.nvme{--k:#4fd8ff}
+.kind.hdd{--k:#ff9d5c}.kind.ssd{--k:#c08bff}.kind.nvme{--k:#4fd8ff}.kind.flash{--k:#8ce86a}
 .kind.unsure{border-style:dashed}
 .who{display:flex;gap:16px;align-items:center}
 #kind .kind{min-width:84px;padding:9px 10px 7px;font-size:20px}
@@ -181,7 +182,7 @@ pre{max-height:210px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;b
 #nick{padding:2px 0}
 #nick:disabled{display:none}
 #name{overflow-wrap:anywhere}
-#nickName,#prepareName{width:100%;font:18px "Segoe UI",sans-serif;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px 12px}
+#nickName,#prepareName,#flashName{width:100%;font:18px "Segoe UI",sans-serif;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px 12px}
 .legend .skip{background:#3d4f80}
 #message.good{color:var(--good)}
 

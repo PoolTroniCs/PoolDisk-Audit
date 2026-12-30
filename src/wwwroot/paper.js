@@ -5,7 +5,7 @@ const row = (...cells) => { const t = el('tr'); t.append(...cells.map(x => el('t
 function recovery({ report: r, diagnosis, saved: s, when, nick }) {
   const lost = s.empty + s.failed + s.blocked, tone = !s.saved ? 'bad' : lost || s.damaged || s.stopped ? 'care' : 'good';
   $('when').textContent = date(when); $('name').textContent = (nick ? nick + ' · ' : '') + (r.smart?.model ?? r.disk.model);
-  $('meta').textContent = [kindNames[r.disk.kind], size(r.disk.size), r.disk.bus, 'serial ' + (r.smart?.serial ?? 'não lido')].join(' · ');
+  $('meta').textContent = [kindNames[r.disk.kind], size(r.disk.size), r.disk.bus, 'serial ' + serialOf(r, 'não lido')].join(' · ');
   $('verdict').className = tone; $('saved').textContent = nf(s.saved);
   $('headline').textContent = !s.saved ? 'Nada foi salvo' : s.stopped ? 'Recuperação parada no meio' : tone === 'good' ? 'Tudo que foi escolhido voltou' : 'Voltou, com perdas';
   $('advice').textContent = 'Abra os arquivos importantes pra conferir: vir com o tamanho certo não garante que o conteúdo está inteiro.';

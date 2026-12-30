@@ -311,7 +311,7 @@ public static class Eraser
         return result;
     }
 
-    internal sealed class PhysicalDisk : IRawDisk, IDisposable
+    internal sealed class PhysicalDisk : IRawDisk, IQuickDisk, IDisposable
     {
         private const uint Lock = 0x90018, Dismount = 0x90020, DeleteLayout = 0x7C100, UpdateProperties = 0x70140,
             GetLayout = 0x70050, ManageDataSet = 0x2D9404, SetAttributes = 0x7C0F4;
@@ -354,6 +354,13 @@ public static class Eraser
             if (wipe) Native.Ioctl(_disk, DeleteLayout, [], 0);
             Native.Ioctl(_disk, UpdateProperties, [], 0);
         }
+
+        /// <summary>O disco diz que não aceita gravação.</summary>
+        public bool ReadOnly => Native.Ioctl(_disk, 0x70024, [], 0) is null && System.Runtime.InteropServices.Marshal.GetLastPInvokeError() == 19;
+        private readonly long _born = Stopwatch.GetTimestamp();
+        double IQuickDisk.Clock => Stopwatch.GetElapsedTime(_born).TotalSeconds;
+        int IQuickDisk.Read(long at, int count, out double ms) => _io.Transfer(_disk, at, count, out ms);
+        int IQuickDisk.Write(long at, int count, out double ms) => _io.Transfer(_disk, at, count, out ms, true);
 
         public void Flush() => Native.FlushFileBuffers(_disk);
         public int FlushAll() => Native.FlushFileBuffers(_disk) ? 0 : System.Runtime.InteropServices.Marshal.GetLastPInvokeError();
