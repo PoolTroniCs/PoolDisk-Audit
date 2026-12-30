@@ -217,3 +217,4 @@ pre{max-height:210px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;b
 .check{display:flex!important;gap:12px;align-items:flex-start}.check input{margin-top:5px}.check b,.check small{display:block}.check small{color:var(--dim);font-size:14px}
 #watchAlerts{max-height:min(230px,28vh);overflow:auto;margin-top:8px}#watch[aria-pressed=true]{color:var(--good);border-color:var(--good)}#watchBox .small{font-size:14px;color:var(--dim)}
 #compareBox .grid2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.top .who,.top .who>div{min-width:0}.top .actions{flex:none}#meta{overflow-wrap:anywhere}
