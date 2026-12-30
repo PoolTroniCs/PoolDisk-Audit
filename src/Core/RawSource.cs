@@ -14,6 +14,8 @@ public abstract class RawSource
     public abstract long Size { get; }
     /// <summary>Tenta cada pedacinho de um trecho ruim. Na busca fica desligado, senão um disco ruim levaria dias.</summary>
     public bool Patient { get; set; }
+    /// <summary>Disco nas últimas ou cópia incompleta: não sai lendo pontos sorteados só pra dar diagnóstico.</summary>
+    public bool Careful { get; protected init; }
     /// <summary>Posição e tamanho sempre alinhados. Devolve 0 ou o erro do Windows.</summary>
     protected abstract int ReadAligned(long at, Span<byte> data);
 
@@ -99,37 +101,48 @@ internal sealed class ImageSource(string path, CancellationToken ct) : RawSource
     protected override int ReadAligned(long at, Span<byte> data) { ct.ThrowIfCancellationRequested(); _file.Position = at; _file.ReadExactly(data); return 0; }
     public void Dispose() => _file.Dispose();
 }
+
+/// <summary>Só pra teste: um arquivo que falha, trava e cai em pontos marcados, na linha "erro posição" de um .txt ao lado.</summary>
+internal sealed class FakeFragile(string path) : IFragile
+{
+    private readonly FileStream _file = File.OpenRead(path);
+    private readonly (int Error, long At)[] _bad = [.. File.ReadAllLines(path + ".txt").Select(l => l.Split(' ')).Select(p => (int.Parse(p[0]), long.Parse(p[1])))];
+    public int Read(long at, Span<byte> data)
+    {
+        foreach (var (error, spot) in _bad) if (spot >= at && spot < at + data.Length) { File.AppendAllText(path + ".log", $"{error} {at} {data.Length}\n"); return error; }
+        _file.Position = at; _file.ReadExactly(data); return 0;
+    }
+    public bool Return() => !File.Exists(path + ".morto");
+    public void Dispose() => _file.Dispose();
+}
 #endif
 
-/// <summary>Um disco de verdade, aberto só pra leitura.</summary>
-internal sealed class DiskSource : RawSource, IDisposable
+/// <summary>Um disco de verdade, aberto só pra leitura. Se cair, espera o mesmo disco voltar.</summary>
+internal sealed class SturdyDisk(DiskInfo disk, CancellationToken ct, int timeout = 15) : IFragile
 {
-    private Microsoft.Win32.SafeHandles.SafeFileHandle _disk;
-    private readonly DiskInfo _info; private int _falls;
-    private readonly RawIo _io; private readonly CancellationToken _ct;
-    public override long Size { get; }
-    public DiskSource(DiskInfo disk, CancellationToken ct) { _info = disk; Size = disk.Size; _disk = DiskTester.OpenDisk(disk); _io = new RawIo(ct); _ct = ct; }
-    protected override int ReadAligned(long at, Span<byte> data)
+    private Microsoft.Win32.SafeHandles.SafeFileHandle _disk = DiskTester.OpenDisk(disk);
+    private readonly RawIo _io = new(ct, timeout);
+
+    public int Read(long at, Span<byte> data)
     {
-        _ct.ThrowIfCancellationRequested();
+        ct.ThrowIfCancellationRequested();
         var error = _io.Transfer(_disk, at, data.Length, out _);
-        _ct.ThrowIfCancellationRequested();
+        ct.ThrowIfCancellationRequested();
         if (error == 0) _io.Data[..data.Length].CopyTo(data);
-        // Disco morrendo cai num trecho ruim e volta sozinho: espera ele e trata o trecho como perdido.
-        return Native.IsDisconnected(error) && Return() ? 23 : error; // 23: não deu pra ler
+        return error;
     }
 
-    /// <summary>Espera o mesmo disco voltar, conferindo modelo e serial. Sem serial não dá pra ter certeza, então desiste.</summary>
-    private bool Return()
+    /// <summary>Confere modelo e serial. Sem serial não dá pra ter certeza de que é o mesmo, então desiste.</summary>
+    public bool Return()
     {
-        if (_info.Serial.Length == 0 || ++_falls > 40) return false;
+        if (disk.Serial.Length == 0) return false;
         _disk.Dispose();
         for (var clock = System.Diagnostics.Stopwatch.StartNew(); clock.Elapsed.TotalSeconds < 60;)
         {
-            if (_ct.WaitHandle.WaitOne(1500)) _ct.ThrowIfCancellationRequested();
+            if (ct.WaitHandle.WaitOne(1500)) ct.ThrowIfCancellationRequested();
             try
             {
-                if (DiskDetector.List().FirstOrDefault(d => RescueState.TargetOf(d) == RescueState.TargetOf(_info) && d.Size == _info.Size) is not { } back) continue;
+                if (DiskDetector.List().FirstOrDefault(d => RescueState.TargetOf(d) == RescueState.TargetOf(disk) && d.Size == disk.Size) is not { } back) continue;
                 _disk = DiskTester.OpenDisk(back); return true;
             }
             catch (System.ComponentModel.Win32Exception) { } // ainda está voltando
@@ -137,4 +150,17 @@ internal sealed class DiskSource : RawSource, IDisposable
         return false;
     }
     public void Dispose() { _io.Dispose(); _disk.Dispose(); }
+}
+
+internal sealed class DiskSource(DiskInfo disk, CancellationToken ct) : RawSource, IDisposable
+{
+    private readonly SturdyDisk _disk = new(disk, ct); private int _falls;
+    public override long Size => disk.Size;
+    protected override int ReadAligned(long at, Span<byte> data)
+    {
+        var error = _disk.Read(at, data);
+        // Disco morrendo cai num trecho ruim e volta sozinho: trata o trecho como perdido e segue.
+        return Native.IsDisconnected(error) && ++_falls <= 40 && _disk.Return() ? 23 : error; // 23: não deu pra ler
+    }
+    public void Dispose() => _disk.Dispose();
 }

@@ -15,7 +15,7 @@ function receive(m) {
     for (const id of state.keys()) if (!disks.some(d => d.id === id)) state.delete(id);
     if (!disks.some(d => d.id === current)) current = disks[0]?.id ?? null;
     if (target && !disks.some(d => d.id === target)) { target = null; closeErase(); }
-    if (asking && !disks.some(d => d.id === asking)) { asking = null; for (const x of ['readBox', 'prepareBox', 'stableBox', 'selfBox', 'rescueBox', 'photoBox', 'recoverBox', 'leftBox', 'sureBox']) if ($(x).open) $(x).close(); } // tiraram o disco com a janela aberta
+    if (asking && !disks.some(d => d.id === asking)) { asking = null; for (const x of ['readBox', 'prepareBox', 'stableBox', 'selfBox', 'imageBox', 'rescueBox', 'photoBox', 'recoverBox', 'leftBox', 'sureBox']) if ($(x).open) $(x).close(); } // tiraram o disco com a janela aberta
     if (goal && !disks.some(d => d.id === goal)) { goal = null; for (const x of ['sureBox', 'rescueBox']) if ($(x).open) $(x).close(); }
     drawList(); drawView(); return;
   }
@@ -73,6 +73,9 @@ function receive(m) {
     case 'recoverSaved': { const r = m.saved; s.busy = null; s.failed = false; s.good = !r.failed && !r.damaged;
       s.message = `${r.stopped ? 'Você parou. Já salvei' : 'Salvei'} ${nf(r.saved)} arquivos (${bytes(r.bytes)}).` + (r.damaged ? ` ${nf(r.damaged)} vieram com pedaço faltando.` : '') + (r.empty ? ` ${nf(r.empty)} só tinham zeros e não salvei.` : '')
         + (r.blocked ? ` ${nf(r.blocked)} estão bloqueados.` : '') + (r.failed ? ` ${nf(r.failed)} falharam.` : '') + ' Abra alguns pra conferir. O resumo está na pasta.'; chime(s.good ? 'bom' : 'cuidado'); break; }
+    case 'imageSetup': if (m.id === current && !s.busy) openImage(m); return;
+    case 'imageFolder': if (m.path) imageTo = m.path; $('imageError').textContent = m.error ?? ''; $('imageError').hidden = !m.error; readyToImage(); return;
+    case 'imageDone': s.busy = null; s.failed = false; s.good = m.good; s.message = m.message; chime(m.good ? 'bom' : 'cuidado'); break;
     case 'prepared': s.busy = null; s.resume = null; s.good = true; s.failed = false; s.message = `Disco pronto pra usar: letra ${m.letter}:, em ${m.system}.`; chime('bom'); break;
     case 'canceled': s.busy = null; s.failed = s.good = false; s.message = 'Você parou o teste.'; break;
     case 'error': s.busy = null; s.good = false; s.message = m.message; s.failed = !!m.unexpected; break;
@@ -110,6 +113,8 @@ function kindBadge(d) {
   return e;
 }
 
+const isCopy = d => d.id.startsWith('copia|');
+
 function drawList() {
   $('disks').replaceChildren(...disks.map(d => {
     const b = el('button', null, 'disk'); b.dataset.id = d.id;
@@ -119,7 +124,7 @@ function drawList() {
     return b;
   }));
   for (const d of disks) updateItem(d.id);
-  $('all').disabled = !disks.length;
+  $('all').disabled = !disks.some(d => !isCopy(d));
 }
 
 function updateItem(id) {
@@ -208,6 +213,12 @@ function drawView() {
   $('meta').textContent = [s.nick && (r?.smart?.model ?? d.model), size(d.size), d.bus, 'serial ' + (r?.smart?.serial ?? (d.serial || 'não informado'))].filter(Boolean).join(' · ');
   $('go').textContent = s.busy ? 'Parar' : r ? 'Analisar de novo' : 'Analisar';
   $('go').classList.toggle('stop', !!s.busy); $('go').disabled = s.busy === 'prepare';
+  const copy = isCopy(d), part = d.copy && !d.copy.done;
+  if (copy && !s.busy) $('go').textContent = 'Recuperar arquivos';
+  if (copy) $('meta').textContent = [size(d.size), d.copy.path].join(' · ');
+  $('nick').hidden = copy; $('image').hidden = d.isSystem; $('image').disabled = !!s.busy || (!admin && !copy);
+  $('image').textContent = copy ? 'Tirar da lista' : part ? `Continuar cópia (${pctText(d.copy)})` : 'Resgate pra arquivo';
+  $('image').title = copy ? 'Os arquivos da cópia continuam na pasta' : !admin ? 'Abra o app como administrador' : 'Pra disco morrendo: copia tudo pra um arquivo em outro disco, sem analisar antes';
   $('pdf').disabled = !!s.busy || !r;
   $('write').disabled = !!s.busy || !r || v.level === 'ruim' || !d.letters.length;
   $('write').title = !r ? 'Analise o disco primeiro' : v.level === 'ruim' ? 'Bloqueado: gravar pode terminar de matar um disco ruim'
@@ -244,8 +255,9 @@ function drawView() {
     $('lifeText').textContent = v.lifeText ?? '';
     if (s.fresh) { s.fresh = false; void box.offsetWidth; box.classList.add('reveal'); }
   } else {
-    $('stageName').textContent = 'Pronto'; $('headline').textContent = 'Bora analisar?';
-    $('advice').textContent = 'Leio a saúde, a superfície e a velocidade. A análise não grava nada no disco.';
+    $('stageName').textContent = copy ? 'Cópia de resgate' : 'Pronto'; $('headline').textContent = copy ? pctText(d.copy) + ' copiado' : 'Bora analisar?';
+    $('advice').textContent = copy ? (part ? 'Ainda não terminou. Pra continuar, ligue o disco original e escolha ele na lista.' : d.copy.pct < 100 ? 'O resto não leu.' : 'Está completa.') + ' Os arquivos saem daqui, sem o disco original.'
+      : 'Leio a saúde, a superfície e a velocidade. A análise não grava nada no disco.';
   }
 
   $('report').hidden = !r || s.busy === 'analyze' || s.busy === 'erase';
@@ -394,7 +406,7 @@ function chip(s, t, now, tone) {
   g.globalAlpha = 1; s.busy ? percent(s, tone) : pulse(t, tone, 70);
 }
 function percent(s, tone) { // no meio do desenho: o que está rodando e quanto já foi
-  const name = s.pause ? 'PAUSADO' : s.live ? { Zerando: 'ZERANDO', Conferindo: 'CONFERINDO', Gravando: 'GRAVANDO', 'Lendo tudo': 'LENDO', Estabilidade: 'ESTABILIDADE', Copiando: 'RESGATANDO', 'Buscando arquivos': 'BUSCANDO', 'Procurando restos': 'PROCURANDO', Salvando: 'SALVANDO', 'Voltando nos pulados': 'VOLTANDO', 'Insistindo nos difíceis': 'INSISTINDO' }[s.live.stage] ?? 'GRAVAÇÃO' : { write: 'GRAVAÇÃO', read: 'PREPARANDO', stable: 'PREPARANDO', rescue: 'PREPARANDO', recover: 'PROCURANDO', target: 'RECEBENDO', self: 'AUTOTESTE', prepare: 'FORMATANDO', capacity: 'PREPARANDO', erase: s.pct ? 'ANALISANDO' : 'PREPARANDO' }[s.busy] ?? 'ANALISANDO';
+  const name = s.pause ? 'PAUSADO' : s.live ? { Zerando: 'ZERANDO', Conferindo: 'CONFERINDO', Gravando: 'GRAVANDO', 'Lendo tudo': 'LENDO', Estabilidade: 'ESTABILIDADE', Copiando: 'RESGATANDO', 'Buscando arquivos': 'BUSCANDO', 'Procurando restos': 'PROCURANDO', Salvando: 'SALVANDO', 'Voltando nos pulados': 'VOLTANDO', 'Insistindo nos difíceis': 'INSISTINDO', 'Copiando os arquivos': 'COPIANDO', 'Copiando o resto': 'COPIANDO' }[s.live.stage] ?? 'GRAVAÇÃO' : { write: 'GRAVAÇÃO', read: 'PREPARANDO', stable: 'PREPARANDO', rescue: 'PREPARANDO', recover: 'PROCURANDO', target: 'RECEBENDO', self: 'AUTOTESTE', image: 'COPIANDO', prepare: 'FORMATANDO', capacity: 'PREPARANDO', erase: s.pct ? 'ANALISANDO' : 'PREPARANDO' }[s.busy] ?? 'ANALISANDO';
   g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = tone; g.shadowBlur = 18; g.fillStyle = '#ffffff';
   g.font = '700 82px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(Math.floor(s.pct) + '%', 0, 24);
   g.shadowBlur = 0; g.fillStyle = tone; g.font = '600 25px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(name, 0, 62);
@@ -407,9 +419,9 @@ function pulse(t, tone, w) {
   g.beginPath(); beat.forEach(([x, y], n) => g[n ? 'lineTo' : 'moveTo'](x * w, y * w * k)); g.stroke(); g.shadowBlur = 0;
 }
 
-$('go').onclick = () => of(current).busy ? post({ cmd: 'cancel', id: current }) : analyze(current);
+$('go').onclick = () => of(current).busy ? post({ cmd: 'cancel', id: current }) : isCopy(disks.find(d => d.id === current)) ? $('recover').onclick() : analyze(current);
 $('write').onclick = () => { const s = of(current); Object.assign(s, { busy: 'write', heat: null, pause: null, pct: 0, live: null, stage: 'Testando a gravação', message: '' }); updateItem(current); drawView(); post({ cmd: 'write', id: current }); };
-$('all').onclick = () => disks.forEach(d => analyze(d.id));
+$('all').onclick = () => disks.filter(d => !isCopy(d)).forEach(d => analyze(d.id));
 $('pdf').onclick = () => savePdf({ id: current });
 $('label').onclick = () => askLabels({ id: current });
 $('labelMany').onclick = () => askLabels(null);
@@ -458,7 +470,7 @@ $('labelNo').onclick = () => $('labelBox').close();
 $('labelYes').onclick = () => { $('labelBox').close(); savePdf({ items: labelItems.filter(x => x.on).map(x => x.item), copies: Math.floor(+$('labelCopies').value), paper: $('labelPaper').value, printer: $('labelPrinter').value }, 'labels'); };
 // Teste completo de leitura e preparo. Guarda o disco escolhido: a lista pode mudar com a janela aberta.
 let asking = null;
-const about = id => { const d = disks.find(x => x.id === id), r = of(id).report; return [of(id).nick, r.smart?.model ?? d.model, size(d.size), 'serial ' + (r.smart?.serial ?? (d.serial || 'não informado'))].filter(Boolean).join(' · '); };
+const about = id => { const d = disks.find(x => x.id === id), r = of(id).report; return [of(id).nick, r?.smart?.model ?? d.model, size(d.size), 'serial ' + (r?.smart?.serial ?? (d.serial || 'não informado'))].filter(Boolean).join(' · '); };
 function begin(id, busy, stage) { Object.assign(of(id), { busy, heat: null, pause: null, pct: 0, live: null, stage, message: '', failed: false, good: false }); updateItem(id); drawView(); }
 $('read').onclick = () => {
   asking = current; const d = disks.find(x => x.id === asking), r = of(asking).report, real = r.speed.map(p => p.mbps).filter(x => r.disk.kind !== 'hdd' || x <= 300);
@@ -474,13 +486,29 @@ $('self').onclick = () => { asking = current; $('selfDisk').textContent = about(
 $('selfNo').onclick = () => $('selfBox').close();
 $('selfYes').onclick = () => { $('selfBox').close(); begin(asking, 'self', 'Começando o autoteste'); post({ cmd: 'selfTest', id: asking, full: document.querySelector('[name=selfMode]:checked').value === 'long' }); };
 
+// Resgate pra arquivo: vale antes de analisar, porque num disco morrendo cada leitura conta
+let imageTo = null, imageOld = null;
+$('image').onclick = () => { const d = disks.find(x => x.id === current); post({ cmd: isCopy(d) ? 'imageForget' : 'imageSetup', id: current }); };
+function openImage(m) {
+  asking = m.id; imageOld = m.copy; imageTo = m.folder ?? imageTo;
+  $('imageDisk').textContent = about(asking); $('imageSerial').hidden = m.serial; $('imageError').hidden = true;
+  $('imageHave').hidden = !imageOld; $('imageWhere').hidden = !!imageOld;
+  if (imageOld) $('imageHave').textContent = `Já tenho ${pctText(imageOld)} em ${imageOld.path}. ` + (imageOld.done ? 'Posso insistir mais uma vez no que falhou, inclusive nos pontos que travaram o disco.' : 'Continuo daí, sem reler o que já veio.');
+  $('imageYes').textContent = !imageOld ? 'Começar a cópia' : imageOld.done ? 'Insistir no que faltou' : 'Continuar cópia';
+  readyToImage(); $('imageBox').showModal(); $('imageNo').focus({ preventScroll: true }); $('imageBox').scrollTop = 0;
+}
+function readyToImage() { $('imageFolder').textContent = imageTo ?? 'escolha uma pasta em outro disco'; $('imageYes').disabled = imageOld ? imageOld.good === imageOld.size : !imageTo; }
+$('imagePick').onclick = () => post({ cmd: 'imagePick', id: asking });
+$('imageNo').onclick = () => $('imageBox').close();
+$('imageYes').onclick = () => { $('imageBox').close(); if (of(asking).busy) return; Object.assign(of(asking), { cells: [], total: 400 }); begin(asking, 'image', 'Preparando a cópia'); post({ cmd: 'image', id: asking }); };
+
 // Resgate: o disco ruim é o da tela, e o destino é escolhido na lista
 let goal = null;
 const hardId = id => id.slice(id.indexOf('|') + 1); // sem o número do Windows, que muda
 $('rescue').onclick = () => {
   asking = current; goal = null; const from = disks.find(d => d.id === asking), p = of(asking).rescue;
   $('rescueDisk').textContent = about(asking); $('rescueNoResume').hidden = !!of(asking).report.smart?.serial;
-  const others = disks.filter(d => d.id !== asking);
+  const others = disks.filter(d => d.id !== asking && !isCopy(d));
   $('rescueList').replaceChildren(...(others.length ? others.map(d => {
     const s = of(d.id), r = s.report, back = p && hardId(d.id) === p.target;
     const no = d.isSystem ? 'É o disco do Windows' : d.size < from.size ? 'Menor que o disco ruim' : s.busy ? 'Ocupado agora' : !r ? 'Analise ele primeiro' : r.verdict.level === 'ruim' ? 'Está em vermelho' : '';

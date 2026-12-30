@@ -39,6 +39,9 @@ internal sealed class MainForm : Form
 #else
         null;
 #endif
+    private readonly CopyStore _copies = new(Path.Combine(DataFolder, "copias.json"));
+    private readonly ConcurrentDictionary<string, DiskInfo> _imaging = new(); // continua na lista mesmo se cair no meio
+    private string? _imageTo;
     private readonly ScanStore _scans = new(Path.Combine(DataFolder, "Buscas"));
     private const string PreviewHost = "https://previa.pooldisk/";
     private (string Url, byte[] Pdf)? _preview;
@@ -461,14 +464,30 @@ internal sealed class MainForm : Form
                 if (_reports.TryGetValue(id, out var rescued)) SendResume(id, rescued);
                 await SendDisksAsync();
                 break;
+            case "imageSetup" when id is not null:
+                var wants = await Task.Run(() => DiskDetector.List().Find(d => d.Id == id));
+                if (wants is null) break;
+                Send(new { type = "imageSetup", id, serial = wants.Serial.Length > 0, folder = _imageTo, copy = CopyStore.KeyOf(wants).Length > 0 ? _copies.For(wants) : null });
+                break;
+            case "imagePick" when id is not null:
+                using (var dialog = new FolderBrowserDialog { Description = "Onde guardar a cópia do disco", UseDescriptionForTitle = true, ShowNewFolderButton = true })
+                    if (dialog.ShowDialog(this) == DialogResult.OK)
+                        try { var from = DiskDetector.Require(id); CopyStore.CheckPlace(from, dialog.SelectedPath, from.Size); _imageTo = dialog.SelectedPath; Send(new { type = "imageFolder", id, path = _imageTo }); }
+                        catch (AppException e) { Send(new { type = "imageFolder", id, error = e.Message }); }
+                break;
+            case "image" when id is not null: await ImageAsync(id); break;
+            case "imageForget" when id is not null && id.StartsWith(CopyStore.Prefix) && !_running.ContainsKey(id):
+                _copies.Forget(id[CopyStore.Prefix.Length..]); await SendDisksAsync(); break;
             case "recoverOpen" when id is not null:
                 await RunAsync(id, ct =>
                 {
-                    if (!_reports.TryGetValue(id, out var report)) throw new AppException("Analise o disco antes de recuperar arquivos.");
-                    using var hold = OpenSource(DiskDetector.Require(id), ct); var source = hold.Source;
+                    if (ReportOf(id) is not { } report) throw new AppException("Analise o disco antes de recuperar arquivos.");
+                    using var hold = OpenSource(Require(id), ct); var source = hold.Source;
                     var last = -1;
                     var found = Recoverer.Open(source, report.Smart?.Model ?? report.Disk.Model, report.Verdict.Level == Level.Ruim,
                         (pct, stage) => { if ((int)pct != last) Send(new { type = "progress", id, pct = last = (int)pct, stage }); }, ct);
+                    if (source is ImageRescue { Info: var copy }) found.Diagnosis.Insert(0, new(copy.Done && copy.Good == copy.Size ? Level.Bom : Level.Cuidado, $"Cópia com {Math.Floor(copy.Pct * 100) / 100:0.##}% do disco",
+                        copy.Good == copy.Size ? "Está completa. O disco original não é mais preciso." : copy.Done ? "O resto não leu. Arquivo que passa por esses trechos vem com pedaço faltando." : "Ainda não terminou. Dá pra salvar o que já veio e continuar a cópia depois."));
                     if (HistoryStore.KeyOf(report) is { } key && _scans.Load(key, source.Size) is { } saved)
                     {
                         if (!Carver.StillThere(source, saved)) _scans.Delete(key); // o disco mudou depois da busca
@@ -484,8 +503,8 @@ internal sealed class MainForm : Form
                 var goOn = doc.RootElement.GetProperty("resume").GetBoolean();
                 await RunAsync(id, async ct =>
                 {
-                    if (!_reports.TryGetValue(id, out var report) || !_found.TryGetValue(id, out var found)) throw new AppException("Abra a recuperação de novo.");
-                    var disk = DiskDetector.Require(id) with { Kind = report.Disk.Kind };
+                    if (ReportOf(id) is not { } report || !_found.TryGetValue(id, out var found)) throw new AppException("Abra a recuperação de novo.");
+                    var disk = Require(id) with { Kind = report.Disk.Kind };
                     using var hold = OpenSource(disk, ct); var source = hold.Source;
                     var key = HistoryStore.KeyOf(report);
                     if (!goOn && key is not null) _scans.Delete(key);
@@ -516,7 +535,7 @@ internal sealed class MainForm : Form
             case "recoverPick" when id is not null:
                 using (var dialog = new FolderBrowserDialog { Description = "Onde salvar os arquivos recuperados", UseDescriptionForTitle = true, ShowNewFolderButton = true })
                     if (dialog.ShowDialog(this) == DialogResult.OK)
-                        try { Recoverer.CheckFolder(DiskDetector.Require(id), dialog.SelectedPath); _saveTo = dialog.SelectedPath; Send(new { type = "recoverFolder", id, path = _saveTo }); }
+                        try { Recoverer.CheckFolder(Require(id), dialog.SelectedPath); _saveTo = dialog.SelectedPath; Send(new { type = "recoverFolder", id, path = _saveTo }); }
                         catch (AppException e) { Send(new { type = "recoverFolder", id, error = e.Message }); }
                 break;
             case "recoverSave" when id is not null:
@@ -524,9 +543,9 @@ internal sealed class MainForm : Form
                 var (wanted, withDeleted) = (Chosen(doc.RootElement), doc.RootElement.GetProperty("deleted").GetBoolean());
                 await RunAsync(id, async ct =>
                 {
-                    if (!_reports.TryGetValue(id, out var report) || !_found.TryGetValue(id, out var found)) throw new AppException("Abra a recuperação de novo.");
+                    if (ReportOf(id) is not { } report || !_found.TryGetValue(id, out var found)) throw new AppException("Abra a recuperação de novo.");
                     if (_saveTo is not { } to) throw new AppException("Escolha a pasta onde salvar.");
-                    var disk = DiskDetector.Require(id) with { Kind = report.Disk.Kind };
+                    var disk = Require(id) with { Kind = report.Disk.Kind };
                     Recoverer.CheckFolder(disk, to); // confere de novo: a letra pode ter mudado de disco
                     using var hold = OpenSource(disk, ct); var source = hold.Source;
                     var folder = Path.Combine(to, Recoverer.SafeName($"Recuperados {report.Smart?.Model ?? disk.Model} {DateTime.Now:yyyy-MM-dd HH-mm-ss}"));
@@ -587,7 +606,7 @@ internal sealed class MainForm : Form
                 name = found.Tree[node].Name;
                 var bytes = await Task.Run(() =>
                 {
-                    using var hold = OpenSource(DiskDetector.Require(id), stop.Token); var source = hold.Source;
+                    using var hold = OpenSource(Require(id), stop.Token); var source = hold.Source;
                     return Recoverer.Peek(source, found.Tree[node], 25 << 20, stop.Token);
                 });
                 if (bytes is null) { }
@@ -602,11 +621,62 @@ internal sealed class MainForm : Form
     }
 
     private sealed record Held(RawSource Source) : IDisposable { public void Dispose() => (Source as IDisposable)?.Dispose(); }
-    private static Held OpenSource(DiskInfo disk, CancellationToken ct) =>
+    private Held OpenSource(DiskInfo disk, CancellationToken ct) => disk.Copy is { } copy && disk.Id.StartsWith(CopyStore.Prefix) ? new(ImageRescue.Open(copy, ct)) :
 #if DEBUG
         Environment.GetEnvironmentVariable("POOLDISK_IMAGEM") is { Length: > 0 } image ? new(new ImageSource(image, ct)) :
 #endif
         new(new DiskSource(disk, ct));
+
+    private static IFragile OpenFragile(DiskInfo disk, CancellationToken ct) =>
+#if DEBUG
+        Environment.GetEnvironmentVariable("POOLDISK_FRAGIL") is { Length: > 0 } image ? new FakeFragile(image) :
+#endif
+        new SturdyDisk(disk, ct, 8);
+
+    /// <summary>Uma cópia aparece na lista como se fosse um disco, mas só a recuperação de arquivos aceita ela: o resto do app exige disco de verdade.</summary>
+    private static DiskInfo AsDisk(CopyInfo c) => new(CopyStore.Prefix + c.Path, -1, "Cópia: " + c.Model, c.Serial, c.Size, "Arquivo", c.Kind, false, []) { Copy = c };
+    private DiskInfo Require(string id) => !id.StartsWith(CopyStore.Prefix) ? DiskDetector.Require(id)
+        : _copies.Find(id[CopyStore.Prefix.Length..]) is { } c ? AsDisk(c) : throw new AppException("Não achei mais essa cópia. O arquivo pode ter sido movido ou o disco dele está desligado.");
+    private Report? ReportOf(string id) => id.StartsWith(CopyStore.Prefix)
+        ? _copies.Find(id[CopyStore.Prefix.Length..]) is { } c ? new() { Disk = AsDisk(c), Verdict = new(Level.Desconhecido, null, "Cópia de resgate", "", null, null, []) } : null
+        : _reports.GetValueOrDefault(id);
+
+    /// <summary>Resgate pra arquivo. Não analisa nem pede o SMART antes: num disco morrendo, cada comando conta.</summary>
+    private async Task ImageAsync(string id)
+    {
+        string? copyId = null;
+        await RunAsync(id, async ct =>
+        {
+            var disk = DiskDetector.Require(id);
+            if (disk.IsSystem) throw new AppException("O disco do Windows está em uso. Ligue ele em outro PC pra copiar.");
+#if DEBUG
+            if (Environment.GetEnvironmentVariable("POOLDISK_FRAGIL") is { Length: > 0 } fake) (disk, _imageTo) = (disk with { Size = new FileInfo(fake).Length }, Environment.GetEnvironmentVariable("POOLDISK_SALVAR"));
+#endif
+            var info = CopyStore.KeyOf(disk).Length > 0 ? _copies.For(disk) : null;
+            if (info is not null) CopyStore.CheckPlace(disk, Path.GetDirectoryName(info.Path)!, info.Done ? 0 : info.Size - info.Good);
+            else info = CopyStore.New(disk, _imageTo ?? throw new AppException("Escolha a pasta onde guardar a cópia."));
+            var before = info.Good;
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            if (!_running.TryAdd(copyId = CopyStore.Prefix + info.Path, stop)) { copyId = null; throw new AppException("Essa cópia está sendo usada agora. Espere terminar."); }
+            _found.TryRemove(copyId, out _); _imaging[id] = disk with { Copy = info };
+            var last = -1; ImageResult done;
+            using (var image = ImageRescue.Start(info, OpenFragile(disk, ct), ct))
+            {
+                CopyStore.Write(info); _copies.Add(info.Path);
+                image.Cell = (index, state) => Send(new { type = "surface", id, index, total = ImageRescue.Cells, state, keep = true });
+                done = await Task.Factory.StartNew(() => image.Run((pct, stage) => { if ((int)pct != last) Send(new { type = "progress", id, pct = last = (int)pct, stage }); },
+                    live => Send(new { type = "writeProgress", id, live.Pct, live })), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            }
+            var pct = $"{Math.Floor(info.Pct * 100) / 100:0.##}%";
+            Send(new { type = "imageDone", id, good = !done.Stopped && done.Missing == 0, message = done.Stopped
+                ? $"Você parou com {pct} do disco copiado. O que já veio está salvo: dá pra continuar depois ou abrir a cópia agora."
+                : $"Cópia pronta, com {pct} do disco. " + (done.Missing > 0 ? $"{done.Missing / 1024:N0} KB não leram" + (done.Falls > 0 ? $", e o disco travou {done.Falls} {(done.Falls == 1 ? "vez" : "vezes")}" : "") + ". " : "")
+                  + $"Já pode desligar o PC e tirar o disco. Pra pegar os arquivos, abra \"Cópia: {info.Model}\" na lista." });
+        });
+        if (copyId is not null) _running.TryRemove(copyId, out _);
+        _imaging.TryRemove(id, out _);
+        await SendDisksAsync();
+    }
 
     private void SendRecovery(string id, Recovery found) => Send(new { type = "recovery", id, found.Diagnosis, files = found.Tree.Count - 1, found.Scanned,
         paused = found.Paused is { } p ? new { Pct = 100.0 * p.Read / p.Size, p.When } : null });
@@ -737,7 +807,7 @@ internal sealed class MainForm : Form
         if (rest is not null) _rests[id] = rest;
         var watch = new ThermalWatch(limit, heat => { Send(new { type = "temp", id, heat }); rest?.See(heat.C); });
         var readable = last.Smart?.Temperature is not null;
-        if (!readable) Send(new { type = "temp", id, heat = new Heat(null, 0, 0, HeatLevel.Normal, false, []) });
+        if (!readable && disk.Number >= 0) Send(new { type = "temp", id, heat = new Heat(null, 0, 0, HeatLevel.Normal, false, []) });
         try
         {
             var result = await Task.Factory.StartNew(() => work(live =>
@@ -862,12 +932,18 @@ internal sealed class MainForm : Form
 
     private async Task SendDisksAsync()
     {
-        var disks = await Task.Run(DiskDetector.List);
+        var disks = await Task.Run(() =>
+        {
+            var copies = _copies.All();
+            var real = DiskDetector.List().Select(d => CopyStore.KeyOf(d) is { Length: > 0 } key ? d with { Copy = copies.Find(c => c.Key == key) } : d).ToList();
+            real.AddRange(_imaging.Values.Where(x => !real.Exists(d => d.Id == x.Id)));
+            return real.Concat(copies.Select(AsDisk)).ToList();
+        });
         foreach (var gone in _found.Keys.Except(disks.Select(d => d.Id)).ToList()) if (!_running.ContainsKey(gone)) _found.TryRemove(gone, out _);
         foreach (var gone in _keys.Keys.Except(disks.Select(d => d.Id)).ToList()) _keys.TryRemove(gone, out _); // no mesmo adaptador pode entrar outro disco
         Send(new { type = "disks", disks });
         SendNicks();
-        _ = Task.Run(() => IdentifyAsync(disks));
+        _ = Task.Run(() => IdentifyAsync(disks.Where(d => d.Number >= 0 && !_imaging.ContainsKey(d.Id)).ToList()));
     }
 
     private string? KeyOf(string id) => _keys.TryGetValue(id, out var key) ? key : _reports.TryGetValue(id, out var r) ? HistoryStore.KeyOf(r) : null;

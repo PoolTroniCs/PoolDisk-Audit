@@ -209,6 +209,35 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
         Check("Trecho ruim não leva junto o vizinho bom", near && !gone && sore.Read(0, new byte[1 << 20]) is > 0 and <= 4096);
         Check("Pedacinho ruim não é tentado sem parar", tries == 1);
     }
+    {
+        // Resgate pra arquivo: disco que falha, trava, cai e some
+        var dying = new byte[(40 << 20) + 5 * 512]; new Random(9).NextBytes(dying); Array.Clear(dying, 8 << 20, 3 << 20);
+        var bench = Path.Combine(temp, "copia"); Directory.CreateDirectory(bench);
+        CopyInfo Sheet(string name) => new() { Path = Path.Combine(bench, name + ".img"), Model = "TESTE", Key = "k", Size = dying.Length };
+        bool Same(string file, params (long At, int Length)[] lost) { var got = File.ReadAllBytes(file); var want = (byte[])dying.Clone(); foreach (var (at, length) in lost) Array.Clear(want, (int)at, length); return got.AsSpan().SequenceEqual(want); }
+        ImageResult Go(CopyInfo i, Dying d, CancellationToken c = default) { using var m = ImageRescue.Start(i, d, c); m.RestMs = 0; return m.Run((_, _) => { }, _ => { }); }
+        var bad4 = (20L << 20) + 12288; var hang = 30L << 20;
+        var info = Sheet("a"); var sick = new Dying(dying) { Bad = { [bad4] = 23, [hang + 4096] = 21 } }; var first = Go(info, sick);
+        Check("Resgate pra arquivo: copia tudo e perde só o que não lê", Same(info.Path, (bad4, 4096), (hang, 65536)) && first is { Stopped: false, Falls: >= 1 } && first.Missing == 4096 + 65536 && info.Done && info.Good == dying.Length - first.Missing);
+        Check("Resgate pra arquivo: não relê o que já veio", sick.Again == 0);
+        sick = new Dying(dying); Go(info, sick);
+        Check("Resgate pra arquivo: insiste no que faltou e completa, só lendo isso", Same(info.Path) && info.Good == dying.Length && sick.Bytes == 4096 + 65536);
+        info = Sheet("b"); sick = new Dying(dying) { Bad = { [hang] = 1167 }, Gone = true }; var fell = false;
+        try { Go(info, sick); } catch (AppException) { fell = true; }
+        var kept = info.Good; sick = new Dying(dying); Go(info, sick);
+        Check("Resgate pra arquivo: disco sumiu, guarda e continua depois", fell && kept > 25 << 20 && info.Good >= dying.Length - 65536 && sick.Bytes <= dying.Length - kept);
+        var halted = true;
+        for (var after = 1; after < 60; after += 7)
+        {
+            info = Sheet("c" + after); using var cut = new CancellationTokenSource(); var left = after; var run1 = Go(info, new Dying(dying) { Before = () => { if (--left == 0) cut.Cancel(); } }, cut.Token);
+            var run2 = Go(info, new Dying(dying)); halted &= run1.Stopped && !run2.Stopped && Same(info.Path) && run2.Missing == 0;
+        }
+        Check("Resgate pra arquivo: parar em qualquer ponto e continuar dá a mesma cópia", halted);
+        var shelf = new CopyStore(Path.Combine(bench, "copias.json")); shelf.Add(info.Path); CopyStore.Write(info); var sheet = shelf.Find(info.Path)!;
+        using (var only = ImageRescue.Open(sheet, default)) { var some = new byte[70000]; Check("Resgate pra arquivo: a cópia abre sem o disco", only.Read(12345, some) == 0 && some.AsSpan().SequenceEqual(dying.AsSpan(12345, 70000)) && sheet.Pct == 100); }
+        shelf.Forget(info.Path); Check("Resgate pra arquivo: tirar da lista não apaga a cópia", shelf.All().Count == 0 && File.Exists(info.Path));
+        Directory.Delete(bench, true);
+    }
     Check("Disco vazio é avisado", Recoverer.Open(new MemorySource(new byte[8 << 20]), "SSD BOM", false, (_, _) => { }, default).Diagnosis.Exists(d => d.Title.Contains("vazio")));
     Recoverer.Scan(source, recovery, _ => { }, (_, _) => { }, default);
     var output = Path.Combine(Path.GetTempPath(), "pda-" + Guid.NewGuid().ToString("N"));
@@ -702,4 +731,16 @@ sealed class FileSource(FileStream file) : RawSource // o VHD fixo é o disco in
 {
     public override long Size => file.Length - 512;
     protected override int ReadAligned(long at, Span<byte> d) { file.Position = at; file.ReadExactly(d); return 0; }
+}
+sealed class Dying(byte[] data) : IFragile
+{
+    public Dictionary<long, int> Bad = []; public bool Gone; public Action? Before; public long Bytes; public int Again; private readonly HashSet<long> _seen = [];
+    public int Read(long at, Span<byte> d)
+    {
+        Before?.Invoke(); foreach (var (spot, error) in Bad) if (spot >= at && spot < at + d.Length) return error;
+        for (var i = at; i < at + d.Length; i += 4096) if (!_seen.Add(i)) Again++;
+        Bytes += d.Length; data.AsSpan((int)at, d.Length).CopyTo(d); return 0;
+    }
+    public bool Return() => !Gone;
+    public void Dispose() { }
 }

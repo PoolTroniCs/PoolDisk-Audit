@@ -7,7 +7,11 @@ public enum Level { Desconhecido, Bom, Cuidado, Ruim }
 
 public sealed record DiskInfo(
     string Id, int Number, string Model, string Serial, long Size, string Bus,
-    DiskKind Kind, bool IsSystem, string[] Letters);
+    DiskKind Kind, bool IsSystem, string[] Letters)
+{
+    /// <summary>A cópia em arquivo desse disco, se tiver. Só pra tela.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public CopyInfo? Copy { get; init; }
+}
 
 public sealed record SmartAttribute(int Id, string Name, int Value, int Worst, int Threshold, string Raw, bool FailingNow, bool FailedBefore = false);
 

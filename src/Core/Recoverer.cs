@@ -36,7 +36,7 @@ public static partial class Recoverer
 
         // Amostra: o disco está lendo? Tem alguma coisa gravada?
         int failed = 0, empty = 0; const int points = 100; var spot = new byte[64 << 10];
-        for (var i = 0; i < points; i++)
+        for (var i = 0; i < points && !s.Careful; i++)
         {
             ct.ThrowIfCancellationRequested(); progress(i * .1, "Vendo se o disco está lendo");
             if (s.Read((long)((i + .5) / points * Math.Max(0, s.Size - spot.Length)) / Align * Align, spot) > 0) failed++;
@@ -88,7 +88,7 @@ public static partial class Recoverer
 
     private static (Level, (string Title, string Text)?) Describe(RawSource s, Part p)
     {
-        var d = new byte[4096]; if (s.Read(p.Start, d) > 0) return (Level.Ruim, ("o começo não lê", "Faça o Resgate pra outro disco primeiro."));
+        var d = new byte[4096]; if (s.Read(p.Start, d) > 0) return (Level.Ruim, ("o começo não lê", s.Careful ? "Faça a Busca por tipo." : "Faça o Resgate pra outro disco primeiro."));
         if (d.AsSpan(3, 8).SequenceEqual("-FVE-FS-"u8)) return (Level.Cuidado, ("protegida com BitLocker", "Desbloqueie no Windows com a senha ou a chave de recuperação. Sem ela, ninguém lê os arquivos."));
         if (d.AsSpan(82, 5).SequenceEqual("FAT32"u8)) return (Level.Cuidado, ("FAT32 muito estragado", "Não consegui abrir a lista de arquivos. Faça a Busca por tipo."));
         if (U16(d, 1080) == 0xEF53) return (Level.Cuidado, ("Linux (ext4)", "Ainda não leio a lista de arquivos desse formato. A Busca por tipo funciona."));
