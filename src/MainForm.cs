@@ -304,7 +304,7 @@ internal sealed class MainForm : Form
                     var (read, heat) = await WatchedAsync(id, disk, report, "writeProgress", (tick, rest) => ReadTester.RunOnDisk(disk, tick,
                         (index, state) => Send(new { type = "surface", id, index, total = ReadTester.Cells, state }), ct, rest), true, CruiseWork.Leitura);
                     // Parou sem achar nada: não prova nada, então não entra no resultado. Defeito achado sempre entra.
-                    if (read is { Stopped: true, Bad: 0 }) throw new AppException($"Você parou em {100.0 * read.Read / read.Size:0.#}%. Até ali, nenhum defeito. Esse teste não continua de onde parou.");
+                    if (read is { Stopped: true, Bad: 0 }) throw new AppException($"Você parou em {100.0 * read.Read / read.Size:0.#}%. Até ali, nenhum setor com defeito.{(read.Pace?.Areas is { Count: > 0 } slowOnes ? $" Trechos lentos: {string.Join("; ", slowOnes.Take(5).Select(a => $"{a.From / 1e9:N0} a {a.To / 1e9:N0} GB ({a.Mbps:N0} MB/s)"))}." : "")} Esse teste não continua de onde parou.");
                     report.FullRead = read;
                     Judge(report, heat);
                     SaveAndSend(id, report);

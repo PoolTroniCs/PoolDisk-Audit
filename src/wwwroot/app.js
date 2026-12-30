@@ -165,7 +165,7 @@ function drawLive(s) {
   $('bar').firstElementChild.style.transform = `scaleX(${s.pct / 100})`;
   $('liveStats').replaceChildren(...[
     ['Progresso', nf(Math.floor(s.pct * 10) / 10, 1) + '%'], ['Média', speedText(l.average) + ' MB/s'], ['Falta', span(l.secondsLeft)],
-    ['Mais lenta', speedText(s.range[0]) + ' MB/s'], ['Mais rápida', speedText(s.range[1]) + ' MB/s'], ...(l.slow ? [['Engasgos', nf(l.slow) + (l.slowBusy ? `, ${nf(l.slowBusy)} com PC ocupado` : '')]] : []), l.reads != null ? ['Leituras', nf(l.reads)] : l.missing != null ? ['Ainda sem ler', bytes(l.missing)] : ['Feito', `${size(l.done)} de ${size(l.total)}`]
+    ['Mais lenta', speedText(s.range[0]) + ' MB/s'], ['Mais rápida', speedText(s.range[1]) + ' MB/s'], ...(l.slow ? [['Engasgos', nf(l.slow) + (l.slowBusy ? `, ${nf(l.slowBusy)} com PC ocupado` : '')]] : []), ...(l.areas ? [['Trechos lentos', nf(l.areas)]] : []), l.reads != null ? ['Leituras', nf(l.reads)] : l.missing != null ? ['Ainda sem ler', bytes(l.missing)] : ['Feito', `${size(l.done)} de ${size(l.total)}`]
   ].map(([k, x]) => { const e = el('div'); e.append(el('dt', k), el('dd', x)); return e; }));
   const c = $('graph').getContext('2d'), W = 1000, H = 260, base = 226, top = 22;
   const points = s.graph.map((p, i) => p && [i * W / (slices - 1), p.sum / p.n]).filter(Boolean);
@@ -723,8 +723,8 @@ function openRevive(m) {
 function reviveFound(m) {
   const hdd = of(m.id).report?.disk.kind === 'hdd', zones = hdd ? m.zones : [];
   const where = zones.map(z => `${nf(z.from / 1e9)} a ${nf(z.to / 1e9)} GB`).join(', ');
-  const found = [m.weak && `${nf(m.weak)} ${m.weak === 1 ? 'ponto ruim' : 'pontos ruins'}`, zones.length && `${nf(zones.length)} ${zones.length === 1 ? 'trecho que engasgou' : 'trechos que engasgaram'} (${where})`].filter(Boolean).join(' e ');
-  const wide = hdd && m.scattered ? ' Os engasgos estão espalhados pelo disco todo, então não dá pra fugir deles.' : '';
+  const found = [m.weak && `${nf(m.weak)} ${m.weak === 1 ? 'ponto ruim' : 'pontos ruins'}`, zones.length && `${nf(zones.length)} ${zones.length === 1 ? 'trecho lento' : 'trechos lentos'} (${where})`].filter(Boolean).join(' e ');
+  const wide = hdd && m.scattered ? ' Os trechos lentos estão espalhados pelo disco todo, então não dá pra fugir deles.' : '';
   return found ? `No teste de ${date(m.when)} achei ${found}. Leva poucos minutos.${wide}` : wide ? `No teste de ${date(m.when)} não achei ponto ruim fixo.${wide} Isolar não resolve.` : `O teste de ${date(m.when)} não achou ponto ruim. Dá pra usar Preparar disco, sem perder espaço.`;
 }
 $('reviveNo').onclick = () => $('reviveBox').close();
@@ -881,6 +881,7 @@ const goals = [
 ];
 // Novidades de cada versão, em português simples. Toda versão nova entra aqui: os testes conferem.
 const news = [
+  ['0.20.0', ['Agora eu mapeio os trechos lentos do disco inteiro. Volto em cada um pra confirmar, e o Dar sobrevida consegue isolar.']],
   ['0.19.0', ['Comparo a velocidade de ler com a de gravar. Num HD bom elas são quase iguais: se só uma cai, eu digo qual e em que parte do disco.']],
   ['0.18.0', ['Se um HD travar demais, eu aviso que pode ser batida de agulha e peço pra você escutar ele.', 'Dar sobrevida agora isola os trechos que engasgam e aproveita o que está bom dos dois lados.', 'Depois de cada atualização, esta tela conta o que mudou.']],
   ['0.17.0', ['Enquanto o disco trabalha, eu mostro se a velocidade está normal pra ele.', 'Ao continuar um zeramento, o gráfico volta de onde parou.']],

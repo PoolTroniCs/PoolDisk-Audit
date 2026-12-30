@@ -16,6 +16,8 @@ public sealed record Live(string Stage, double Pct, double Mbps, double Average,
     public int SlowBusy { get; init; }
     /// <summary>Travadas longas sem ninguém disputando: podem ser a cabeça de leitura tentando de novo.</summary>
     public int Hangs { get; init; }
+    /// <summary>Trechos compridos e lentos achados até agora.</summary>
+    public int Areas { get; init; }
     /// <summary>Segundos trabalhando, sem contar as pausas.</summary>
     public double Clock { get; init; }
     /// <summary>Outro programa usa o disco agora, ou o processador está cheio.</summary>

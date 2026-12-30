@@ -68,7 +68,7 @@ public static class Reviver
         {
             var read = list.Select(r => r.FullRead).OfType<ReadResult>().Where(f => f.When > e.When && f.Size == size && f.Read == size && !f.Stopped && f.SkippedBytes * 10 <= size && f.BadAt.Count == f.Bad).MaxBy(f => f.When);
             if (!e.FullCheck && read is null) continue;
-            var zones = (e.Pace?.Zones ?? []).Concat(read?.Pace?.Zones ?? []).ToList();
+            var zones = Join([.. Zones(e.Pace), .. Zones(read?.Pace), .. read?.Pace?.Areas.Count > 0 ? [] : FromMap(read, size)]);
             // Engasgo em tudo quanto é canto não é um lugar ruim: isolar só jogaria espaço fora.
             var scattered = zones.Sum(z => z.To - z.From + 2 * Gap(size)) > size / 4;
             return new()
@@ -78,6 +78,24 @@ public static class Reviver
             };
         }
         return null;
+    }
+
+    private static IEnumerable<SlowZone> Zones(PaceResult? p) => p is null ? [] : p.Zones.Concat(p.Areas.Select(a => new SlowZone(a.From, a.To, 1)));
+
+    /// <summary>Os testes antigos só guardaram o desenho do disco. Serve do mesmo jeito, só que com pedaços maiores.</summary>
+    private static IEnumerable<SlowZone> FromMap(ReadResult? read, long size)
+    {
+        for (var i = 0; i < (read?.Map.Length ?? 0); i++)
+            if (read!.Map[i] == 'l') yield return new((long)((double)i / read.Map.Length * size), (long)((double)(i + 1) / read.Map.Length * size), 1);
+    }
+
+    /// <summary>Junta trechos que se encostam, pra não contar o mesmo lugar duas vezes.</summary>
+    private static List<SlowZone> Join(IEnumerable<SlowZone> zones)
+    {
+        var list = new List<SlowZone>();
+        foreach (var z in zones.OrderBy(z => z.From))
+            if (list.Count > 0 && z.From <= list[^1].To) list[^1] = new(list[^1].From, Math.Max(list[^1].To, z.To), list[^1].Count + z.Count); else list.Add(z);
+        return list;
     }
 
     // Num HD o defeito costuma crescer pros vizinhos, por isso a folga dos dois lados.

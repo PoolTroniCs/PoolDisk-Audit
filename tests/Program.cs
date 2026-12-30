@@ -275,6 +275,28 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
         Check("Isolar: junta o zeramento com o Teste completo feito depois", pairMap is { Errors: 1, Weak: [_], Zones: [_], Scattered: false } && Reviver.MapOf([With(WipedMap(true, d0), null)], tb) is { Weak: [] });
         Check("Isolar: engasgo no disco inteiro não vira trecho isolado", Reviver.MapOf([With(WipedMap(true, d0, new SlowZone(0, tb, 90)), null)], tb) is { Scattered: true, Zones: [] });
 
+        // Mapa de trechos lentos, num HD de 1 TB que perde velocidade até o final
+        double Hdd(double x) => 180 - 95 * x;
+        SpeedMap Mapped(Func<double, double> rate, Func<double, bool>? pc = null, double until = 1) { var m = new SpeedMap { Size = tb }; for (var i = 0; i < 4000 * until; i++) { var x = i / 4000.0; m.Add((long)(x * tb), 4 << 20, (4 << 20) / 1e3 / rate(x), pc?.Invoke(x) ?? false); } return m; }
+        Check("Mapa: HD bom do começo ao fim não tem trecho lento", Mapped(Hdd).Areas().Count == 0);
+        var lazy = Mapped(x => x is >= .11 and < .13 ? 16 : Hdd(x)).Areas();
+        Check("Mapa: área comprida a 16 MB/s é achada no lugar certo", lazy is [{ Mbps: > 15 and < 17, Normal: > 150 }] && Math.Abs(lazy[0].From - .11 * tb) < .002 * tb && Math.Abs(lazy[0].To - .13 * tb) < .002 * tb);
+        Check("Mapa: acha ainda no meio do teste, e vizinhos viram um só", Mapped(x => x is >= .11 and < .13 && (int)(x * 1000) % 3 != 0 ? 16 : Hdd(x), until: .3).Found == 1);
+        Check("Mapa: com o PC ocupado não culpa o disco", Mapped(x => x is >= .11 and < .13 ? 16 : Hdd(x), x => x is >= .11 and < .13).Areas().Count == 0);
+        Pace Drive(Func<long, bool> slowAt) { var p = new Pace(); p.Use(new() { Size = tb }); for (long at = 0; at < tb; at += tb / 20000 / 4096 * 4096) p.See(at, 4 << 20, slowAt(at) ? 260 : 25); return p; }
+        var inPit = Drive(at => at is > 110_000_000_000 and < 130_000_000_000);
+        Check("Mapa: lentidão contínua, que não é engasgo, agora aparece e é confirmada", inPit.Finish((at, _) => at is > 110_000_000_000 and < 130_000_000_000 ? 260 : 30, default) is { Slow: 0, Areas: [{ Again: true }] });
+        Check("Mapa: se na volta responde bem, não condena", inPit.Finish((_, _) => 35, default) is { Areas: [{ Again: false }] } fineAgain && VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd, fullRead: new() { Size = tb, Read = tb, Pace = fineAgain }).Score == 100);
+        var slowRead = Scan(d0.AddHours(3)); slowRead.Pace = new() { Areas = [new() { From = 110_000_000_000, To = 130_000_000_000, Mbps = 16, Normal = 170, Again = true }] };
+        var away = Reviver.MapOf([With(WipedMap(false, d0, zoned[0]), null), With(null, slowRead)], tb)!; var kept = Reviver.Choose(tb, DiskKind.Hdd, [], away.Zones);
+        Check("Mapa: a sobrevida isola o trecho lento da leitura e o da gravação", away.Zones.Count == 2 && kept.Count == 3 && kept.All(x => away.Zones.All(z => x.Start >= z.To || x.Start + x.Length <= z.From)));
+        var oldScan = Scan(d0.AddHours(3)); oldScan.Map = new string('o', 45) + "lll" + new string('o', 352);
+        Check("Mapa: o desenho de um teste antigo também serve", Reviver.MapOf([With(WipedMap(false, d0), oldScan)], tb) is { Zones: [{ } oldZone] } && oldZone.From is > 112_000_000_000 and < 113_000_000_000 && oldZone.To is > 119_000_000_000 and < 121_000_000_000);
+        var cellsSeen = new List<string>(); ReadTester.Run(4L << 30, DiskKind.Hdd, (at, n) => (0, at is > 1L << 30 and < 5L << 28 ? 300 : 25), _ => { }, (_, c) => cellsSeen.Add(c), default);
+        Check("Mapa: o desenho pinta de lento a área devagar, e só ela", cellsSeen.Count(c => c == "slow") is > 15 and < 30);
+        var mapDisk = Eraser.Run(new MemoryDisk(200 << 20, -1, false), false, _ => { }, default, pace: new Pace());
+        Check("Mapa: zeramento segue normal com o mapa ligado", mapDisk is { Passed: true, Pace: not null });
+
         // Batida de agulha
         SmartData Mech(string model, long seek, long spin = 0, long timeout = 24) => new() { Model = model, Passed = true, Kind = DiskKind.Hdd, Attributes = [new(7, "Seek_Error_Rate", 89, 60, 45, seek.ToString(), false), new(10, "Spin_Retry_Count", 100, 100, 97, spin.ToString(), false), new(188, "Command_Timeout", 100, 100, 0, timeout.ToString(), false)] };
         Report Hd(SmartData s, int day = 5, int hangs = 0, bool? heard = null) { var r = Rep("0", day); r.Disk = r.Disk with { Kind = DiskKind.Hdd }; r.Smart = s; r.Heard = heard; if (hangs > 0) r.Erase = new() { Pace = new() { Hangs = hangs } }; return r; }

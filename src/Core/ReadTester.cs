@@ -16,6 +16,7 @@ public static class ReadTester
         var slowMs = kind == DiskKind.Hdd ? 1000 : 500;
         var trace = new SpeedTrace();
         var meter = new Meter(l => { trace.Add(l); report(l); }, "Lendo tudo", size, 0, 100);
+        pace?.Use(new() { Size = size }); var usual = new Queue<double>();
         var (current, cellMs, cellBytes, cellBad, cellSlow) = (0, 0d, 0L, false, false);
 
         void Close()
@@ -24,6 +25,13 @@ public static class ReadTester
             // Nenhum HD lê o prato a mais de 300 MB/s: a área está vazia e ele respondeu direto.
             var skip = kind == DiskKind.Hdd && !cellBad && cellBytes / 1e6 / Math.Max(1e-6, cellMs / 1000) > 300;
             if (skip) result.SkippedBytes += cellBytes;
+            // Um pedaço inteiro com menos da metade da velocidade dos anteriores também é lento, mesmo sem nenhuma travada longa.
+            var rate = cellBytes / Math.Max(1e-3, cellMs);
+            if (!skip && !cellBad)
+            {
+                if (usual.Count >= 5 && rate < .5 * usual.Order().ElementAt(usual.Count / 2) && pace?.Tell(new("", 0, 0, 0, 0, 0, 0)).Crowded != true) cellSlow = true;
+                else { usual.Enqueue(rate); if (usual.Count > 40) usual.Dequeue(); }
+            }
             var state = cellBad ? "bad" : cellSlow ? "slow" : skip ? "skip" : "ok";
             map[current] = state switch { "bad" => 'x', "slow" => 'l', "skip" => 'v', _ => 'o' };
             cell(current, state);

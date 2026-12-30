@@ -27,6 +27,9 @@ public sealed class EraseState
     /// <summary>Gráfico de velocidade até aqui, pra ele não recomeçar vazio ao continuar.</summary>
     public SpeedTrace? WriteTrace { get; set; }
     public SpeedTrace? ReadTrace { get; set; }
+    /// <summary>Onde estão os trechos lentos, gravando e conferindo.</summary>
+    public SpeedMap? WriteMap { get; set; }
+    public SpeedMap? ReadMap { get; set; }
 
     [JsonIgnore] public double Pct => Size == 0 ? 0 : (Checking ? 50 : 0) + (FullCheck ? 50.0 : 95.0) * Done / Size;
 }

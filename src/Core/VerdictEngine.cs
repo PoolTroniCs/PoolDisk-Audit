@@ -125,6 +125,13 @@ public static class VerdictEngine
             if (pace is null) continue;
             if (pace.Confirmed > 0) Add(pace.Confirmed >= 3 ? Level.Cuidado : Level.Bom, pace.Confirmed >= 3 ? 31 : 8, pace.Confirmed == 1 ? $"1 ponto lento de verdade {work}" : $"{pace.Confirmed} pontos lentos de verdade {work}",
                 $"Voltei nesses lugares e continuaram lentos: é o disco, não o PC. O primeiro fica em {pace.ConfirmedAt[0] / 1e9:0.#} GB.");
+            string Spot(SlowArea a) => $"{a.From / 1e9:N0} a {a.To / 1e9:N0} GB ({a.Mbps:N0} MB/s, onde o normal era {a.Normal:N0})";
+            string Few(List<SlowArea> l) => string.Join("; ", l.Take(3).Select(Spot)) + (l.Count > 3 ? $"; e mais {l.Count - 3}" : "");
+            var still = pace.Areas.Where(a => a.Again == true).ToList(); var others = pace.Areas.Where(a => a.Again != true).ToList();
+            if (still.Count > 0) Add(still.Count >= 3 ? Level.Cuidado : Level.Bom, still.Count >= 3 ? 31 : 8, still.Count == 1 ? $"1 trecho lento de verdade {work}" : $"{still.Count} trechos lentos de verdade {work}",
+                $"Voltei neles e continuaram devagar: {Few(still)}. O Dar sobrevida consegue isolar.");
+            if (others.Count > 0) Add(Level.Bom, 0, others.Count == 1 ? $"1 trecho ficou lento {work}" : $"{others.Count} trechos ficaram lentos {work}",
+                $"{Few(others)}. {(others.All(a => a.Again == false) ? "Na volta responderam bem, então não descontei." : "Não deu pra confirmar em todos.")} Se aparecerem no mesmo lugar em outro teste, é o disco.");
             if (pace.Passed > 0) Add(Level.Bom, 0, pace.Passed == 1 ? $"1 engasgo passageiro {work}" : $"{pace.Passed} engasgos passageiros {work}",
                 "Voltei nesses lugares e responderam rápido, então não descontei. " + (pace.Busy > 0 ? $"Em {pace.Busy}, outro programa usava o disco ou o processador estava cheio." : "O disco ou o PC só estava ocupado naquela hora."));
             if (pace.Resets > 0)

@@ -113,6 +113,8 @@ public sealed class PaceResult
     public int Hangs { get; set; }
     /// <summary>Regiões onde os engasgos se juntaram com o PC livre, mesmo que na volta tenham respondido bem.</summary>
     public List<SlowZone> Zones { get; set; } = [];
+    /// <summary>Trechos compridos bem mais lentos que os vizinhos.</summary>
+    public List<SlowArea> Areas { get; set; } = [];
 }
 
 /// <summary>Um trecho do disco com vários engasgos, em bytes.</summary>
@@ -128,7 +130,10 @@ public sealed class Pace(ILoad? load = null)
     private readonly Queue<double> _recent = []; private bool _busy; private int _row; private long _last = -1, _looked = Stopwatch.GetTimestamp();
     public List<SlowSpot> Spots { get; init; } = [];
 
-    public Live Tell(Live l) => l with { Crowded = _busy, Slow = Spots.Count, SlowBusy = Spots.Count(s => s.Busy), Hangs = Hangs };
+    public Live Tell(Live l) => l with { Crowded = _busy, Slow = Spots.Count, SlowBusy = Spots.Count(s => s.Busy), Hangs = Hangs, Areas = _maps.Sum(m => m.Found) };
+    private readonly List<SpeedMap> _maps = []; private SpeedMap? _map;
+    /// <summary>Daqui pra frente, anota a velocidade neste mapa. Nulo quando os pontos são sorteados.</summary>
+    public void Use(SpeedMap? map) { _map = map; if (map is not null) _maps.Add(map); }
     private int Hangs => Spots.Count(s => !s.Busy && s.Ms >= Knock.HangMs);
 
     /// <summary>Junta engasgos vizinhos. Com o PC ocupado não conta, e poucos soltos não formam região.</summary>
@@ -151,14 +156,45 @@ public sealed class Pace(ILoad? load = null)
         if (count < 1 << 20) return;
         var each = ms / count; var known = _recent.Count >= Enough; var normal = known ? _recent.Order().ElementAt(_recent.Count / 2) : 0;
         var slow = known && ms > Floor && each > Times * normal;
+        Mark(at, count, ms, slow);
         // Se ficou lento e assim continua, vira o novo normal: é uma área mais lenta, não uma fila de defeitos.
         if (slow && ++_row > 12) { _recent.Clear(); _row = 0; _recent.Enqueue(each); _last = at; return; }
         if (!slow) { _recent.Enqueue(each); if (_recent.Count > Window) _recent.Dequeue(); }
         if (!slow) { _row = 0; if (Stopwatch.GetElapsedTime(_looked).TotalSeconds >= 1) { _busy = load?.Look().Busy ?? false; _looked = Stopwatch.GetTimestamp(); } return; }
-        var busy = _busy = load?.Look().Busy ?? false; _looked = Stopwatch.GetTimestamp();
+        // O mapa pode ter acabado de olhar: olhar de novo logo em seguida não veria mais nada.
+        var busy = _busy = _known ? _busy : load?.Look().Busy ?? false; _known = false; _looked = Stopwatch.GetTimestamp();
         if (Spots.Count > 0 && Spots[^1] is { Again: null } last && at >= last.At && at - _last < Near) { _last = at; last.Busy |= busy; if (ms > last.Ms) (last.At, last.Count, last.Ms, last.Normal) = (at, count, ms, normal * count); return; }
         _last = at;
         if (Spots.Count < Most) Spots.Add(new() { At = at, Count = count, Ms = ms, Normal = normal * count, Busy = busy });
+    }
+
+    // Num pedaço lento, olha na hora se tinha alguém disputando: a última olhada pode ter até um segundo.
+    private void Mark(long at, int count, double ms, bool slow)
+    {
+        if (_map is null) return;
+        if (slow) { _busy = load?.Look().Busy ?? false; _looked = Stopwatch.GetTimestamp(); _known = true; }
+        _map.Add(at, count, ms, _busy);
+    }
+    private bool _known;
+
+    /// <summary>Volta em cada trecho lento, em 8 pontos espalhados, e vê se continua devagar.</summary>
+    private List<SlowArea> Recheck(Func<long, int, double?>? again, CancellationToken ct)
+    {
+        const int points = 8, most = 20; var clock = Stopwatch.StartNew(); var all = _maps.SelectMany(m => m.Areas()).OrderBy(a => a.From).ToList();
+        foreach (var a in all.OrderBy(a => a.Mbps / a.Normal).Take(again is null ? 0 : most))
+        {
+            if (ct.IsCancellationRequested || clock.Elapsed.TotalSeconds > 60) break;
+            // Ir e voltar entre pontos já custa uns milissegundos: só é lento se passar bem disso.
+            var limit = Math.Max(120, 3 * RawIo.Size / 1e3 / a.Normal); double total = 0; var failed = false; load?.Look();
+            for (var i = 0; i < points && !failed && !ct.IsCancellationRequested; i++)
+            {
+                var at = (a.From + (a.To - a.From - RawIo.Size) / points * i) / RawIo.Size * RawIo.Size;
+                if (again!(at, RawIo.Size) is { } ms) total += ms; else failed = true;
+            }
+            if (ct.IsCancellationRequested) break;
+            a.Again = failed ? true : total <= points * limit ? false : load?.Look().Busy == true ? null : true;
+        }
+        return all;
     }
 
     /// <summary>Volta nos lugares lentos. O teste devolve quantos ms levou, ou nulo se deu erro.</summary>
@@ -175,6 +211,6 @@ public sealed class Pace(ILoad? load = null)
             else { load?.Look(); ms = again(s.At, s.Count); var calm = !(load?.Look().Busy ?? false) || ms is null; s.Again = ms is null || ms > Math.Max(Floor, 3 * s.Normal) ? calm ? true : null : false; }
         }
         var sure = Spots.Where(s => s.Again == true).ToList(); var gone = Spots.Where(s => s.Again == false).ToList();
-        return new() { Slow = Spots.Count, Confirmed = sure.Count, Passed = gone.Count, Busy = gone.Count(s => s.Busy), ConfirmedAt = [.. sure.Select(s => s.At).Order().Take(100)], Hangs = Hangs, Zones = Group(Spots) };
+        return new() { Slow = Spots.Count, Confirmed = sure.Count, Passed = gone.Count, Busy = gone.Count(s => s.Busy), ConfirmedAt = [.. sure.Select(s => s.At).Order().Take(100)], Hangs = Hangs, Zones = Group(Spots), Areas = Recheck(again, ct) };
     }
 }

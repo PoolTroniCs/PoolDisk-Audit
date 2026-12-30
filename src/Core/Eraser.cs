@@ -144,6 +144,9 @@ public static class Eraser
         if (state.ReadTrace is not { Valid: true }) state.ReadTrace = new();
         var tell = report; report = l => { (l.Stage == "Zerando" ? state.WriteTrace : state.ReadTrace).Add(l); tell(l); };
         state.FullCheck = fullCheck;
+        if (state.WriteMap is not { Valid: true } || state.WriteMap.Size != disk.Size) state.WriteMap = new() { Size = disk.Size };
+        if (state.ReadMap is not { Valid: true } || state.ReadMap.Size != disk.Size) state.ReadMap = new() { Size = disk.Size };
+        pace?.Use(state.WriteMap);
         var result = new EraseResult
         {
             Size = disk.Size, FullCheck = fullCheck, WriteErrors = state.WriteErrors, ReadErrors = state.ReadErrors, NotZero = state.NotZero, WeakAt = [.. state.WeakAt],
@@ -199,7 +202,7 @@ public static class Eraser
         }
         else result.WriteMbps = disk.Size / 1e6 / Math.Max(.001, writeBefore);
 
-        pace?.Restart();
+        pace?.Restart(); pace?.Use(fullCheck ? state.ReadMap : null);
         var blocks = (disk.Size + Block - 1) / Block;
         var samples = fullCheck ? blocks : Math.Min(blocks, 1000);
         var first = state.Checking ? state.Done / Block : 0;
