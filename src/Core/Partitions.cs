@@ -6,7 +6,8 @@ namespace PoolDiskAudit.Core;
 
 /// <param name="Guard">Por que não dá pra apagar, formatar ou trocar a letra. Nulo quando dá.</param>
 /// <param name="Fresh">Ainda vai ser criada: só existe no plano.</param>
-public sealed record PartInfo(long Start, long Length, string Kind, string System, string Label, string Letter, long? Used, string? Guard = null, bool Fresh = false)
+/// <param name="Was">Onde estava antes de mover, pro desenho saber que é a mesma.</param>
+public sealed record PartInfo(long Start, long Length, string Kind, string System, string Label, string Letter, long? Used, string? Guard = null, bool Fresh = false, long Was = 0)
 {
     public long End => Start + Length;
 }
@@ -32,7 +33,7 @@ public sealed record DiskLayout(string Style, long Size, bool Extended, bool Win
     public string Stamp => Style + Size + string.Join("|", Parts.OrderBy(p => p.Start).Select(p => $"{p.Start}:{p.Length}:{p.System}:{p.Letter}"));
 }
 
-public sealed record PartStep(string Op, long Start = 0, long Length = 0, string? System = null, string? Name = null, string? Letter = null);
+public sealed record PartStep(string Op, long Start = 0, long Length = 0, string? System = null, string? Name = null, string? Letter = null, long To = 0);
 
 /// <summary>Lê a tabela de partições e faz a conta de cada mudança sem tocar no disco.</summary>
 public static partial class Partitions
@@ -89,6 +90,19 @@ public static partial class Partitions
                 if (s.Length > Room(d, part)) throw new AppException("Não tem espaço livre logo depois dela pra crescer tanto.");
                 if (s.Length == part.Length) throw new AppException("O tamanho é o mesmo.");
                 parts[i] = part with { Length = s.Length }; break;
+            case "move":
+                if (WhyStill(d, part) is { } still) throw new AppException(still);
+                var (lo, hi) = Span(d, part);
+                if (s.To % Mb != 0 || s.To < lo || s.To + part.Length > hi) throw new AppException("Ela não cabe nesse lugar.");
+                if (Math.Abs(s.To - part.Start) < 8 * Mb) throw new AppException("Mova pelo menos 8 MB.");
+                parts[i] = part with { Start = s.To, Was = part.Was > 0 ? part.Was : part.Start }; return d with { Parts = [.. parts.OrderBy(p => p.Start)] };
+            case "merge":
+                var gone = parts.Find(p => p.Start == s.To) ?? throw new AppException("Não achei a partição vizinha.");
+                if (WhyApart(d, part, gone) is { } no) throw new AppException(no);
+                var first = Math.Min(part.Start, gone.Start); if (gone.Start < part.Start) first = (first + Mb - 1) / Mb * Mb;
+                var free = (d with { Parts = [.. parts.Where(p => p != gone && p != part)] }).Gaps.Last(g => g.Start < Math.Max(part.Start, gone.Start));
+                parts[i] = part with { Start = first, Length = free.Start + free.Length - first, Used = part.Used + gone.Used, Was = part.Was > 0 ? part.Was : part.Start };
+                parts.Remove(gone); return d with { Parts = [.. parts.OrderBy(p => p.Start)] };
             default: throw new AppException("Mudança desconhecida.");
         }
         return d with { Parts = parts };
@@ -102,6 +116,36 @@ public static partial class Partitions
     public static string? WhyFixed(DiskLayout d, PartInfo p) => p.Fresh ? "Aplique antes de mudar o tamanho."
         : d.Extended ? "Esse disco usa partição estendida, um jeito antigo. Ainda não crio nem redimensiono nele."
         : p.Kind != "Dados" ? "Essa partição é do sistema." : p.System != "NTFS" ? "Só NTFS muda de tamanho sem perder arquivos." : null;
+
+    /// <summary>De onde até onde ela pode andar: o espaço livre dos dois lados.</summary>
+    public static (long From, long To) Span(DiskLayout d, PartInfo p)
+    {
+        var before = d.Gaps.FirstOrDefault(g => g.Start + g.Length <= p.Start && p.Start - g.Start - g.Length < Mb);
+        return (before?.Start ?? (p.Start + Mb - 1) / Mb * Mb, p.Start + Room(d, p));
+    }
+
+    public static string? WhyStill(DiskLayout d, PartInfo p) => p.Fresh ? "Aplique antes de mover." : p.Guard ?? (d.Windows ? "No disco do Windows eu não movo nada: o PC poderia não ligar mais."
+        : d.Extended ? "Esse disco usa partição estendida, um jeito antigo. Ainda não movo nada nele." : p.Start < 512 ? "Esse disco não tem tabela de verdade: a partição é ele inteiro."
+        : p.Kind != "Dados" ? "Essa partição é do sistema." : p.System is not ("NTFS" or "exFAT" or "FAT32") ? "Só movo NTFS, exFAT e FAT32." : null);
+
+    /// <summary>Por que a vizinha não pode entrar nela. Os arquivos da que some vão pra uma pasta da que fica.</summary>
+    public static string? WhyApart(DiskLayout d, PartInfo keep, PartInfo gone)
+    {
+        if (keep.Fresh || gone.Fresh) return "Aplique antes de juntar.";
+        if (d.Windows) return "No disco do Windows eu não junto partições.";
+        if (gone.Guard is { } why) return why;
+        if (gone.Start < keep.Start && WhyStill(d, keep) is { } still) return still;
+        if (WhyFixed(d, keep) is { } stuck) return keep.System == "NTFS" ? stuck : "A que fica precisa ser NTFS.";
+        if (gone.Kind != "Dados") return "A vizinha é do sistema.";
+        if (gone.System is not ("NTFS" or "exFAT" or "FAT32")) return "O Windows não abre a vizinha, então não dá pra salvar os arquivos dela.";
+        if (keep.Letter.Length == 0 || gone.Letter.Length == 0) return "As duas precisam ter letra.";
+        var (a, b) = (Math.Min(keep.Start, gone.Start), Math.Max(keep.Start, gone.Start));
+        if (keep == gone || d.Parts.Any(p => p.Start > a && p.Start < b)) return "Elas não estão uma do lado da outra.";
+        return keep.Length - (keep.Used ?? keep.Length) < (gone.Used ?? gone.Length) + 300 * Mb ? "Os arquivos da vizinha não cabem no espaço livre desta. Libere espaço antes." : null;
+    }
+
+    /// <summary>O volume que começa nesse ponto do disco, no formato que o CreateFile abre.</summary>
+    internal static string? VolumeAt(int number, long start) => Native.VolumeNames().FirstOrDefault(v => Extent(v.TrimEnd('\\')) is { } e && e.Disk == number && e.Start == start)?.TrimEnd('\\');
 
     private static void Loose(DiskLayout d, PartInfo p)
     {

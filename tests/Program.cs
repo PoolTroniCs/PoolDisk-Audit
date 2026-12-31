@@ -1020,6 +1020,8 @@ Check("Soltar: porta SATA fixa não bloqueia", HotSwap.WhyNot(new("i", 60, "M", 
 // Tudo que o app pede precisa virar botão na tela
 {
     var home = new[] { "..", "../../../..", "." }.Select(x => Path.Combine(x, "src")).First(x => File.Exists(Path.Combine(x, "PoolDiskAudit.csproj")));
+    var twice = new[] { "common.js", "app.js", "parts.js" }.Where(f => File.Exists(Path.Combine(home, "wwwroot", f))).SelectMany(f => System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(Path.Combine(home, "wwwroot", f)), @"(?m)^(?:const|let|(?:async )?function) +([\w$]+)").Select(m => m.Groups[1].Value)).GroupBy(n => n).Where(g => g.Count() > 1).Select(g => g.Key).ToList();
+    Check("Tela: nenhum nome repetido entre os arquivos " + string.Join(", ", twice), twice.Count == 0);
     var js = File.ReadAllText(Path.Combine(home, "wwwroot/app.js")); var table = js[js.IndexOf("const asks = [")..]; table = table[..table.IndexOf("];")];
     var ways = System.Text.RegularExpressions.Regex.Matches(table, @"\[/(.+?)/, '(\w+)'\]").Select(m => new System.Text.RegularExpressions.Regex(m.Groups[1].Value)).ToList();
     var begs = new System.Text.RegularExpressions.Regex(@"\b([Uu]se|[Cc]lique em|[Ff]aça (o|a|outro)|[Rr]epita (o|a)|[Rr]ode( o)?|direto em|mas) (?=[A-Z][a-zá-ú]+ )"); var loose = new System.Text.RegularExpressions.Regex(@"\b(repita|zere)[.:,]");
@@ -1050,6 +1052,49 @@ Check("Soltar: porta SATA fixa não bloqueia", HotSwap.WhyNot(new("i", 60, "M", 
     finally { Directory.Delete(room, true); }
 }
 
+// Mover: a luz cai em qualquer ponto, e a memória do disco grava só uma parte do que faltava
+{
+    const int U = 4096; var rnd = new Random(7); var lost = 0; var cuts = 0; var turnedBack = 0; var dir = Directory.CreateTempSubdirectory("pda-mover").FullName;
+    try
+    {
+        for (var round = 0; round < 240; round++)
+        {
+            var units = rnd.Next(20, 90); var length = units * U - rnd.Next(0, 7) * 512; var shift = rnd.Next(1, units + 20) * U; var left = rnd.Next(2) == 0; var (a, b) = left ? ((long)shift + U, (long)U) : ((long)U, (long)U + shift);
+            var disk = new CutDisk(U * 3 + units * U + shift, rnd); var map = new byte[(units + 7) / 8]; rnd.NextBytes(map); map[0] |= 1; var want = new byte[length]; rnd.NextBytes(want); want.CopyTo(disk.Bytes, (int)a);
+            var diary = new MoveStore(dir); var sums = Mover.Scan(disk, a, length, map, (_, _) => { }, default, U)!; diary.Begin(new() { Disk = "x", From = a, To = b, Length = length, Map = map }, sums);
+            var finished = false;
+            for (var tries = 0; tries < 60 && !finished; tries++)
+            {
+                var (_, _, done, rev) = diary.Load("x")!.Value; if (tries > 0 && done < units && rnd.Next(4) == 0) { diary.Save("x", units - done, !rev); (done, rev) = (units - done, !rev); turnedBack++; }
+                var (f, t2) = rev ? (b, a) : (a, b); disk.Fuse = int.MaxValue; if (!Mover.Holds(disk, t2, length, t2 < f, map, sums, done, U)) { lost++; break; }
+                disk.Fuse = tries > 40 ? int.MaxValue : rnd.Next(1, 60);
+                try { finished = Mover.Go(disk, f, t2, length, map, sums, done, d => diary.Save("x", d, rev), (_, _) => { }, default, U); if (finished) for (var u = 0; u < units; u++) if ((map[u >> 3] & (1 << (u & 7))) != 0) { var n = Math.Min(U, length - u * U); if (!disk.Bytes.AsSpan((int)t2 + u * U, n).SequenceEqual(want.AsSpan(u * U, n))) { lost++; break; } } }
+                catch (CutDisk.Dark) { cuts++; disk.Drop(); }
+            }
+            if (!finished) lost++; diary.Delete("x");
+        }
+        Check($"Mover: {cuts} quedas de luz e {turnedBack} voltas atrás, nenhum byte perdido", lost == 0 && cuts > 200 && turnedBack > 30);
+        var bad = new CutDisk(64 * U, rnd) { Broken = 20 * U }; string? told = null; try { Mover.Scan(bad, 10 * U, 30 * U, Shape.All(30L << 20), (_, _) => { }, default, U); } catch (AppException e) { told = e.Message; }
+        Check("Mover: pedaço que não lê é achado antes de mexer", told?.Contains("Não mexi em nada") == true);
+        var torn = new MoveStore(dir); torn.Begin(new() { Disk = "y", Length = 1 }, []); torn.Save("y", 5, false); torn.Save("y", 9, true); var pos = Directory.GetFiles(dir, "*.pos")[0]; var raw = File.ReadAllBytes(pos); raw[8] ^= 0xFF; File.WriteAllBytes(pos, raw);
+        Check("Mover: diário rasgado volta pro ponto anterior", torn.Load("y") is { Done: 5, Back: false }); torn.Delete("y"); Check("Mover: diário some no final", !torn.Has("y") && Directory.GetFiles(dir).Length == 0);
+    }
+    finally { Directory.Delete(dir, true); }
+    byte[] Boot(string name, int at, Action<byte[]> more) { var x = new byte[4096]; System.Text.Encoding.ASCII.GetBytes(name).CopyTo(x, at); x[510] = 0x55; x[511] = 0xAA; BitConverter.TryWriteBytes(x.AsSpan(11), (ushort)512); x[13] = 8; more(x); return x; }
+    var ntfs = Shape.Of(Boot("NTFS    ", 3, x => BitConverter.TryWriteBytes(x.AsSpan(40), 100L * 2048 - 1)), 100 << 20)!;
+    var bits = new byte[ntfs.Clusters / 8 + 1]; bits[0] = 1; bits[50 * 256 / 8] = 1; var used = ntfs.Used(bits, ntfs.Clusters, 100 << 20);
+    Check("Mover: copia só onde tem arquivo, e o final do NTFS", ntfs is { System: "NTFS", Cluster: 4096 } && used[0] == 1 && used[50 / 8] == 1 << 2 && used[99 / 8] == 1 << 3 && Cloner.Bytes(used) == 3 << 20);
+    Check("Mover: BitLocker e formato estranho recusados", Shape.Of(Boot("-FVE-FS-", 3, _ => { }), 1 << 30) is null && Shape.Of(new byte[4096], 1 << 30) is null);
+    var fat = Shape.Of(Boot("FAT32   ", 82, x => { x[14] = 32; x[16] = 2; BitConverter.TryWriteBytes(x.AsSpan(36), 1000u); BitConverter.TryWriteBytes(x.AsSpan(32), 1000000u); }), 1L << 30);
+    Check("Mover: FAT32 conta a partir da área dos arquivos", fat is { System: "FAT32", DataAt: 2032 * 512, Clusters: (1000000 - 2032) / 8 });
+    byte[] Line(bool gpt, long at, long len, byte type) { var x = new byte[144]; x[0] = (byte)(gpt ? 1 : 0); BitConverter.TryWriteBytes(x.AsSpan(8), at); BitConverter.TryWriteBytes(x.AsSpan(16), len); if (gpt) Guid.NewGuid().ToByteArray().CopyTo(x, 48); x[32] = type; return x; }
+    var head = new byte[48]; head[0] = 1; var gt = DiskTable.With(DiskTable.With(head, Line(true, 50 << 20, 10 << 20, 9)), Line(true, 1 << 20, 10 << 20, 9)); var id0 = DiskTable.Entry(gt, 50 << 20)![48..64];
+    var gm = DiskTable.With(DiskTable.Without(gt, 50 << 20), DiskTable.At(DiskTable.Entry(gt, 50 << 20)!, 20 << 20));
+    Check("Mover: na tabela muda só o lugar, a identidade fica", DiskTable.Rows(gt).Count == 2 && DiskTable.Rows(gm).Count == 2 && DiskTable.Entry(gm, 50 << 20) is null && DiskTable.Entry(gm, 20 << 20)![48..64].SequenceEqual(id0) && DiskTable.Overlaps(gm, 25 << 20, 26 << 20) && !DiskTable.Overlaps(gm, 30 << 20, 60 << 20));
+    Check("Clonar: a cópia ganha identidade própria", !DiskTable.Twin(DiskTable.Entry(gt, 50 << 20)!, true, "NTFS", 1 << 20)[48..64].SequenceEqual(id0) && DiskTable.Twin(DiskTable.Entry(gt, 50 << 20)!, false, "FAT32", 1 << 20)[32] == 0x0C);
+    var mt = new byte[48]; for (var i = 1; i <= 4; i++) mt = DiskTable.With(mt, Line(false, (long)i << 30, 1 << 30, 7)); var five = false; try { DiskTable.With(mt, Line(false, 9L << 30, 1 << 30, 7)); } catch (AppException) { five = true; }
+    Check("Mover: no MBR as outras não mudam de lugar na tabela", five && DiskTable.Rows(DiskTable.Without(mt, 2L << 30)).Count == 3 && DiskTable.Without(mt, 2L << 30).Length == mt.Length && BitConverter.ToInt64(DiskTable.Without(mt, 2L << 30), 48 + 2 * 144 + 8) == 3L << 30);
+}
 // Partições: a conta e o que não pode
 {
     const long MB = 1L << 20, GB = 1L << 30;
@@ -1082,6 +1127,14 @@ Check("Soltar: porta SATA fixa não bloqueia", HotSwap.WhyNot(new("i", 60, "M", 
     var mbr = new DiskLayout("MBR", 100 * GB, false, false, [.. Enumerable.Range(0, 4).Select(i => Pt(MB + i * 10 * GB, 10 * GB, ""))]);
     Check("Partições: MBR para em 4", No(mbr, new("create", 50 * GB, GB, "NTFS"), "4 partições") && No(mbr with { Extended = true }, new("resize", MB, 5 * GB), "estendida"));
     Check("Partições: não apaga partição que o Windows inventou", No(new("MBR", 32 * GB, false, false, [Pt(0, 32 * GB, "E", "")]), new("delete", 0), "Consertar e formatar"));
+    var tight = full with { Parts = [full.Parts[0] with { Start = MB + 5 * GB }, full.Parts[1] with { Start = 60 * GB }] };
+    Check("Partições: anda só no espaço livre dos lados", Partitions.Span(tight, tight.Parts[0]) is (MB, 60 * GB) && No(tight, new("move", MB + 5 * GB, To: 70 * GB), "não cabe") && Partitions.Plan(tight, new("move", MB + 5 * GB, To: MB)).Parts[0] is { Start: MB, Was: MB + 5 * GB });
+    Check("Partições: não move a do Windows nem a de sistema", win.Parts.All(p => No(win, new("move", p.Start, To: p.Start + 64 * MB), "")));
+    var pair = full with { Parts = [Pt(MB, 40 * GB, "E", "NTFS") with { Used = 10 * GB }, Pt(MB + 40 * GB, 20 * GB, "F", "exFAT") with { Used = 5 * GB }] };
+    Check("Partições: juntar soma as duas", Partitions.Plan(pair, new("merge", MB, To: MB + 40 * GB)).Parts is [{ Start: MB, Letter: "E", Used: 15 * GB } joined] && joined.Length == pair.Last - MB);
+    Check("Partições: juntar só se couber e se a que fica é NTFS", No(pair with { Parts = [pair.Parts[0] with { Used = 38 * GB }, pair.Parts[1]] }, new("merge", MB, To: MB + 40 * GB), "não cabem") && No(pair, new("merge", MB + 40 * GB, To: MB), "NTFS"));
+    var turned = pair with { Parts = [pair.Parts[0] with { System = "exFAT", Used = GB }, pair.Parts[1] with { System = "NTFS" }] };
+    Check("Partições: juntar na da direita anda pro começo", Partitions.Plan(turned, new("merge", MB + 40 * GB, To: MB)).Parts is [{ Start: MB, Letter: "F" }]);
     byte[] Raw(int style, int sign, params (long At, long Len, byte[] Type)[] rows) { var b = new byte[48 + 144 * 8]; BitConverter.TryWriteBytes(b.AsSpan(0), style); BitConverter.TryWriteBytes(b.AsSpan(4), style == 0 ? 4 : rows.Length); BitConverter.TryWriteBytes(b.AsSpan(8), sign); for (var i = 0; i < rows.Length; i++) { BitConverter.TryWriteBytes(b.AsSpan(48 + 144 * i + 8), rows[i].At); BitConverter.TryWriteBytes(b.AsSpan(48 + 144 * i + 16), rows[i].Len); rows[i].Type.CopyTo(b, 48 + 144 * i + 32); } return b; }
     Check("Partições: disco em branco é sem tabela, não MBR", Partitions.Table(Raw(0, 0)).Style == "RAW" && Partitions.Table(Raw(0, 0, (MB, GB, [7]))).Style == "MBR" && Partitions.Table(Raw(0, 99)).Style == "MBR");
     var kinds = Partitions.Table(Raw(1, 0, (GB, GB, new Guid("ebd0a0a2-b9e5-4433-87c0-68b6b72699c7").ToByteArray()), (MB, 100 * MB, new Guid("c12a7328-f81f-11d2-ba4b-00a0c93ec93b").ToByteArray()), (3 * GB, GB, new Guid("af9b60a0-1431-4f62-bc68-3311714a69ad").ToByteArray()))).Rows;
@@ -1245,4 +1298,22 @@ sealed class PlanSource(long size, FlashFormatter.Fat32Plan plan) : RawSource
         foreach (var (pos, data) in plan.Parts) for (var i = 0; i < data.Length; i++) if (pos + i >= at && pos + i < at + d.Length) d[(int)(pos + i - at)] = data[i];
         return 0;
     }
+}
+
+/// <summary>Disco de mentira com memória própria: quando a luz cai, só uma parte do que estava nela chega no prato.</summary>
+sealed class CutDisk(long size, Random rnd) : IBlocks
+{
+    public sealed class Dark : Exception;
+    public byte[] Bytes = new byte[size]; public int Fuse = int.MaxValue; public long Broken = -1; private readonly byte[] _data = new byte[16 * 4096]; private readonly List<(long At, byte[] Data)> _wet = [];
+    public Span<byte> Data => _data;
+    private void Burn() { if (Fuse != int.MaxValue && --Fuse <= 0) throw new Dark(); }
+    public int Read(long at, int count)
+    {
+        Burn(); if (Broken >= at && Broken < at + count) return 23; Bytes.AsSpan((int)at, count).CopyTo(_data);
+        foreach (var (w, d) in _wet) { var (lo, hi) = (Math.Max(at, w), Math.Min(at + count, w + d.Length)); if (lo < hi) d.AsSpan((int)(lo - w), (int)(hi - lo)).CopyTo(_data.AsSpan((int)(lo - at))); }
+        return 0;
+    }
+    public int Write(long at, int count) { Burn(); _wet.Add((at, _data[..count])); return 0; }
+    public int Flush() { Burn(); foreach (var (w, d) in _wet) d.CopyTo(Bytes, (int)w); _wet.Clear(); return 0; }
+    public void Drop() { foreach (var (w, d) in _wet) for (var i = 0; i < d.Length; i += 512) if (rnd.Next(2) == 0) d.AsSpan(i, Math.Min(512, d.Length - i)).CopyTo(Bytes.AsSpan((int)w + i)); _wet.Clear(); }
 }

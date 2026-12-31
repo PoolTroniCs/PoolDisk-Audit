@@ -108,9 +108,10 @@
       </div>
     </div>
     <div data-panel="parts" id="partPanel">
-      <div id="partHead"><p id="partAbout"></p><div class="legend" id="partKeys"><i data-fs="NTFS"></i>NTFS<i data-fs="exFAT"></i>exFAT<i data-fs="FAT32"></i>FAT32<i data-fs="sys"></i>sistema<i data-fs="gap"></i>livre</div></div>
+      <div id="partHead"><p id="partAbout"></p><div class="legend" id="partKeys"><i data-fs="NTFS"></i>NTFS<i data-fs="exFAT"></i>exFAT<i data-fs="FAT32"></i>FAT32<i data-fs="sys"></i>sistema<i data-fs="gap"></i>livre</div><button id="cloneDisk" class="ghost">Clonar disco</button></div>
       <div id="partMap" role="listbox" aria-label="Partições do disco"></div>
       <p id="partNote" class="warn" hidden></p>
+      <section id="partHalf" class="card" hidden><h4 id="halfTitle"></h4><p id="halfText"></p><div class="actions"><button id="halfDrop" class="ghost danger">Desistir</button><button id="halfBack" class="ghost">Voltar como estava</button><button id="halfGo" class="primary now">Continuar</button></div></section>
       <section id="partRun" class="card" role="status" hidden><h4 id="partRunTitle"></h4><div id="partRunBar"><i></i></div><ol id="partRunSteps"></ol><p id="partRunText" class="small"></p></section>
       <section id="partPick" class="card"><div><h4 id="partName"></h4><p id="partInfo"></p></div><div id="partActs"></div><p id="partWhy" class="small"></p></section>
       <section id="partPlan" class="card" hidden><h4>O que vai mudar</h4><ol id="partSteps"></ol><p class="small">Nada foi feito ainda. O desenho acima mostra como vai ficar.</p>
@@ -366,9 +367,17 @@
   <input id="flashName" type="text" maxlength="11" autocomplete="off" spellcheck="false">
   <div class="actions"><button id="flashNo" class="ghost">Cancelar</button><button id="flashYes" class="primary"></button></div>
 </dialog>
+<dialog id="cloneBox" aria-labelledby="cloneTitle">
+  <h3 id="cloneTitle"></h3>
+  <p id="cloneText"></p>
+  <fieldset class="options"><legend>Pra onde</legend><div id="cloneList"></div></fieldset>
+  <p id="cloneError" class="warn" hidden></p>
+  <div class="actions"><button id="cloneNo" class="ghost">Cancelar</button><button id="cloneYes" class="primary">Clonar</button></div>
+</dialog>
 <dialog id="partBox" aria-labelledby="partTitle">
   <h3 id="partTitle"></h3>
   <p id="partText"></p>
+  <fieldset class="options" id="partJoin"><legend>Qual delas fica?</legend><div id="joinList"></div></fieldset>
   <div id="partSizeBox"><div id="partMini"><i></i><i></i></div><input id="partRange" type="range" aria-label="Tamanho"><label id="partSizeName" for="partSize"></label><div id="partSizeRow"><input id="partSize" type="number" step="any"> GB <span id="partLimit"></span></div></div>
   <fieldset class="options" id="partFs"><legend>Formato</legend>
     <label><input type="radio" name="partSystem" value="NTFS" checked><span><b>NTFS</b><small>Pra usar só no Windows. É a única que muda de tamanho depois.</small></span></label>

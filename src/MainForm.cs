@@ -29,6 +29,7 @@ internal sealed class MainForm : Form
     private readonly HistoryStore _history = new(Path.Combine(DataFolder, "Historico"));
     private readonly EraseStore _erases = new(Path.Combine(DataFolder, "Zeramentos"));
     private readonly RescueStore _rescues = new(Path.Combine(DataFolder, "Resgates"));
+    private readonly MoveStore _moves = new(Path.Combine(DataFolder, "Mudancas"));
     private readonly NickStore _nicks = new(Path.Combine(DataFolder, "apelidos.json"));
     private readonly ConcurrentDictionary<string, string> _keys = new(); // disco conectado -> serial do SMART, vazio se não deu pra ler
     private readonly ConcurrentDictionary<string, HeatPause> _rests = new();
@@ -220,6 +221,11 @@ internal sealed class MainForm : Form
         using var doc = JsonDocument.Parse(message);
         var command = doc.RootElement.GetProperty("cmd").GetString();
         var id = doc.RootElement.TryGetProperty("id", out var v) ? v.GetString() : null;
+        // Com uma partição no meio do caminho, o disco parece vazio ali. Nada pode gravar nele até terminar.
+        if (command is "prepare" or "revive" or "flash" or "fixFlash" or "capacity" or "erase" or "audit" or "quick" or "rescue" or "clone")
+            foreach (var one in new[] { command == "rescue" ? null : id, doc.RootElement.TryGetProperty("target", out var aim) ? aim.GetString() : null })
+                if (one is not null && DiskDetector.List().Find(d => d.Id == one) is { } half && _moves.Has(RescueState.TargetOf(half)) && await Task.Run(() => _moves.Pending(half, Partitions.Read(half))) is not null)
+                { Send(new { type = "error", id, message = $"O {half.Model} tem uma partição no meio da mudança. Termine na aba Partições antes." }); return; }
         switch (command)
         {
             case "ready":
@@ -331,7 +337,7 @@ internal sealed class MainForm : Form
                 });
                 break;
             case "partLoad" when id is not null:
-                try { var table = await Task.Run(() => Partitions.Read(DiskDetector.Require(id))); Send(new { type = "parts", id, layout = table, free = FreeLetters() }); _ = Task.Run(PartitionRunner.WarmAsync); }
+                try { var table = await Task.Run(() => Partitions.Read(DiskDetector.Require(id))); var here = DiskDetector.Require(id); var half = _running.ContainsKey(id) ? null : await Task.Run(() => _moves.Pending(here, table)); Send(new { type = "parts", id, layout = table, free = FreeLetters(), half }); _ = Task.Run(PartitionRunner.WarmAsync); }
                 catch (AppException e) { Send(new { type = "parts", id, error = e.Message }); }
                 break;
             case "partPlan" when id is not null:
@@ -378,10 +384,84 @@ internal sealed class MainForm : Form
                             // O disco vai mudar: zeramento, teste ou resgate parado não pode mais continuar em cima dele.
                             if (i == 0) { _rescues.DeleteTo(RescueState.TargetOf(d)); if (_reports.TryGetValue(id, out var r) && HistoryStore.KeyOf(r) is { } key) { _erases.Delete(key); _scans.Delete(key); } }
                             Send(new { type = "progress", id, stage = text, step = i, pct = 100.0 * i / todo.Count });
-                        }, ct);
+                        }, ct, _moves, (i, l) => Send(new { type = "partLive", id, step = i, live = l, pct = (100.0 * i + l.Pct) / todo.Count }));
                         Send(new { type = "parted", id, good = true, text = n == 1 ? "Mudança pronta." : $"As {n} mudanças ficaram prontas." });
                     }
                     finally { await SendDisksAsync(); }
+                });
+                break;
+            case "partResume" when id is not null:
+                var undo = doc.RootElement.GetProperty("back").GetBoolean();
+                await RunAsync(id, async ct =>
+                {
+                    var d = DiskDetector.Require(id);
+                    try
+                    {
+                        var text = await PartitionRunner.ResumeAsync(d, _moves, undo, (_, stage) => Send(new { type = "progress", id, stage, pct = 0 }), (_, l) => Send(new { type = "partLive", id, live = l, pct = l.Pct }), ct);
+                        Send(new { type = "parted", id, good = true, text });
+                    }
+                    finally { await SendDisksAsync(); }
+                });
+                break;
+            case "partDrop" when id is not null && !_running.ContainsKey(id) && doc.RootElement.GetProperty("confirmed").GetBoolean():
+                try { _moves.Delete(RescueState.TargetOf(DiskDetector.Require(id))); Send(new { type = "parted", id, good = false, text = "Desisti daquela mudança. O espaço dela ficou livre." }); await SendDisksAsync(); }
+                catch (AppException e) { Send(new { type = "error", id, message = e.Message }); }
+                break;
+            case "cloneSetup" when id is not null:
+                try
+                {
+                    long? wantedPart = doc.RootElement.TryGetProperty("start", out var fromPart) ? fromPart.GetInt64() : null;
+                    Send(await Task.Run(() =>
+                    {
+                        var d = DiskDetector.Require(id); var from = Partitions.Read(d); var others = DiskDetector.List().Where(x => x.Number >= 0).ToList();
+                        var part = wantedPart is null ? null : from.Parts.Find(p => p.Start == wantedPart) ?? throw new AppException("Não achei essa partição.");
+                        if (part is not null && Cloner.WhyNot(part) is { } not) throw new AppException(not);
+                        string? Bad(DiskInfo x) => _reports.TryGetValue(x.Id, out var r) && r.Verdict.Level == Level.Ruim ? "Está em vermelho" : _running.ContainsKey(x.Id) && x.Id != id ? "Ocupado agora" : _moves.Has(RescueState.TargetOf(x)) ? "Tem uma mudança parada nele" : null;
+                        var spots = new List<object>();
+                        foreach (var x in others)
+                        {
+                            if (part is null) { if (x.Id != id) spots.Add(new { disk = x.Id, why = Cloner.WhyNot(d, from, x) ?? Bad(x) }); continue; }
+                            DiskLayout there; try { there = Partitions.Read(x); } catch (AppException) { continue; }
+                            var why = Bad(x) ?? (there.Style == "RAW" ? "Sem tabela: crie uma nele antes" : there.Extended ? "Usa partição estendida" : there.Style == "MBR" && there.Parts.Count >= 4 ? "MBR já com 4 partições" : null);
+                            var fits = there.Gaps.Where(g => g.Length >= part.Length).ToList();
+                            if (why is null && fits.Count == 0) why = "Sem espaço livre que caiba";
+                            if (why is not null) spots.Add(new { disk = x.Id, why }); else foreach (var g in fits) spots.Add(new { disk = x.Id, start = g.Start, length = g.Length });
+                        }
+                        return (object)new { type = "cloneSetup", id, start = wantedPart, spots };
+                    }));
+                }
+                catch (AppException e) { Send(new { type = "cloneSetup", id, error = e.Message }); }
+                break;
+            case "clone" when id is not null:
+                var (cloneTo, sureClone) = (doc.RootElement.GetProperty("target").GetString()!, doc.RootElement.GetProperty("confirmed").GetBoolean());
+                long? cloneStart = doc.RootElement.TryGetProperty("start", out var cs) ? cs.GetInt64() : null; var cloneAt = doc.RootElement.TryGetProperty("at", out var ca) ? ca.GetInt64() : 0;
+                await RunAsync(id, async ct =>
+                {
+                    Healthy(id); if (_reports.TryGetValue(cloneTo, out var there) && there.Verdict.Level == Level.Ruim) throw new AppException("O destino está em vermelho. Não vou pôr seus arquivos num disco que pode falhar.");
+                    var (from, to) = (DiskDetector.Require(id), DiskDetector.Require(cloneTo));
+                    using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct); var other = cloneTo != id;
+                    if (other && !_running.TryAdd(cloneTo, stop)) throw new AppException("O disco de destino está ocupado com outro trabalho. Espere terminar.");
+                    try
+                    {
+                        void Tick(Live l) => Send(new { type = "partLive", id, live = l, pct = l.Pct });
+                        _found.TryRemove(cloneTo, out Recovery? _); _rescues.DeleteTo(RescueState.TargetOf(to)); if (there is not null && HistoryStore.KeyOf(there) is { } key) { _erases.Delete(key); _scans.Delete(key); if (cloneStart is null) { _reads.Delete(key); _rescues.Delete(key); } }
+                        Task<bool> Work(Func<bool> f) => Task.Factory.StartNew(f, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                        if (cloneStart is { } start)
+                        {
+                            if (!sureClone) throw new AppException("Faltou confirmar.");
+                            var part = Partitions.Read(from).Parts.Find(p => p.Start == start) ?? throw new AppException("Não achei essa partição.");
+                            if (!await Work(() => Cloner.Partition(from, part, to, cloneAt, Tick, stop.Token))) throw new AppException("Você parou o clone. O original está igual, e o destino continua com o espaço livre.");
+                            await PartitionRunner.SettleAsync(to, cloneAt, ""); var made = Partitions.Read(to).Parts.Find(p => p.Start == cloneAt);
+                            Send(new { type = "parted", id, good = true, text = $"Clone pronto e conferido: {PartitionRunner.Name(part)} também está em {made?.Letter}: no {to.Model}." });
+                        }
+                        else
+                        {
+                            if (!await Work(() => Cloner.Disk(from, to, sureClone, Tick, stop.Token))) throw new AppException("Você parou o clone. O original está igual. O destino ficou sem partição: dá pra clonar de novo ou criar uma tabela.");
+                            foreach (var p in Partitions.Read(to).Parts.Where(p => p.Kind == "Dados").ToList()) try { await PartitionRunner.SettleAsync(to, p.Start, ""); } catch (AppException) { } // formato que o Windows não abre fica sem letra
+                            Send(new { type = "parted", id, good = true, text = $"Clone pronto e conferido. O {to.Model} tem as mesmas partições, com letras próprias. Se sobrou espaço, dá pra aumentar a última." });
+                        }
+                    }
+                    finally { if (other) _running.TryRemove(cloneTo, out _); await SendDisksAsync(); }
                 });
                 break;
             case "prepare" when id is not null:
@@ -1350,7 +1430,7 @@ internal sealed class MainForm : Form
         });
         foreach (var gone in _found.Keys.Except(disks.Select(d => d.Id)).ToList()) if (!_running.ContainsKey(gone)) _found.TryRemove(gone, out _);
         foreach (var gone in _keys.Keys.Except(disks.Select(d => d.Id)).ToList()) _keys.TryRemove(gone, out _); // no mesmo adaptador pode entrar outro disco
-        Send(new { type = "disks", disks });
+        Send(new { type = "disks", disks, moving = disks.Where(d => d.Number >= 0 && _moves.Has(RescueState.TargetOf(d))).Select(d => d.Id) });
         SendNicks(); RefreshDrops(disks.Where(d => d.Number >= 0).ToList());
         _ = Task.Run(() => IdentifyAsync(disks.Where(d => d.Number >= 0 && !_imaging.ContainsKey(d.Id)).ToList()));
     }

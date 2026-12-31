@@ -9,10 +9,12 @@ const of = id => { if (!state.has(id)) state.set(id, { busy: null, pct: 0, stage
 
 function receive(m) {
   if (['parts', 'partPlan', 'partMin'].includes(m.type)) { receiveParts(m); return; }
+  if (m.type === 'cloneSetup') { receiveClone(m); return; }
   if (m.type === 'hello') { $('version').textContent = 'versão ' + m.version; admin = m.admin; $('admin').hidden = admin; setSound(m.sound); version = m.version.split(' ')[0]; seen = m.seen ?? ''; if (m.first) openGuide(0); else if (unseen().length) openGuide(-1); return; }
   if (m.type === 'update') { onUpdate(m); return; }
   if (m.type === 'disks') {
-    disks = m.disks; for (const x of state.values()) if (!x.part?.steps.length) forget(x);
+    disks = m.disks; const stuck = m.moving?.find(id => !of(id).stuck && !of(id).busy); if (stuck) { of(stuck).stuck = true; current = stuck; tab = 'parts'; } // parou no meio: já abre onde continua
+    for (const x of state.values()) if (!x.part?.steps.length) forget(x);
     for (const id of state.keys()) if (!disks.some(d => d.id === id)) state.delete(id);
     if (!disks.some(d => d.id === current)) current = disks[0]?.id ?? null;
     if (target && !disks.some(d => d.id === target)) { target = null; closeErase(); }
@@ -46,7 +48,8 @@ function receive(m) {
   if (s.busy === 'audit' && m.type === 'progress' && m.stage.startsWith('Auditoria')) s.auditing = true;
   if (m.pct != null) s.pct = s.busy === 'audit' && !s.auditing ? m.pct / 100 : m.pct; // a análise do começo é 1% da auditoria
   switch (m.type) {
-    case 'progress': s.stage = m.stage; s.live = null; if (m.step != null && s.part?.run) s.part.run.at = m.step; if (m.id === current) drawView(); break;
+    case 'partLive': s.pct = m.pct; s.partLive = m.live; if (m.step != null && s.part?.run) s.part.run.at = m.step; updateItem(m.id); if (m.id === current && tab === 'parts') { drawRun(s); drawGo(s); } return;
+    case 'progress': s.stage = m.stage; s.live = null; s.partLive = null; if (m.step != null && s.part?.run) s.part.run.at = m.step; if (m.id === current) drawView(); break;
     case 'surface': if (m.index === 0 && !m.keep) s.cells = []; s.total = m.total; s.cells[m.index] = { state: m.state, at: performance.now() }; break;
     case 'speed': s.stage = `Lendo a ${nf(m.mbps)} MB/s`; break;
     case 'writeProgress': track(s, m.live); if (s.busy === 'rescue' && state.has(s.goal)) { of(s.goal).pct = m.pct; updateItem(s.goal); if (s.goal === current) drawView(); } break;
@@ -153,11 +156,13 @@ const asks = [
   [/Busca por tipo/, 'recoverScan'],
   [/Procurar discos/, 'refresh'],
   [/Histórico e SMART/, 'past'],
+  [/Voltar como estava|aba Partições/, 'parts'],
   [/[Aa]nalise (o disco|ele|de novo)/, 'go'],
 ];
 const ready = id => !$(id).disabled && !$(id).hidden && !$(id).parentNode.hidden;
-const doAsk = id => { if (id !== 'past' && $(id).closest('dialog')?.open) { $(id).click(); return; } document.querySelectorAll('dialog[open]').forEach(x => x.close()); if (id === 'past') { tab = 'past'; drawView(); } else $(id).click(); };
-const canAsk = id => id === 'past' || ready(id);
+const tabbed = ['past', 'parts'];
+const doAsk = id => { if (!tabbed.includes(id) && $(id).closest('dialog')?.open) { $(id).click(); return; } document.querySelectorAll('dialog[open]').forEach(x => x.close()); if (tabbed.includes(id)) { tab = id; drawView(); } else $(id).click(); };
+const canAsk = id => tabbed.includes(id) || ready(id);
 function firstAsk(text) { return asks.map(([rx, id]) => [rx.exec(text), id]).filter(([m]) => m).sort((a, b) => a[0].index - b[0].index).find(([, id]) => canAsk(id))?.[1]; }
 function say(node, text) {
   node.replaceChildren(); let rest = text ?? '';
@@ -317,7 +322,7 @@ function drawView() {
   $('nick').title = !$('nick').disabled ? '' : r ? 'Não consegui ler o serial desse disco, então não dá pra lembrar o apelido' : 'Analise o disco primeiro, pra eu ler o serial dele';
   $('meta').textContent = [s.nick && (r?.smart?.model ?? d.model), size(d.size), d.bus, 'serial ' + (r?.smart?.serial ?? (d.serial || 'não informado'))].filter(Boolean).join(' · ');
   $('go').textContent = s.busy ? 'Parar' : r ? 'Analisar de novo' : 'Analisar';
-  $('go').classList.toggle('stop', !!s.busy); $('go').disabled = s.busy === 'prepare' || (s.busy === 'parts' && !(s.part?.run?.steps.length > 1)); if (s.busy === 'parts') $('go').textContent = $('go').disabled ? 'Trabalhando' : 'Parar depois desta';
+  $('go').classList.toggle('stop', !!s.busy); drawGo(s);
   const copy = isCopy(d), part = d.copy && !d.copy.done;
   if (copy && !s.busy) $('go').textContent = 'Recuperar arquivos';
   if (copy) $('meta').textContent = [size(d.size), d.copy.path].join(' · ');
@@ -642,6 +647,7 @@ $('labelYes').onclick = () => { $('labelBox').close(); savePdf({ items: labelIte
 // Teste completo de leitura e preparo. Guarda o disco escolhido: a lista pode mudar com a janela aberta.
 let asking = null;
 const about = id => { const d = disks.find(x => x.id === id), r = of(id).report; return [of(id).nick, r?.smart?.model ?? d.model, size(d.size), 'serial ' + (r?.smart?.serial ?? (d.serial || 'não informado'))].filter(Boolean).join(' · '); };
+function drawGo(s) { const on = s.busy === 'parts'; $('go').disabled = s.busy === 'prepare' || (on && !s.partLive && !(s.part?.run?.steps.length > 1)); if (on) $('go').textContent = s.partLive ? 'Parar' : $('go').disabled ? 'Trabalhando' : 'Parar depois desta'; }
 function begin(id, busy, stage) { Object.assign(of(id), { busy, waiting: 0, waits: [], trace: null, aim: null, heard: 0, heat: null, pause: null, pct: 0, live: null, stage, message: '', failed: false, good: false }); updateItem(id); drawView(); }
 $('read').onclick = () => {
   asking = current; const d = disks.find(x => x.id === asking), r = of(asking).report, real = r.speed.map(p => p.mbps).filter(x => r.disk.kind !== 'hdd' || x <= 300);
@@ -891,7 +897,7 @@ function openMenu(id, x, y, back) {
     [d.letters.length && ['Abrir no Explorador', () => post({ cmd: 'explore', id })], tap(pen ? 'copyPen' : 'copyTry'), tap('recover'), tap('image')],
     [tap('nick'), tap('label'), tap('pdf')],
     [pen ? tap('fixFlash', 'bad') : tap('prepare'), !pen && tap('erase', 'bad')],
-    [['Partições', () => { tab = 'parts'; drawView(); }], ['Tirar do PC', () => openOut(id)]]
+    [['Partições', () => { tab = 'parts'; drawView(); }], !d.isSystem && admin && ['Clonar disco', () => openClone(id, null)], ['Tirar do PC', () => openOut(id)]]
   ]).map(g => g.filter(Boolean)).filter(g => g.length);
   const menu = $('menu'); menu.replaceChildren(el('p', s.nick || d.model, 'menuName'));
   for (const g of groups) { const box = el('div'); for (const [name, run, tone, title] of g) { const b = el('button', name, tone); b.setAttribute('role', 'menuitem'); b.tabIndex = -1; if (title) b.title = title; b.onclick = () => { closeMenu(); run(); }; box.append(b); } menu.append(box); }
@@ -1135,7 +1141,7 @@ const pages = [
   ['click', 'Onde fica cada coisa', ['Em cima ficam as abas. Testes procura defeito. Salvar arquivos tira o que é seu de um disco com problema. Apagar e preparar deixa o disco pronto pra outro uso.', 'Quer o máximo de certeza? Use a Auditoria Full: leva até 1 hora e gera um laudo.']],
   ['listen', 'Enquanto ele trabalha', [['bom', 'Verde:', 'a velocidade está normal pra esse disco.'], ['cuidado', 'Amarelo ou vermelho:', 'está lendo ou gravando mais devagar do que devia. Eu digo se parece o disco ou o PC ocupado.'], 'Se um HD fizer um estalo repetido, tipo "clec, clec", clique em Parar. Pode ser a peça que lê o disco falhando.']],
   ['plug', 'Pendrive e cartão', ['Eles ganham uma aba só deles. Testar pendrive mostra se o tamanho é verdadeiro e se a memória está boa, mas apaga tudo: copie seus arquivos antes.', 'Ele não abre ou não formata? Use Consertar e formatar. Se ele se travou sozinho, eu aviso que não tem conserto.']],
-  ['click', 'Partições', ['Partição é um pedaço do disco que aparece com uma letra, tipo D:. Na aba Partições eu desenho o disco, e você cria, divide, apaga ou muda o tamanho.', 'Nada muda até você clicar em Aplicar. Apagar ou formatar uma partição leva embora o que está nela.']],
+  ['click', 'Partições', ['Partição é um pedaço do disco que aparece com uma letra, tipo D:. Na aba Partições eu desenho o disco, e você cria, divide, junta, move, clona ou muda o tamanho.', 'Nada muda até você clicar em Aplicar. Apagar ou formatar uma partição leva embora o que está nela.']],
   ['plug', 'Pra tirar um disco', ['Clique com o botão direito no disco e escolha Tirar do PC. Só tire quando eu disser que pode.', 'O botão direito mostra tudo que dá pra fazer com aquele disco.']],
   ['care', 'Só um cuidado', ['Alguns botões apagam o disco inteiro, como Zerar disco. Antes de apagar, eu sempre mostro o nome do disco e pergunto se você tem certeza.', 'Na dúvida, clique em Não.']],
 ];
@@ -1157,6 +1163,7 @@ const goals = [
 ];
 // Novidades de cada versão, em português simples. Toda versão nova entra aqui: os testes conferem.
 const news = [
+  ['0.27.0', ['Partições: agora dá pra mover, juntar com a vizinha e clonar uma partição ou o disco inteiro.', 'No desenho, arraste a partição inteira pelo espaço livre.', 'Se faltar luz enquanto movo, o app guarda o ponto: dá pra continuar ou voltar como estava.']],
   ['0.26.2', ['Ao aplicar as mudanças nas partições, o próprio desenho mostra cada uma acontecendo.', 'Bem mais rápido: a ferramenta do Windows fica pronta entre uma mudança e outra.', 'Clique duplo na partição abre a mudança mais comum, as setas andam pelo desenho e Ctrl+Z desfaz a última.']],
   ['0.26.1', ['Criar a tabela GPT e a partição de uma vez só agora já conta com os 16 MB que o Windows guarda pra ele.']],
   ['0.26.0', ['Nova aba Partições: veja o disco desenhado e crie, apague, formate, divida, mude o tamanho, o nome e a letra.', 'Dá pra arrastar a borda da partição no desenho, ou usar o botão direito nela.', 'Você monta o plano primeiro. Nada muda no disco até clicar em Aplicar.']],

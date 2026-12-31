@@ -13,10 +13,11 @@ namespace PoolDiskAudit.Core;
 public static class PartitionRunner
 {
     /// <summary>Devolve quantas mudanças ficaram prontas. Se uma falhar, para ali e diz o que já foi feito.</summary>
-    public static async Task<int> ApplyAsync(DiskInfo disk, string stamp, IReadOnlyList<PartStep> steps, bool confirmed, Action<int, string> report, CancellationToken ct)
+    public static async Task<int> ApplyAsync(DiskInfo disk, string stamp, IReadOnlyList<PartStep> steps, bool confirmed, Action<int, string> report, CancellationToken ct, MoveStore? moves = null, Action<int, Live>? live = null)
     {
         if (!confirmed) throw new AppException("Faltou confirmar.");
         if (steps.Count == 0) throw new AppException("Não tem nada pra aplicar.");
+        if (moves?.Has(RescueState.TargetOf(disk)) == true) throw new AppException("Tem uma partição desse disco no meio da mudança. Termine ela primeiro.");
         var now = Partitions.Read(disk);
         if (now.Stamp != stamp) throw new AppException("As partições mudaram depois que você montou o plano. Não mexi em nada: confira o desenho de novo.");
         Partitions.PlanAll(now, steps); // tudo tem que caber antes de começar a primeira
@@ -33,13 +34,62 @@ public static class PartitionRunner
             {
                 Partitions.Plan(now, s); var part = now.Parts.Find(p => p.Start == s.Start);
                 if (s.Op is "delete" or "format" && part is { Letter.Length: > 0 }) await Quiet(part.Letter[0]);
-                await Shell(disk, s, part);
+                if (s.Op == "move") await MoveAsync(disk, part!, s.To, [.. steps.Skip(i + 1)], moves, l => live?.Invoke(i, l), ct);
+                else if (s.Op == "merge") await MergeAsync(disk, now, s, [.. steps.Skip(i + 1)], moves, l => live?.Invoke(i, l), ct);
+                else await Shell(disk, s, part);
             }
             catch (AppException e) { throw new AppException((i == 0 ? "" : $"{Done(i)}. ") + $"Parei em \"{Say(s, now)}\": {e.Message}"); }
             now = Partitions.Read(disk);
         }
         return steps.Count;
         static string Done(int n) => n == 1 ? "A primeira mudança ficou pronta" : $"As {n} primeiras mudanças ficaram prontas";
+    }
+
+    private static async Task MoveAsync(DiskInfo disk, PartInfo part, long to, List<PartStep> then, MoveStore? moves, Action<Live> live, CancellationToken ct)
+    {
+        if (moves is null) throw new AppException("não tenho onde guardar o diário da mudança.");
+        if (!await Long(() => Mover.Move(disk, part, to, then, moves, live, ct))) throw new AppException("você parou no meio. Nada se perdeu: use Continuar ou Voltar como estava.");
+        await SettleAsync(disk, to, part.Letter);
+    }
+
+    /// <summary>Leva os arquivos, confere, e só então apaga a vizinha e estica a que fica.</summary>
+    private static async Task MergeAsync(DiskInfo disk, DiskLayout now, PartStep s, List<PartStep> then, MoveStore? moves, Action<Live> live, CancellationToken ct)
+    {
+        var (keep, gone, end) = (now.Parts.Find(p => p.Start == s.Start)!, now.Parts.Find(p => p.Start == s.To)!, Partitions.Plan(now, s)); var goal = end.Parts.Find(p => p.Letter == keep.Letter)!;
+        await Long(() => { Merger.Carry(gone, keep, live, ct); return true; });
+        await Quiet(gone.Letter[0]); await Shell(disk, new("delete", gone.Start), gone);
+        try
+        {
+            var grow = new PartStep("resize", goal.Start, goal.Length);
+            if (goal.Start != keep.Start) await MoveAsync(disk, keep, goal.Start, [grow, .. then], moves, live, ct);
+            await Shell(disk, grow, Partitions.Read(disk).Parts.Find(p => p.Start == goal.Start));
+        }
+        catch (AppException e) { throw new AppException($"os arquivos já estão em {keep.Letter}:, mas {e.Message}"); }
+    }
+
+    /// <summary>Termina, ou desfaz, a mudança que parou no meio, e faz o que ainda faltava do plano.</summary>
+    public static async Task<string> ResumeAsync(DiskInfo disk, MoveStore moves, bool back, Action<int, string> report, Action<int, Live> live, CancellationToken ct)
+    {
+        var x = moves.Load(RescueState.TargetOf(disk)) ?? throw new AppException("Não achei o diário dessa mudança."); var s = x.State;
+        if (x.Done >= Mover.Units(s.Length)) back = x.Back; // já chegou: só falta anotar na tabela
+        report(0, back ? $"Voltar {s.Name} como estava" : $"Terminar de mover {s.Name}");
+        if (!await Long(() => Mover.Resume(disk, moves, back, l => live(0, l), ct))) throw new AppException("Você parou de novo. Nada se perdeu: dá pra continuar depois.");
+        await SettleAsync(disk, back ? s.From : s.To, s.Letter); if (back) return $"{s.Name} voltou pro lugar de antes, com os arquivos.";
+        if (s.Then.Count > 0) await ApplyAsync(disk, Partitions.Read(disk).Stamp, s.Then, true, report, ct, moves, live);
+        return $"{s.Name} está no lugar novo, com os arquivos.";
+    }
+
+    private static Task<bool> Long(Func<bool> work) => Task.Factory.StartNew(work, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+    /// <summary>Espera o Windows enxergar a partição no lugar novo e devolve a letra.</summary>
+    public static async Task SettleAsync(DiskInfo disk, long start, string letter)
+    {
+        PartInfo? p = null;
+        for (var i = 0; i < 40; i++) { p = Partitions.Read(disk).Parts.Find(x => x.Start == start); if (p is { System.Length: > 0 }) break; await Task.Delay(250); }
+        if (p is not { System.Length: > 0 }) throw new AppException("levei tudo e conferi, mas o Windows ainda não abriu a partição. Reinicie o PC.");
+        if (p.Letter == letter && letter.Length > 0) return;
+        if (letter.Length > 0 && !DriveInfo.GetDrives().Any(d => d.Name[0] == letter[0])) await Shell(disk, new("letter", start, Letter: letter), p);
+        else if (p.Letter.Length == 0) await Shell(disk, new("lettering", start), p);
     }
 
     public static string Name(PartInfo? p) => p is null ? "partição" : p.Letter.Length > 0 ? p.Letter + ":" + (p.Label.Length > 0 ? " " + p.Label : "") : p.Label.Length > 0 ? p.Label : "partição sem letra";
@@ -51,6 +101,7 @@ public static class PartitionRunner
         {
             "init" => $"Criar a tabela {s.System}", "create" => $"Criar partição de {Size(s.Length)} em {s.System}", "delete" => $"Apagar {name}, de {Size(p?.Length ?? 0)}",
             "format" => $"Formatar {name} em {s.System}", "label" => $"Trocar o nome de {name}", "letter" => string.IsNullOrEmpty(s.Letter) ? $"Tirar a letra de {name}" : $"Usar a letra {s.Letter}: em {name}",
+            "move" => $"Mover {name} pro {(s.To < s.Start ? "começo" : "final")}", "merge" => $"Juntar {Name(d.Parts.Find(x => x.Start == s.To))} em {name}",
             "resize" => $"{(s.Length < (p?.Length ?? 0) ? "Diminuir" : "Aumentar")} {name} pra {Size(s.Length)}", _ => s.Op
         };
     }
@@ -184,6 +235,7 @@ public static class PartitionRunner
               if ($q.LETTER) { Set-Partition -DiskNumber $n -PartitionNumber (Find).PartitionNumber -NewDriveLetter $q.LETTER }
               elseif ($old) { Remove-PartitionAccessPath -DiskNumber $n -PartitionNumber $p.PartitionNumber -AccessPath "${old}:\" }
             }
+            'lettering' { Letter }
             'label' { Set-Volume -InputObject (Get-Volume -Partition $p) -NewFileSystemLabel "$($q.LABEL)" }
             'resize' {
               if ((Get-Volume -Partition $p).FileSystemType -ne 'NTFS') { throw 'só NTFS muda de tamanho sem perder arquivos.' }
