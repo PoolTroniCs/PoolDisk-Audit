@@ -5,8 +5,8 @@ using Microsoft.Win32.SafeHandles;
 namespace PoolDiskAudit.Core;
 
 /// <summary>
-/// Trocar disco SATA com o PC ligado. Só solta quando o próprio Windows diz que aquela porta aceita:
-/// isso vem da opção Hot Plug da BIOS. Numa porta fixa, soltar é risco, então o app recusa e explica.
+/// Trocar disco SATA com o PC ligado. O Windows só conta se trata a porta como fixa ou removível; a BIOS ele não mostra.
+/// Então porta "fixa" não prova que a troca não funciona: o app solta do mesmo jeito, e avisa o que não dá pra prometer.
 /// </summary>
 public static partial class HotSwap
 {
@@ -14,13 +14,10 @@ public static partial class HotSwap
     private const int Vetoed = 0x17;
     private static readonly Guid DiskInterface = new("53f56307-b6bf-11d0-94f2-00a0c91efb8b");
 
-    public const string Fixed = "O Windows diz que a porta SATA dele é fixa. Pra mudar isso, ligue a opção Hot Plug dessa porta na BIOS.";
-
     /// <summary>Por que esse disco não pode sair com o PC ligado, ou nulo quando pode.</summary>
     public static string? WhyNot(DiskInfo disk) => disk.IsSystem ? "É o disco do Windows: nunca pode sair com o PC ligado."
         : disk.Bus == "NVMe" ? "NVMe na placa-mãe: só com o PC desligado."
-        : disk.Flash || Removable(disk.Number) ? null
-        : disk.Bus == "SATA" ? Fixed : "O Windows não deixa soltar esse disco com o PC ligado.";
+        : disk.Flash || disk.Bus == "SATA" || Removable(disk.Number) ? null : "O Windows não deixa soltar esse disco com o PC ligado.";
 
     /// <summary>O Windows espera que o disco dessa porta possa sair.</summary>
     public static bool Removable(int number) => Node(number) is { } node && Policy(node) is 2 or 3;
@@ -74,8 +71,12 @@ public static partial class HotSwap
         catch (Win32Exception e) { throw new AppException($"Não consegui fechar o disco ({e.Message}). Não tire ainda."); }
         finally { foreach (var v in open) v.Dispose(); }
 
+        // HD parado aguenta melhor ser desligado. Se ele não aceitar, segue: a tela ainda espera ele parar.
+        if (disk.Bus == "SATA" && disk.Kind != DiskKind.Ssd)
+            try { await SmartReader.CommandAsync(disk.Number, null, ["-s", "standby,now"], ct).WaitAsync(TimeSpan.FromSeconds(15), ct); } catch (Exception e) when (e is AppException or TimeoutException or Win32Exception) { }
+
         stage("Esperando o Windows soltar", 70);
-        var (result, veto) = await Task.Run(() => Eject(node), ct);
+        var (result, veto) = await Task.Run(() => Policy(node) is 2 or 3 ? Eject(node) : Remove(node), ct);
         if (result != 0) throw new AppException(result == Vetoed && veto is 5 or 6 ? "Algum programa ainda usa esse disco. Feche tudo e tente de novo. Não tire ainda."
             : "O Windows não deixou soltar esse disco. Não tire ainda: desligue o PC pra trocar.");
         // Só diz que pode tirar quando ele saiu mesmo da lista.
@@ -83,6 +84,15 @@ public static partial class HotSwap
         throw new AppException("O Windows aceitou soltar, mas o disco continua na lista. Não tire ainda: desligue o PC pra trocar.");
     }
 
+    private static readonly HashSet<string> Released = [];
+    /// <summary>Porta fixa: o Windows não "ejeta", mas aceita desligar o disco. Fica desligado até alguém procurar discos.</summary>
+    private static unsafe (int, int) Remove(uint node)
+    {
+        var id = stackalloc char[400]; if (CM_Get_Device_IDW(node, id, 400, 0) == 0) lock (Released) Released.Add(new string(id));
+        var name = stackalloc char[260]; var r = CM_Query_And_Remove_SubTreeW(node, out var veto, name, 260, 1 | 2 /* sem janela, sem religar sozinho */);
+        if (r != 0) lock (Released) Released.Remove(new string(id));
+        return (r, veto);
+    }
     private static unsafe (int, int) Eject(uint node) { var name = stackalloc char[260]; var r = CM_Request_Device_EjectW(node, out var veto, name, 260, 0); return (r, veto); }
 
     /// <summary>Manda o Windows procurar disco novo em todas as portas. Devolve os que apareceram.</summary>
@@ -94,6 +104,7 @@ public static partial class HotSwap
             for (var n = 0; n < 32; n++)
                 try { using var port = Native.Open($@"\\.\Scsi{n}:", Native.GenericRead | Native.GenericWrite); Native.Ioctl(port, Rescan, [], 0); } catch (Win32Exception) { }
             if (CM_Locate_DevNodeW(out var root, null, 0) == 0) CM_Reenumerate_DevNode(root, 1);
+            lock (Released) { foreach (var id in Released) if (CM_Locate_DevNodeW(out var back, id, 0) == 0) CM_Setup_DevNode(back, 0); Released.Clear(); } // o mesmo disco ligado de volta
         }).WaitAsync(TimeSpan.FromSeconds(60));
         for (var i = 0; i < 16; i++)
         {
@@ -111,5 +122,8 @@ public static partial class HotSwap
     [LibraryImport("cfgmgr32.dll", StringMarshalling = StringMarshalling.Utf16)] private static unsafe partial int CM_Locate_DevNodeW(out uint node, string? id, uint flags);
     [LibraryImport("cfgmgr32.dll")] private static unsafe partial int CM_Get_DevNode_Registry_PropertyW(uint node, uint property, out uint type, void* buffer, ref uint size, uint flags);
     [LibraryImport("cfgmgr32.dll")] private static unsafe partial int CM_Request_Device_EjectW(uint node, out int veto, char* name, uint length, uint flags);
+    [LibraryImport("cfgmgr32.dll")] private static unsafe partial int CM_Query_And_Remove_SubTreeW(uint node, out int veto, char* name, uint length, uint flags);
+    [LibraryImport("cfgmgr32.dll")] private static unsafe partial int CM_Get_Device_IDW(uint node, char* id, uint length, uint flags);
+    [LibraryImport("cfgmgr32.dll")] private static partial int CM_Setup_DevNode(uint node, uint flags);
     [LibraryImport("cfgmgr32.dll")] private static unsafe partial int CM_Reenumerate_DevNode(uint node, uint flags);
 }

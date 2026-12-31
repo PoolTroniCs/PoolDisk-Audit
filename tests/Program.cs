@@ -408,7 +408,7 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
         }
         StabilityResult calm = new() { Reads = 9000, Ran = 300, Seconds = 300 };
         Check("Laudo: disco bom é aprovado e diz o que não provou", Audited(bigHd, healthy, calm).Audit is { Outcome: "aprovado", Steps.Count: 5 } a1 && a1.Limits.Any(x => x.Contains("99%")));
-        Check("Laudo: travou é reprovado, sem culpar o disco antes da troca", Audited(null, real14, null).Audit is { Outcome: "reprovado" } a2 && a2.Text.Contains("Falta trocar") && a2.Steps.Any(x => x.State == "pulado"));
+        Check("Laudo: travou é reprovado, sem culpar o disco antes da troca", Audited(null, real14, null).Audit is { Outcome: "reprovado" } a2 && a2.Text.Contains("pra saber se é o disco") && !a2.Text.Contains("defeito") && a2.Steps.Any(x => x.State == "pulado"));
         Check("Laudo: setor que não lê reprova", Audited(badZone, healthy, calm).Audit!.Outcome == "reprovado");
         Check("Laudo: autoteste reprovado reprova", Audited(bigHd, healthy, calm, false).Audit!.Outcome == "reprovado");
         Check("Laudo: SMART piorou durante o teste reprova", Audited(bigHd, healthy, calm, true, [new(Level.Ruim, "+3 setores instáveis", "")]) is { Audit.Outcome: "reprovado", Verdict.Level: Level.Ruim });
@@ -1011,9 +1011,24 @@ if (args.Contains("--real"))
         var worse = Weigh(Level.Ruim, 10, false); Extras.Apply(worse, []); Check("Cópia não melhora disco ruim", worse.Verdict is { Level: Level.Ruim, Score: 10, Headline: "x" });
         var fineCopy = Weigh(Level.Bom, 95, false); fineCopy.CopyCheck = new() { Files = 3, Bytes = 9 }; Extras.Apply(fineCopy, []); Check("Cópia boa não muda a nota", fineCopy.Verdict is { Level: Level.Bom, Score: 95 });
         Check("Etiqueta de disco ruim diz NAO USAR", LabelQr.Text(worse, null).StartsWith("NAO USAR") && !LabelQr.Text(fineCopy, null).Contains("NAO USAR"));
-        foreach (var (dd, name) in new[] { (inner with { IsSystem = true }, "Windows"), (inner with { Bus = "NVMe" }, "NVMe"), (inner with { Bus = "USB", Number = 60 }, "não deixa"), (inner with { Number = 60 }, "Hot Plug") }) Check("Soltar recusa: " + name, HotSwap.WhyNot(dd)?.Contains(name) == true);
+        foreach (var (dd, name) in new[] { (inner with { IsSystem = true }, "Windows"), (inner with { Bus = "NVMe" }, "NVMe"), (inner with { Bus = "USB", Number = 60 }, "não deixa") }) Check("Soltar recusa: " + name, HotSwap.WhyNot(dd)?.Contains(name) == true);
     }
     finally { File.Delete(file); }
+}
+
+Check("Soltar: porta SATA fixa não bloqueia", HotSwap.WhyNot(new("i", 60, "M", "S", 1_000_000_000_000, "SATA", DiskKind.Hdd, false, [])) is null);
+// Tudo que o app pede precisa virar botão na tela
+{
+    var home = new[] { "..", "../../../..", "." }.Select(x => Path.Combine(x, "src")).First(x => File.Exists(Path.Combine(x, "PoolDiskAudit.csproj")));
+    var js = File.ReadAllText(Path.Combine(home, "wwwroot/app.js")); var table = js[js.IndexOf("const asks = [")..]; table = table[..table.IndexOf("];")];
+    var ways = System.Text.RegularExpressions.Regex.Matches(table, @"\[/(.+?)/, '(\w+)'\]").Select(m => new System.Text.RegularExpressions.Regex(m.Groups[1].Value)).ToList();
+    var begs = new System.Text.RegularExpressions.Regex(@"\b([Uu]se|[Cc]lique em|[Ff]aça (o|a|outro)|[Rr]epita (o|a)|[Rr]ode( o)?|direto em|mas) (?=[A-Z][a-zá-ú]+ )"); var loose = new System.Text.RegularExpressions.Regex(@"\b(repita|zere)[.:,]");
+    var asked = 0; var missing = new List<string>();
+    foreach (var f in Directory.GetFiles(Path.Combine(home, "Core"), "*.cs").Append(Path.Combine(home, "MainForm.cs")))
+        foreach (var lit in System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(f), "\"((?:[^\"\\\\\n]|\\\\.)*)\"").Select(m => m.Groups[1].Value))
+            if (loose.IsMatch(lit) || begs.IsMatch(lit)) { asked++; if (loose.IsMatch(lit) || !ways.Any(w => w.IsMatch(lit))) missing.Add(Path.GetFileName(f) + ": " + lit); }
+    foreach (var m in missing) Console.WriteLine("   pede sem botão: " + m);
+    Check($"Todo pedido tem botão ({asked} textos, {ways.Count} ações)", ways.Count >= 14 && asked >= 10 && missing.Count == 0);
 }
 
 // Copiar e conferir, com arquivos de verdade numa pasta temporária

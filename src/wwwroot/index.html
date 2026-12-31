@@ -44,12 +44,14 @@
       <button role="tab" data-tab="result">Resultado</button><button role="tab" data-tab="flash" id="penTab" hidden>Pendrive</button><button role="tab" data-tab="tests">Testes</button><button role="tab" data-tab="files">Salvar arquivos</button><button role="tab" data-tab="wipe">Apagar e preparar</button><button role="tab" data-tab="past">Histórico e SMART</button>
     </nav>
 
+    <div id="need" hidden><span>Essas opções abrem depois da análise.</span><button id="needGo" class="primary now">Analisar agora</button></div>
     <section class="stage" id="stage">
       <canvas id="map" width="840" height="840" aria-hidden="true"></canvas>
       <div class="verdict" id="verdict" aria-live="polite">
         <p id="stageName"></p>
         <h3 id="headline"></h3>
         <p id="advice"></p>
+        <div id="next" hidden><span id="nextWhy">Próximo passo</span><div id="nextButtons"></div></div>
         <div class="bar" id="bar"><i></i></div>
         <div id="live" hidden>
           <div id="pause" role="alert" hidden><strong>PAUSADO: DISCO QUENTE DEMAIS</strong><span id="pauseText"></span><button id="pauseGo" class="ghost">Continuar agora</button></div>

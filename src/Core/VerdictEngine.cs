@@ -36,7 +36,7 @@ public static class VerdictEngine
         foreach (var g in grew ?? []) Add(g.Level, g.Level == Level.Ruim ? 70 : 31, g.Title + " durante a auditoria", g.Text);
         if (quick is { } q)
         {
-            var trade = solved ? "" : "Desligue o PC, troque o cabo de dados, a porta e o cabo de energia, e repita. Se continuar com tudo trocado, é o disco.";
+            var trade = solved ? "" : "Desligue o PC, troque o cabo de dados, a porta e o cabo de energia, e repita o Diagnóstico rápido. Se continuar com tudo trocado, é o disco.";
             var day = quickWhen is { } seenAt ? $" de {seenAt:dd/MM HH:mm}" : ""; // veio de uma análise anterior
             string N(int n, string one, string many) => n == 1 ? "1 " + one : $"{n:N0} {many}";
             var where = q.Again > 0 && q.Again >= q.Gone ? "Voltei nos lugares e continuaram ruins: parece defeito em pontos fixos do disco. O Teste completo mostra onde."
@@ -103,7 +103,7 @@ public static class VerdictEngine
                 $"Não consegui ler esses pedaços de 64 KB. O primeiro fica em {fullRead.BadAt[0] / 1e9:0.#} GB." + (fullRead.StoppedEarly ? " Parei antes do fim pra não forçar o disco." : ""));
         else if (fullRead is { } f && f.Read == f.Size)
         {
-            if (f.SkippedBytes * 10 > f.Size) Add(Level.Bom, 0, "Leitura completa sem falha, mas com áreas vazias", $"Em {100.0 * f.SkippedBytes / f.Size:0}% do disco o HD respondeu sem ler o prato. Só um zeramento completo testa essas áreas.");
+            if (f.SkippedBytes * 10 > f.Size) Add(Level.Bom, 0, "Leitura completa sem falha, mas com áreas vazias", $"Em {100.0 * f.SkippedBytes / f.Size:0}% do disco o HD respondeu sem ler o prato. Só Zerar disco, no Completo, testa essas áreas, e isso apaga tudo.");
             else Add(Level.Bom, 0, "Disco inteiro lido sem defeito", "Todos os setores responderam na leitura completa.");
         }
         if (fullRead is { Slow: > 0, Pace: null } && fullRead.Slow * 200L > fullRead.Read / RawIo.Size)
@@ -114,7 +114,7 @@ public static class VerdictEngine
             Add(rescue.Lost > 65536 ? Level.Ruim : Level.Cuidado, rescue.Lost > 65536 ? 80 : 45, $"{rescue.Lost / 1024:N0} KB sem leitura no resgate", $"Nem insistindo o disco leu esses pedaços. O primeiro fica em {rescue.LostAt[0] / 1e9:0.#} GB.");
         if (stability is { } st)
         {
-            const string swap = "Troque o cabo, a porta ou o adaptador e repita: pode não ser culpa do disco.";
+            const string swap = "Troque o cabo, a porta ou o adaptador e repita a Estabilidade: pode não ser culpa do disco.";
             var time = $"{st.Ran / 60:0.#} min";
             if (st.Disconnected) Add(Level.Cuidado, 31, $"Desconectou no teste de estabilidade, em {time}", swap);
             if (st.Mismatches > 0) Add(Level.Cuidado, 31, $"{st.Mismatches} leituras voltaram trocadas", "O mesmo lugar do disco devolveu dados diferentes. " + swap);
@@ -130,9 +130,9 @@ public static class VerdictEngine
             if (age >= TimeSpan.Zero && age < TimeSpan.FromDays(ProofDays))
                 Add(Level.Bom, 0, "Superfície já provada num teste completo", $"{skipped} Não descontei nada, porque o teste do disco inteiro de {proven:dd/MM/yyyy HH:mm} passou sem erro. Vale até {proven!.Value.AddDays(ProofDays):dd/MM/yyyy HH:mm}.");
             else if (age >= TimeSpan.Zero)
-                Add(Level.Bom, 5, "Teste completo já ficou velho", $"{skipped} O último teste do disco inteiro foi em {proven:dd/MM/yyyy}, há {(int)age.Value.TotalDays} dias. Pra recuperar os 5 pontos, faça outro completo.");
+                Add(Level.Bom, 5, "Teste completo já ficou velho", $"{skipped} O último teste do disco inteiro foi em {proven:dd/MM/yyyy}, há {(int)age.Value.TotalDays} dias. Pra recuperar os 5 pontos, faça outro Teste completo.");
             else
-                Add(Level.Bom, 5, "Superfície testada só em parte", $"{skipped} Pra testar de verdade, faça um zeramento completo.");
+                Add(Level.Bom, 5, "Superfície testada só em parte", $"{skipped} Só Zerar disco, no Completo, testa essas áreas, e isso apaga tudo.");
         }
         if (speed is { } v)
         {
@@ -162,7 +162,7 @@ public static class VerdictEngine
             if (pace.Passed > 0) Add(Level.Bom, 0, pace.Passed == 1 ? $"1 engasgo passageiro {work}" : $"{pace.Passed} engasgos passageiros {work}",
                 "Voltei nesses lugares e responderam rápido, então não descontei. " + (pace.Busy > 0 ? $"Em {pace.Busy}, outro programa usava o disco ou o processador estava cheio." : "O disco ou o PC só estava ocupado naquela hora."));
             if (pace.Resets > 0)
-                if (pace.Mates.Count == 0) Add(Level.Cuidado, 31, $"O Windows precisou destravar o disco {pace.Resets} {(pace.Resets == 1 ? "vez" : "vezes")} {work}", "Ele estava sozinho na controladora. Troque o cabo e a porta e repita: se continuar, é o disco.");
+                if (pace.Mates.Count == 0) Add(Level.Cuidado, 31, $"O Windows precisou destravar o disco {pace.Resets} {(pace.Resets == 1 ? "vez" : "vezes")} {work}", "Ele estava sozinho na controladora. Troque o cabo e a porta e repita o Diagnóstico rápido: se continuar, é o disco.");
                 else Add(Level.Bom, 3, $"A controladora travou {pace.Resets} {(pace.Resets == 1 ? "vez" : "vezes")} {work}", $"O Windows não diz qual disco causou. Na mesma controladora estava: {string.Join(", ", pace.Mates)}. Repita só com este ligado.");
         }
         if (twoWay is { } tw)
@@ -175,7 +175,7 @@ public static class VerdictEngine
             {
                 var bad = tw.Percent < 60; var write = tw.Slow == "gravacao";
                 Add(bad ? Level.Cuidado : Level.Bom, bad ? 31 : 5, write ? $"Lê bem, mas grava devagar: {tw.Percent}% da leitura" : $"Grava bem, mas lê devagar: {tw.Percent}% da gravação",
-                    facts + " Num HD bom, as duas são quase iguais." + where + (write ? " Pode ser a cabeça gravando mal, vibração ou falta de energia." : " O disco pode estar insistindo pra ler setores fracos.") + (solved ? "" : " Troque o cabo de energia e repita: se continuar, é o disco."));
+                    facts + " Num HD bom, as duas são quase iguais." + where + (write ? " Pode ser a cabeça gravando mal, vibração ou falta de energia." : " O disco pode estar insistindo pra ler setores fracos.") + (solved ? "" : " Troque o cabo de energia e repita o Diagnóstico rápido: se continuar, é o disco."));
             }
         }
         if (knock is not null)

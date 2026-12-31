@@ -70,7 +70,7 @@ public static class Culprit
         else if (moved || proof || here) (c.Who, c.Sure) = ("disco", "provavel");
         c.Ask = !told || !proof;
         c.Next = c.Sure == "confirmado" ? "Não precisa testar mais. Salve o que for importante e aposente esse disco."
-            : c.Who == "disco" && told ? "Pra confirmar, teste um disco bom no lugar onde este falhava." : c.Who == "disco" && proof && !moved ? "Pra confirmar, ligue este com outro cabo, outra porta e outra energia, e repita." : Trade;
+            : c.Who == "disco" && told ? "Pra confirmar, teste um disco bom no lugar onde este falhava." : c.Who == "disco" && proof && !moved ? "Pra confirmar, ligue este com outro cabo, outra porta e outra energia, e repita o Diagnóstico rápido." : Trade;
         return c;
     }
 }

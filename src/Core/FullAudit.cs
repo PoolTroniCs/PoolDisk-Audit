@@ -198,9 +198,9 @@ public static class FullAudit
         var thin = w is null || w.Slices < Slices || w.Coverage < .05 && proven is null;
         (a.Outcome, a.Title, a.Text) = failed ? ("reprovado", "Reprovado", disc is { Who: "disco", Sure: "confirmado" } ? "O defeito é do disco, confirmado com a troca de cabo, porta e energia. Não use mais."
                 : steps[0].State == "ruim" || w is { Bad: > 0 } || r.Verdict.Level == Level.Ruim ? "Achei defeito no próprio disco. Salve o que for importante e troque ele."
-                : "Falhou durante o teste. Não confie nele do jeito que está. " + (disc?.Who == "disco" ? "Tudo indica que é o disco." : "Falta trocar cabo, porta e energia pra saber se é o disco."))
-            : r.Verdict.Level == Level.Desconhecido ? ("inconclusivo", "Inconclusivo", "Não falhou, mas o adaptador esconde a saúde do disco. Ligue direto no SATA e repita.")
-            : busy ? ("inconclusivo", "Inconclusivo", "Outros programas disputaram o disco durante o teste. Feche tudo e repita.")
+                : "Falhou durante o teste. Não confie nele do jeito que está. " + (disc?.Who == "disco" ? "Tudo indica que é o disco." : "Troque cabo, porta e energia e repita o Diagnóstico rápido pra saber se é o disco."))
+            : r.Verdict.Level == Level.Desconhecido ? ("inconclusivo", "Inconclusivo", "Não falhou, mas o adaptador esconde a saúde do disco. Ligue direto no SATA e repita a Auditoria Full.")
+            : busy ? ("inconclusivo", "Inconclusivo", "Outros programas disputaram o disco durante o teste. Feche tudo e repita a Auditoria Full.")
             : thin ? ("inconclusivo", "Inconclusivo", "Não falhou, mas consegui ler pouco do disco de verdade. Faça o Teste completo ou zere antes.")
             : r.Verdict.Level == Level.Cuidado || steps.Any(s => s.State == "atencao") ? ("ressalvas", "Aprovado com ressalvas", "Passou nos testes de agora, mas tem sinais que pedem atenção. Não deixe nada importante só nele.")
             : ("aprovado", "Aprovado", w!.Whole ? "Passou em todas as etapas, com o disco inteiro lido."

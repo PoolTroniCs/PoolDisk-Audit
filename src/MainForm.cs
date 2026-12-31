@@ -293,7 +293,7 @@ internal sealed class MainForm : Form
                     _reports[id] = report;
                     _keys[id] = HistoryStore.KeyOf(report) ?? "";
                     SendNicks();
-                    if (HistoryStore.KeyOf(report) is null) report.Notes.Add("Sem o serial do SMART, essa análise não entra no histórico. O PDF funciona normal.");
+                    if (HistoryStore.KeyOf(report) is null) report.Notes.Add(report.Disk.Flash ? "O serial desse pendrive parece repetido de fábrica, então não guardo o resultado no histórico, pra não misturar com outro. O PDF funciona normal." : "Sem o serial do SMART, essa análise não entra no histórico. O PDF funciona normal.");
                     SaveAndSend(id, report);
                     SendResume(id, report);
                 });
@@ -420,7 +420,7 @@ internal sealed class MainForm : Form
             case "out" when id is not null:
                 var leaving = DiskDetector.Require(id); var stuck = await Task.Run(() => HotSwap.WhyNot(leaving));
                 if (stuck is null && _running.Keys.Any(k => k != id)) stuck = "Tem outro disco trabalhando. Espere ele terminar, pra uma troca não atrapalhar o trabalho.";
-                Send(new { type = "out", id, state = stuck is null ? "ready" : stuck == HotSwap.Fixed ? "fixed" : "never", text = stuck });
+                Send(new { type = "out", id, state = stuck is not null ? "never" : leaving.Flash || HotSwap.Removable(leaving.Number) ? "ready" : "maybe", text = stuck });
                 break;
             case "release" when id is not null:
                 var (freed, state) = ("Não consegui soltar. Não tire ainda.", "fail");
@@ -590,7 +590,7 @@ internal sealed class MainForm : Form
                     if (test.Dirty) report.Notes.Insert(0, "O disco caiu enquanto eu testava a gravação. Pode ter ficado um pedaço com dado de teste: zere antes de usar.");
                     Judge(report, heat);
                     SaveAndSend(id, report);
-                    if (test.Disconnected) Send(new { type = "error", message = $"{report.Smart?.Model ?? disk.Model} sumiu do Windows no diagnóstico rápido. Desligue o PC, troque os cabos e a porta, e repita." });
+                    if (test.Disconnected) Send(new { type = "error", message = $"{report.Smart?.Model ?? disk.Model} sumiu do Windows no diagnóstico rápido. Desligue o PC, troque os cabos e a porta, e repita o Diagnóstico rápido." });
                 });
                 break;
             case "stability" when id is not null:
@@ -610,7 +610,7 @@ internal sealed class MainForm : Form
                     Judge(report, heat);
                     SaveAndSend(id, report);
                     // O disco sai da lista quando desconecta, então o aviso vai no topo da tela pra não se perder.
-                    if (test.Disconnected) Send(new { type = "error", message = $"{report.Smart?.Model ?? disk.Model} desconectou aos {test.Ran / 60:0.#} min do teste de estabilidade. Troque o cabo, a porta ou o adaptador e repita." });
+                    if (test.Disconnected) Send(new { type = "error", message = $"{report.Smart?.Model ?? disk.Model} desconectou aos {test.Ran / 60:0.#} min do teste de estabilidade. Troque o cabo, a porta ou o adaptador e repita a Estabilidade." });
                 });
                 break;
             case "selfTest" when id is not null:

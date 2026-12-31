@@ -231,7 +231,7 @@ public static class FlashVerdict
         else if (f is not null && f.Wrong + f.WriteErrors + f.ReadErrors > 0)
             Add(Level.Ruim, 85, "A memória está falhando", $"Pontos trocados: {f.Wrong}. Erros ao gravar: {f.WriteErrors}. Erros ao ler: {f.ReadErrors}.{Repeated(f)} Pendrive não tem conserto pra isso.");
         else if (f is { Passed: true, Full: true }) Add(Level.Bom, 0, "Guarda tudo que promete", $"Gravei e conferi os {Gb(f.Tested)}, sem nenhum erro." + old);
-        else if (f is { Passed: true }) Add(Level.Bom, 10, "Passou no teste rápido", $"Gravei e conferi {Gb(f.Tested)} em pontos espalhados. É amostra{(f.Fewer ? ", e menor que o normal, porque ele grava devagar demais" : "")}: pra ter certeza, faça o completo." + old);
+        else if (f is { Passed: true }) Add(Level.Bom, 10, "Passou no teste rápido", $"Gravei e conferi {Gb(f.Tested)} em pontos espalhados. É amostra{(f.Fewer ? ", e menor que o normal, porque ele grava devagar demais" : "")}: pra ter certeza, use Testar pendrive no Completo." + old);
         if (f is { Passed: true, WriteMbps: > 0 })
         {
             var speed = $"Grava a {f.WriteMbps:N0} MB/s e lê a {f.ReadMbps:N0}. Um filme de 4 GB leva {(4000 / f.WriteMbps is var sec && sec >= 90 ? $"uns {sec / 60:N0} min" : $"uns {Math.Max(1, sec):N0} s")} pra copiar.";
@@ -242,8 +242,8 @@ public static class FlashVerdict
         if (r.Surface is { Bad: > 0 } s) Add(Level.Ruim, 80, $"{s.Bad} ponto(s) não leram", "Salve seus arquivos agora, antes de qualquer teste.");
         if (r.FullRead is { Bad: > 0 }) Add(Level.Ruim, 80, "Tem pedaços que não leem", $"{r.FullRead.Bad} no teste completo de leitura.");
         if (r.Erase is { Stopped: false, Passed: false }) Add(Level.Ruim, 80, "Falhou ao zerar", "Pode ter sobrado dado antigo.");
-        if (r.Quick is { } q && Culprit.Failed(q)) Add(Level.Cuidado, 40, "Travou ou falhou no diagnóstico rápido", "Teste em outra porta, direto no PC. Se repetir, é ele.");
-        if (r.Stability is { } t && !FullAudit.Steady(t)) Add(Level.Cuidado, 40, "Mau contato ou travadas", "Teste em outra porta, direto no PC. Se repetir, é ele.");
+        if (r.Quick is { } q && Culprit.Failed(q)) Add(Level.Cuidado, 40, "Travou ou falhou no diagnóstico rápido", "Ligue em outra porta, direto no PC, e repita o Diagnóstico rápido. Se repetir, é ele.");
+        if (r.Stability is { } t && !FullAudit.Steady(t)) Add(Level.Cuidado, 40, "Mau contato ou travadas", "Ligue em outra porta, direto no PC, e repita a Estabilidade. Se repetir, é ele.");
         if (r.Protected is { } locked) Add(Level.Cuidado, 45, "Está travado: só lê, não grava", locked);
 
         var worst = why.Count == 0 ? Level.Bom : why.Max(x => x.Level);

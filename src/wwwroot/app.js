@@ -133,6 +133,60 @@ function kindBadge(d) {
 
 const isCopy = d => d.id.startsWith('copia|');
 
+/* Tudo que o app pede vira botão. Cada linha: como o texto chama a ação e o botão que faz ela. Texto novo que pede algo precisa caber aqui (tem teste). */
+const asks = [
+  [/Testar pendrive/, 'flash'],
+  [/Consertar e formatar/, 'fixFlash'],
+  [/Teste completo/, 'read'],
+  [/Diagnóstico rápido/, 'quick'],
+  [/Auditoria Full/, 'audit'],
+  [/a Estabilidade/, 'stable'],
+  [/Autoteste/, 'self'],
+  [/Zerar disco|zere antes/, 'erase'],
+  [/Preparar disco|Prepare ou formate/, 'prepare'],
+  [/Dar sobrevida/, 'revive'],
+  [/Resgate pra arquivo|Continuar cópia/, 'image'],
+  [/Resgate pra outro disco|Resgatar/, 'rescue'],
+  [/Recuperar arquivos/, 'recover'],
+  [/Busca por tipo/, 'recoverScan'],
+  [/Procurar discos/, 'refresh'],
+  [/Histórico e SMART/, 'past'],
+  [/[Aa]nalise (o disco|ele|de novo)/, 'go'],
+];
+const ready = id => !$(id).disabled && !$(id).hidden && !$(id).parentNode.hidden;
+const doAsk = id => { if (id !== 'past' && $(id).closest('dialog')?.open) { $(id).click(); return; } document.querySelectorAll('dialog[open]').forEach(x => x.close()); if (id === 'past') { tab = 'past'; drawView(); } else $(id).click(); };
+const canAsk = id => id === 'past' || ready(id);
+function firstAsk(text) { return asks.map(([rx, id]) => [rx.exec(text), id]).filter(([m]) => m).sort((a, b) => a[0].index - b[0].index).find(([, id]) => canAsk(id))?.[1]; }
+function say(node, text) {
+  node.replaceChildren(); let rest = text ?? '';
+  while (rest) {
+    const hit = asks.map(([rx, id]) => [rx.exec(rest), id]).filter(([m, id]) => m && canAsk(id)).sort((a, b) => a[0].index - b[0].index)[0]; if (!hit) break;
+    const [m, id] = hit, b = el('button', m[0], 'ask'); b.onclick = e => { e.stopPropagation(); doAsk(id); }; node.append(rest.slice(0, m.index), b); rest = rest.slice(m.index + m[0].length);
+  }
+  node.append(rest);
+}
+// O próximo passo: o que o app está pedindo agora, já com o botão. Nunca pisca pra apagar disco que está bom.
+function nextFor(d, s, r) {
+  if (s.busy || isCopy(d)) return [];
+  const use = (id, name) => canAsk(id) && [name ?? $(id).textContent, () => doAsk(id)], look = name => d.letters.length && !d.isSystem && [name, () => post({ cmd: 'explore', id: d.id })];
+  if (!r) return [use('go', 'Analisar agora')].filter(Boolean);
+  const v = r.verdict, pen = isPen(d, r), wiped = pen ? !!r.flash : !d.letters.length; let list = [];
+  if (v.level === 'ruim') list = [r.flash?.fake && use('fixFlash', 'Usar só a parte que funciona'), !wiped && (pen ? look('Abrir e salvar arquivos') : !d.isSystem && use('image')), use('label', 'Etiqueta NÃO USAR')];
+  else if (pen && v.level === 'desconhecido') list = [r.protected ? null : use('flash'), look('Salvar arquivos antes')];
+  else {
+    const said = [v.advice, r.culprit?.next, r.audit && r.audit.outcome !== 'aprovado' && r.audit.text, ...v.reasons.filter(x => x.level !== 'bom').map(x => x.text), ...r.notes].filter(Boolean);
+    const id = said.map(firstAsk).find(x => x && !(x === 'erase' && v.level === 'bom'));
+    list = [r.culprit?.ask && use('swap', 'Já fiz a troca'), id && use(id), !id && v.level === 'desconhecido' && use('quick'), v.level === 'cuidado' && look('Abrir e salvar arquivos')];
+  }
+  return list.filter(Boolean).slice(0, 2);
+}
+function drawNext(d, s, r) {
+  const list = nextFor(d, s, r); $('next').hidden = !list.length; s.todo = !!r && list.length > 0 && r.verdict.level === 'desconhecido';
+  $('nextButtons').replaceChildren(...list.map(([name, run], i) => { const b = el('button', name, i ? 'ghost' : 'primary now'); b.onclick = run; return b; }));
+  $('need').hidden = !!r || !!s.busy || isCopy(d) || ['result', 'flash'].includes(tab) || $('tabs').hidden || !ready('go');
+}
+$('needGo').onclick = () => $('go').click();
+
 function drawList() {
   $('disks').replaceChildren(...disks.map(d => {
     const b = el('button', null, 'disk'); b.dataset.id = d.id;
@@ -157,7 +211,7 @@ function updateItem(id) {
   b.setAttribute('aria-current', id === current && !viewing);
   const info = b.querySelector('.info'); info.querySelector('b')?.remove(); // temperatura na lista, mesmo olhando outro disco
   if (s.busy && s.heat?.c) info.append(el('b', ` · ${s.pause ? 'pausado, ' : ''}${s.heat.c}\u00a0°C`, s.heat.level));
-  const v = s.report?.verdict, mark = b.querySelector('.mark'); mark.textContent = s.busy ? Math.floor(s.pct) + '%' : v ? v.score ?? '?' : ''; mark.title = s.busy ? '' : v ? `Nota de saúde: ${v.score ?? 'sem nota'}. ${v.headline}` : '';
+  const v = s.report?.verdict, mark = b.querySelector('.mark'); mark.classList.toggle('todo', !s.busy && !!v && v.score == null); mark.textContent = s.busy ? Math.floor(s.pct) + '%' : v ? v.score ?? 'testar' : ''; mark.title = s.busy ? '' : v ? `Nota de saúde: ${v.score ?? 'sem nota'}. ${v.headline}` : '';
   b.lastChild.style.transform = `scaleX(${s.busy ? s.pct / 100 : 0})`;
 }
 
@@ -305,7 +359,7 @@ function drawView() {
   for (const x of ['copyPen', 'copyTry']) { $(x).disabled = !!s.busy || !admin || d.isSystem || !d.letters.length; $(x).title = !admin ? 'Abra o app como administrador' : d.isSystem ? 'Não faço isso no disco do Windows' : !d.letters.length ? 'Ele precisa aparecer no Explorador. Prepare ou formate antes' : 'Copia seus arquivos e lê de volta pra ver se chegaram iguais. Não apaga nada'; }
   $('copyTry').parentNode.hidden = pen; drawDrops(s);
   drawTabs(d, s, copy);
-  $('messageText').textContent = s.message; $('message').classList.toggle('good', !!s.good); $('report1').hidden = !s.failed; $('message').hidden = !s.message;
+  say($('messageText'), s.message); $('message').classList.toggle('good', !!s.good); $('report1').hidden = !s.failed; $('message').hidden = !s.message;
 
   const box = $('verdict');
   box.className = 'verdict ' + (v && !s.busy ? tones[v.level] : '');
@@ -315,7 +369,7 @@ function drawView() {
   $('advice').textContent = '';
   if (s.busy) drawProgress(s);
   else if (v) {
-    $('stageName').textContent = 'Resultado'; $('headline').textContent = v.headline; $('advice').textContent = v.advice;
+    $('stageName').textContent = 'Resultado'; $('headline').textContent = v.headline; say($('advice'), v.advice);
     $('score').textContent = v.score ?? '–'; $('lifeBox').hidden = v.lifePercent == null; $('life').textContent = v.lifePercent + '%';
     const pace = r.speedScore?.overall ?? r.speedScore?.points; $('paceBox').hidden = pace == null; $('paceScore').textContent = pace; $('paceScore').className = pace >= 80 ? 'good' : pace >= 20 ? 'care' : 'bad';
     $('lifeText').textContent = v.lifeText ?? '';
@@ -327,7 +381,7 @@ function drawView() {
   }
 
   if (r) drawReport(r, s);
-  showTip();
+  drawNext(d, s, r); updateItem(d.id); showTip();
 }
 
 /* Uma parte por vez: resultado, testes, arquivos, apagar e histórico. Trabalhando, só o andamento aparece. */
@@ -339,7 +393,7 @@ function drawTabs(d, s, copy) {
   $('tabs').hidden = off; $('stage').hidden = now !== 'result';
   for (const b of $('tabs').children) { const on = b.dataset.tab === now; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; }
   for (const x of document.querySelectorAll('[data-panel]')) x.hidden = off || x.dataset.panel !== now || (now === 'result' && !s.report);
-  for (const b of document.querySelectorAll('.tool > button')) { b.nextElementSibling.textContent = b.title; b.parentNode.classList.toggle('off', b.disabled); }
+  for (const b of document.querySelectorAll('.tool > button')) { say(b.nextElementSibling, b.title); b.parentNode.classList.toggle('off', b.disabled); }
   $('smartBox').hidden = !s.report?.smart; $('pastNone').hidden = !!s.report; if (!s.report) $('historyBox').hidden = true;
 }
 for (const b of $('tabs').children) b.onclick = () => { tab = b.dataset.tab; drawView(); document.querySelector('main').scrollTop = 0; };
@@ -349,7 +403,7 @@ const outcomes = { aprovado: 'good', ressalvas: 'care', reprovado: 'bad', inconc
 function drawAudit(r) {
   const a = r.audit; $('auditCard').hidden = !a; if (!a) return;
   $('auditCard').className = 'card ' + outcomes[a.outcome]; $('auditTitle').textContent = a.title; $('auditWhen').textContent = `Auditoria Full, ${date(a.when)}, ${nf(Math.max(1, a.minutes))} min`;
-  $('auditText').textContent = a.text; $('auditSteps').replaceChildren(...auditSteps(a));
+  say($('auditText'), a.text); $('auditSteps').replaceChildren(...auditSteps(a));
 }
 function drawCulprit(r) {
   const c = r.culprit; $('culprit').hidden = !c; if (!c) return;
@@ -357,7 +411,7 @@ function drawCulprit(r) {
   $('culprit').className = 'card ' + (c.sure === 'confirmado' ? 'bad' : 'care');
   $('culpritTitle').textContent = c.who === 'disco' ? `${sure}: o defeito é do disco` : c.who === 'ligacao' ? `${sure}: é o cabo, a porta ou a energia` : 'Ainda não dá pra saber se é o disco ou o cabo';
   for (const [id, list] of [['culpritDisk', c.disk], ['culpritLink', c.link]]) $(id).replaceChildren(...(list.length ? list : ['Nada até agora.']).map(x => el('li', x)));
-  $('culpritNext').textContent = c.next; $('swap').hidden = !c.ask;
+  say($('culpritNext'), c.next); $('swap').hidden = !c.ask;
 }
 $('swap').onclick = () => {
   const r = of(current).report, w = r.culprit.witness; asking = current;
@@ -382,10 +436,10 @@ function drawReport(r, s) {
   const items = metricItems(r);
   $('metrics').hidden = !items.length;
   $('metrics').replaceChildren(...items);
-  $('reasons').replaceChildren(...reasonItems(r.verdict.reasons));
+  $('reasons').replaceChildren(...reasonItems(r.verdict.reasons)); r.verdict.reasons.forEach((x, i) => say($('reasons').children[i].lastChild, x.text));
   $('speed').replaceChildren(...speedItems(r), ...twoWayItems(r));
   $('heatBox').hidden = !r.thermal; $('heatDone').replaceChildren(...heatItems(r));
-  $('notes').replaceChildren(...r.notes.map(n => el('li', n)));
+  $('notes').replaceChildren(...r.notes.map(n => { const e = el('li'); say(e, n); return e; }));
   $('attrs').replaceChildren(...attrRows(r));
   $('historyBox').hidden = !s.rows.length;
   $('changes').replaceChildren(...(s.changes.length ? reasonItems(s.changes) : [el('li', 'Primeira análise desse disco. Na próxima, eu comparo com esta.')]));
@@ -677,7 +731,7 @@ $('recover').onclick = () => { asking = current; if (of(asking).recovery) openRe
 function openRecovery() {
   const m = of(current).recovery; if (asking !== current || m.shown !== true) { chosen = new Set(); folderNow = 0; $('recoverSearch').value = ''; kindNow = ''; thumbs.clear(); }
   asking = current; m.shown = true; $('recoverDisk').textContent = about(asking); $('recoverError').hidden = true;
-  $('recoverDiag').replaceChildren(...reasonItems(m.diagnosis));
+  $('recoverDiag').replaceChildren(...reasonItems(m.diagnosis)); queueMicrotask(() => m.diagnosis.forEach((x, i) => { const line = $('recoverDiag').children[i]; if (line) say(line.lastChild, x.text); }));
   $('recoverFind').hidden = $('recoverKinds').hidden = $('recoverList').hidden = $('recoverGoneBox').hidden = $('recoverCount').hidden = $('recoverWhere').hidden = $('recoverYes').hidden = !m.files;
   $('recoverScan').className = m.files ? 'ghost' : 'primary'; $('recoverScan').textContent = m.paused ? `Continuar busca (${pctText(m.paused)})` : m.scanned ? 'Buscar de novo' : 'Busca por tipo'; $('recoverFresh').hidden = !m.paused; $('recoverFolder').textContent = saveTo ?? 'escolha uma pasta em outro disco';
   $('recoverYes').disabled = true; $('recoverBox').showModal(); $('recoverNo').focus({ preventScroll: true }); $('recoverBox').scrollTop = 0; askList();
@@ -828,7 +882,7 @@ function drawDrops(s) {
 let menuBack = null;
 function openMenu(id, x, y, back) {
   const d = disks.find(q => q.id === id), s = of(id); if (!d) return;
-  const can = b => !$(b).disabled && !$(b).hidden && !$(b).parentNode.hidden, tap = (b, tone) => can(b) && [$(b).textContent, () => $(b).click(), tone, $(b).title];
+  const can = ready, tap = (b, tone) => can(b) && [$(b).textContent, () => $(b).click(), tone, $(b).title];
   const copy = isCopy(d), pen = isPen(d, s.report);
   const groups = (s.busy ? [[tap('go', 'bad')]] : copy ? [[tap('go')], [tap('image')]] : [
     [tap('go'), tap('audit'), pen && tap('flash', 'bad'), !pen && tap('quick')],
@@ -874,7 +928,7 @@ function outView(tone, title, text, { steps = [], yes, next } = {}) {
 function drawOut(m) {
   if (m.id !== leaving?.id) return; clearInterval(spin);
   if (m.state === 'ready') outView('', 'Tirar do PC?', 'Fecho os arquivos dele e aviso quando puder tirar.', { yes: 'Soltar disco' });
-  else if (m.state === 'fixed') outView('care', 'Só com o PC desligado', 'O Windows diz que a porta SATA dele é fixa. Se a sua placa tiver a opção Hot Plug, dá pra mudar isso:', { steps: ['Reinicie o PC e entre na BIOS, quase sempre com Del ou F2.', 'Ache a porta SATA onde está esse disco e mude Hot Plug pra Enabled.', 'Salve, volte aqui e clique de novo em Tirar do PC.'] });
+  else if (m.state === 'maybe') outView('', 'Tirar do PC?', 'Fecho os arquivos, solto o disco e aviso quando puder tirar.', { yes: 'Soltar disco', steps: ['O Windows trata essa porta como fixa. Eu não consigo ver se o Hot Plug está ligado na BIOS.', 'Se estiver desligado, o próximo disco pode só aparecer depois de reiniciar.'] });
   else if (m.state === 'never') outView('care', 'Agora não dá pra tirar', m.text);
   else if (m.state === 'fail') outView('bad', 'Não tire ainda', m.text, { yes: 'Tentar de novo' });
   else {
@@ -1099,6 +1153,7 @@ const goals = [
 ];
 // Novidades de cada versão, em português simples. Toda versão nova entra aqui: os testes conferem.
 const news = [
+  ['0.25.2', ['Sempre que eu pedir alguma coisa, o botão dela aparece piscando ali mesmo. Dentro dos textos, o nome da ferramenta também é clicável.', 'Tirar do PC agora funciona em qualquer disco SATA que não seja o do Windows. Eu aviso o que não dá pra garantir.', 'Disco que ainda falta testar aparece como "testar" na lista.']],
   ['0.25.1', ['Clique com o botão direito em qualquer disco da lista: aparece só o que dá pra fazer com ele. Os três pontinhos do card fazem o mesmo.', 'Tirar do PC agora fica no próprio disco, e vale pra pendrive, disco USB e SATA com Hot Plug.', 'Procurar discos fica no topo da lista e acha disco ligado com o PC funcionando.']],
   ['0.25.0', ['Agora eu mostro cada vez que um disco interno sumiu e voltou com o PC ligado, mesmo com o app fechado.', 'Copiar e conferir: copio seus arquivos pro pendrive ou disco e vejo se chegaram iguais, sem apagar nada.', 'Disco reprovado sai com a etiqueta NÃO USAR bem grande.', 'O teste rápido de pendrive não demora mais nos lentos, e repete os pontos que falham.']],
   ['0.24.0', ['Aba Pendrive: descobre se ele é falso, mede quanto lê e grava, e acha memória com defeito.', 'Consertar e formatar: refaz pendrive que o Windows não formata mais, em FAT32, exFAT ou NTFS.', 'Remover com segurança, e pendrive e cartão de memória agora aparecem com o nome certo.']],
