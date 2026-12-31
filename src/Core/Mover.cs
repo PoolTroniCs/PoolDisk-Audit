@@ -379,8 +379,8 @@ public static class DiskTable
     public static byte[] Twin(byte[] row, bool gpt, string system, long start)
     {
         var was = BitConverter.ToInt32(row, 0) == 1; var r = At(row, start); BitConverter.TryWriteBytes(r.AsSpan(0), gpt ? 1 : 0);
-        if (gpt && !was) { r.AsSpan(32).Clear(); new Guid("ebd0a0a2-b9e5-4433-87c0-68b6b72699c7").ToByteArray().CopyTo(r, 32); }
-        if (!gpt) { var type = was ? system == "FAT32" ? (byte)0x0C : (byte)7 : row[32]; r.AsSpan(32).Clear(); r[32] = type; r[34] = 1; BitConverter.TryWriteBytes(r.AsSpan(36), (uint)Math.Min(uint.MaxValue, start / 512)); }
+        if (gpt && !was) { var tux = system == "ext4" || row[32] == 0x83; r.AsSpan(32).Clear(); new Guid(tux ? "0fc63daf-8483-4772-8e79-3d69d8477de4" : "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7").ToByteArray().CopyTo(r, 32); }
+        if (!gpt) { var type = was ? system == "FAT32" ? (byte)0x0C : row.AsSpan(32, 16).SequenceEqual(new Guid("0fc63daf-8483-4772-8e79-3d69d8477de4").ToByteArray()) ? (byte)0x83 : (byte)7 : row[32]; r.AsSpan(32).Clear(); r[32] = type; r[34] = 1; BitConverter.TryWriteBytes(r.AsSpan(36), (uint)Math.Min(uint.MaxValue, start / 512)); }
         if (gpt) Guid.NewGuid().ToByteArray().CopyTo(r, 48);
         return r;
     }

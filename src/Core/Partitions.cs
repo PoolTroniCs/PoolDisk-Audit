@@ -54,6 +54,26 @@ public static partial class Partitions
             return d with { Style = s.System, Parts = s.System == "GPT" ? [new(17408, 16 * Mb - 17408, "Reservada", "", "", "", null, "Essa partição é do sistema. Apagar ela pode impedir o PC de ligar.", true)] : [] };
         }
         if (d.Style == "RAW") throw new AppException("Esse disco ainda não tem tabela de partições. Crie a tabela primeiro.");
+        if (s.Op == "clear")
+        {
+            if (d.Windows) throw new AppException("Não apago nem formato nada no disco do Windows.");
+            if (parts.Find(p => p.Kind is "Dados" or "Dinâmica" && p.Guard is not null) is { } vital) throw new AppException(vital.Guard!);
+            return d with { Parts = [], Extended = false };
+        }
+        if (s.Op == "table")
+        {
+            if (s.System is not ("GPT" or "MBR") || s.System == d.Style) throw new AppException("Esse disco já usa essa tabela.");
+            if (d.Windows) throw new AppException("No disco do Windows eu não troco a tabela: o PC poderia não ligar mais.");
+            if (d.Extended) throw new AppException("Esse disco usa partição estendida, um jeito antigo que não dá pra converter.");
+            var stay = parts.Where(p => p.Kind != "Reservada").ToList();
+            if (stay.Exists(p => p.Fresh)) throw new AppException("Aplique as partições novas antes de converter.");
+            if (stay.Find(p => p.Guard is not null) is { } held) throw new AppException(held.Guard!);
+            if (stay.Exists(p => p.Start < 20480)) throw new AppException("Não tem espaço no começo do disco pra tabela nova.");
+            var there = d with { Style = s.System, Parts = stay };
+            if (s.System == "MBR" && (stay.Count > 4 || d.Size > 2L << 40)) throw new AppException("MBR só aceita 4 partições e disco de até 2 TB.");
+            if (stay.Count > 0 && stay.Max(p => p.End) > there.Last) throw new AppException("A tabela GPT precisa de 1 MB livre no final. Diminua um pouco a última partição antes.");
+            return there;
+        }
         if (s.Op == "create")
         {
             if (d.Extended) throw new AppException("Esse disco usa partição estendida, um jeito antigo. Ainda não crio nem redimensiono nele.");
@@ -73,7 +93,7 @@ public static partial class Partitions
                 Loose(d, part); if (part.Start < 512) throw new AppException("Esse disco não tem tabela de verdade: a partição é ele inteiro. Use Consertar e formatar ou Zerar disco."); // o Windows inventa uma
                 parts.RemoveAt(i); break;
             case "format":
-                Loose(d, part); Format(s.System, part.Length);
+                Loose(d, part); if (part.Kind != "Dados") throw new AppException("Apague ela e crie outra no lugar."); Format(s.System, part.Length);
                 parts[i] = part with { System = s.System!, Label = Preparer.Label(s.Name, s.System == "FAT32" ? "exFAT" : s.System!), Used = 0 }; break;
             case "letter":
                 if (part.Guard is { } why) throw new AppException(why);
@@ -83,6 +103,10 @@ public static partial class Partitions
                 if (part.Letter.Length == 0) throw new AppException("Dê uma letra pra ela antes de trocar o nome.");
                 if (part.System is not ("NTFS" or "exFAT" or "FAT32")) throw new AppException("Não sei trocar o nome nesse formato.");
                 parts[i] = part with { Label = Preparer.Label(s.Name, part.System == "FAT32" ? "exFAT" : part.System) }; break;
+            case "ntfs":
+                if (part.Guard is { } used0) throw new AppException(used0);
+                if (part.System != "FAT32" || part.Letter.Length == 0) throw new AppException("Só dá pra converter FAT32 com letra.");
+                parts[i] = part with { System = "NTFS" }; break;
             case "resize":
                 if (WhyFixed(d, part) is { } stuck) throw new AppException(stuck);
                 if (s.Length % Mb != 0 || s.Length < Smallest) throw new AppException("O tamanho mínimo é 16 MB.");
@@ -109,6 +133,19 @@ public static partial class Partitions
     }
 
     public static DiskLayout PlanAll(DiskLayout d, IEnumerable<PartStep> steps) => steps.Aggregate(d, Plan);
+
+    /// <summary>Encosta todas no começo, pra juntar o espaço livre num pedaço só.</summary>
+    public static List<PartStep> Pack(DiskLayout d)
+    {
+        var steps = new List<PartStep>();
+        foreach (var start in d.Parts.Select(p => p.Start).Order().ToList())
+        {
+            var p = d.Parts.Find(x => x.Start == start)!; if (WhyStill(d, p) is not null) continue;
+            var (to, _) = Span(d, p); if (p.Start - to < 8 * Mb) continue;
+            var s = new PartStep("move", p.Start, To: to); d = Plan(d, s); steps.Add(s);
+        }
+        return steps.Count > 0 ? steps : throw new AppException(d.Windows ? "No disco do Windows eu não movo nada: o PC poderia não ligar mais." : "Já está tudo encostado, ou o que está no caminho não pode andar.");
+    }
 
     /// <summary>Até onde ela pode crescer: só pro espaço livre colado depois dela.</summary>
     public static long Room(DiskLayout d, PartInfo p) => d.Gaps.FirstOrDefault(g => g.Start >= p.End && g.Start - p.End < Mb) is { } g ? g.Start + g.Length - p.Start : p.Length;
@@ -175,7 +212,7 @@ public static partial class Partitions
         foreach (var (start, length, kind) in rows)
         {
             var v = volumes.GetValueOrDefault(start); var letter = v?.Letter ?? "";
-            var guard = kind == "Dinâmica" ? "O Windows junta ela com outras. Use o Gerenciamento de Disco." : kind != "Dados" ? "Essa partição é do sistema. Apagar ela pode impedir o PC de ligar." : letter.Length > 0 ? Vital(letter[0]) : null;
+            var guard = kind == "Dinâmica" ? "O Windows junta ela com outras. Use o Gerenciamento de Disco." : kind is not ("Dados" or "Linux") ? "Essa partição é do sistema. Apagar ela pode impedir o PC de ligar." : letter.Length > 0 ? Vital(letter[0]) : null;
             parts.Add(new(start, length, kind, v?.System ?? "", v?.Label ?? "", letter, v?.Used, guard));
         }
         return new(style, disk.Size, rows.Exists(r => r.Kind == "Estendida"), disk.IsSystem, parts);
@@ -189,12 +226,13 @@ public static partial class Partitions
         {
             var e = t.AsSpan(48 + 144 * i, 144); var length = BitConverter.ToInt64(e[16..]); if (length <= 0) continue;
             string kind;
-            if (style == "MBR") { if (e[32] == 0) continue; kind = e[32] switch { 5 or 15 => "Estendida", 0x27 => "Recuperação", 0xEF => "Inicialização", 0x42 => "Dinâmica", _ => "Dados" }; }
+            if (style == "MBR") { if (e[32] == 0) continue; kind = e[32] switch { 5 or 15 => "Estendida", 0x27 => "Recuperação", 0xEF => "Inicialização", 0x42 => "Dinâmica", 0x82 or 0x83 or 0x8E or 0xFD => "Linux", _ => "Dados" }; }
             else kind = new Guid(e.Slice(32, 16)).ToString() switch
             {
                 "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" => "Inicialização", "e3c9e316-0b5c-4db8-817d-f92df00215ae" => "Reservada",
                 "de94bba4-06d1-4d40-a16a-bfd50179d6ac" => "Recuperação",
-                "5808c8aa-7e8f-42e0-85d2-e1e90434cfb3" or "af9b60a0-1431-4f62-bc68-3311714a69ad" or "e75caf8f-f680-4cee-afa3-b001e56efc2d" => "Dinâmica", _ => "Dados"
+                "5808c8aa-7e8f-42e0-85d2-e1e90434cfb3" or "af9b60a0-1431-4f62-bc68-3311714a69ad" or "e75caf8f-f680-4cee-afa3-b001e56efc2d" => "Dinâmica",
+                "0fc63daf-8483-4772-8e79-3d69d8477de4" or "0657fd6d-a4ab-43c4-84e5-0933c84b4f4f" or "e6d6d379-f507-44c2-a23c-238f2a3df928" => "Linux", _ => "Dados"
             };
             rows.Add((BitConverter.ToInt64(e[8..]), length, kind));
         }

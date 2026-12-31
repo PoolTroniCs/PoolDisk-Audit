@@ -85,6 +85,7 @@
     <div data-panel="flash"><h4>Pendrive e cartão de memória</h4><div class="tiles">
         <div class="tool danger"><button id="flash" class="ghost danger">Testar pendrive</button><p></p></div>
         <div class="tool danger"><button id="fixFlash" class="ghost danger">Consertar e formatar</button><p></p></div>
+        <div class="tool danger"><button id="kitPen" class="ghost danger">Formatar pra aparelho</button><p></p></div>
         <div class="tool"><button id="copyPen" class="ghost">Copiar e conferir</button><p></p></div>
         <div class="tool"><button id="eject" class="ghost">Remover com segurança</button><p></p></div>
       </div>
@@ -108,8 +109,9 @@
       </div>
     </div>
     <div data-panel="parts" id="partPanel">
-      <div id="partHead"><p id="partAbout"></p><div class="legend" id="partKeys"><i data-fs="NTFS"></i>NTFS<i data-fs="exFAT"></i>exFAT<i data-fs="FAT32"></i>FAT32<i data-fs="sys"></i>sistema<i data-fs="gap"></i>livre</div><button id="cloneDisk" class="ghost">Clonar disco</button></div>
+      <div id="partHead"><p id="partAbout"></p><div class="legend" id="partKeys"><i data-fs="NTFS"></i>NTFS<i data-fs="exFAT"></i>exFAT<i data-fs="FAT32"></i>FAT32<i data-fs="sys"></i>sistema<i data-fs="gap"></i>livre</div></div>
       <div id="partMap" role="listbox" aria-label="Partições do disco"></div>
+      <div id="partTools"></div>
       <p id="partNote" class="warn" hidden></p>
       <section id="partHalf" class="card" hidden><h4 id="halfTitle"></h4><p id="halfText"></p><div class="actions"><button id="halfDrop" class="ghost danger">Desistir</button><button id="halfBack" class="ghost">Voltar como estava</button><button id="halfGo" class="primary now">Continuar</button></div></section>
       <section id="partRun" class="card" role="status" hidden><h4 id="partRunTitle"></h4><div id="partRunBar"><i></i></div><ol id="partRunSteps"></ol><p id="partRunText" class="small"></p></section>
@@ -121,6 +123,7 @@
         <div class="tool danger"><button id="erase" class="ghost danger">Zerar disco</button><p></p></div>
         <div class="tool"><button id="left" class="ghost">Ver restos</button><p></p></div>
       </div><h4>Deixar pronto pra usar</h4><div class="tiles">
+        <div class="tool danger"><button id="kit" class="ghost danger">Formatar pra aparelho</button><p></p></div>
         <div class="tool"><button id="prepare" class="ghost">Preparar disco</button><p></p></div>
         <div class="tool"><button id="revive" class="ghost">Dar sobrevida</button><p></p></div>
       </div>
@@ -367,10 +370,25 @@
   <input id="flashName" type="text" maxlength="11" autocomplete="off" spellcheck="false">
   <div class="actions"><button id="flashNo" class="ghost">Cancelar</button><button id="flashYes" class="primary"></button></div>
 </dialog>
+<dialog id="kitBox" aria-labelledby="kitTitle">
+  <h3 id="kitTitle"></h3>
+  <p id="kitText"></p>
+  <div id="kitList" class="options"></div>
+  <div id="kitHow"><h4>Depois de formatar</h4><ol id="kitSteps"></ol></div>
+  <div id="kitNameBox"><label for="kitName">Nome do disco</label><input id="kitName" type="text" maxlength="11" autocomplete="off" spellcheck="false"></div>
+  <div class="actions"><button id="kitNo" class="ghost">Cancelar</button><button id="kitYes" class="primary">Formatar</button></div>
+</dialog>
+<dialog id="lostBox" aria-labelledby="lostTitle">
+  <h3 id="lostTitle"></h3>
+  <p id="lostText"></p>
+  <div id="lostList" class="options"></div>
+  <div class="actions"><button id="lostNo" class="ghost">Fechar</button><button id="lostWhole" class="ghost">Procurar no disco todo</button><button id="lostYes" class="primary">Trazer de volta</button></div>
+</dialog>
 <dialog id="cloneBox" aria-labelledby="cloneTitle">
   <h3 id="cloneTitle"></h3>
   <p id="cloneText"></p>
   <fieldset class="options"><legend>Pra onde</legend><div id="cloneList"></div></fieldset>
+  <label id="cloneSwap"><input type="checkbox"><span><b>Passar a letra pro clone</b><small>Os atalhos e programas passam a abrir o disco novo. O original fica com a outra letra.</small></span></label>
   <p id="cloneError" class="warn" hidden></p>
   <div class="actions"><button id="cloneNo" class="ghost">Cancelar</button><button id="cloneYes" class="primary">Clonar</button></div>
 </dialog>

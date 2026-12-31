@@ -222,7 +222,7 @@ internal sealed class MainForm : Form
         var command = doc.RootElement.GetProperty("cmd").GetString();
         var id = doc.RootElement.TryGetProperty("id", out var v) ? v.GetString() : null;
         // Com uma partição no meio do caminho, o disco parece vazio ali. Nada pode gravar nele até terminar.
-        if (command is "prepare" or "revive" or "flash" or "fixFlash" or "capacity" or "erase" or "audit" or "quick" or "rescue" or "clone")
+        if (command is "prepare" or "revive" or "flash" or "fixFlash" or "capacity" or "erase" or "audit" or "quick" or "rescue" or "clone" or "kit" or "lostBack")
             foreach (var one in new[] { command == "rescue" ? null : id, doc.RootElement.TryGetProperty("target", out var aim) ? aim.GetString() : null })
                 if (one is not null && DiskDetector.List().Find(d => d.Id == one) is { } half && _moves.Has(RescueState.TargetOf(half)) && await Task.Run(() => _moves.Pending(half, Partitions.Read(half))) is not null)
                 { Send(new { type = "error", id, message = $"O {half.Model} tem uma partição no meio da mudança. Termine na aba Partições antes." }); return; }
@@ -346,8 +346,9 @@ internal sealed class MainForm : Form
                     var asked = Steps(doc); var stamp = doc.RootElement.GetProperty("stamp").GetString();
                     var frames = new List<DiskLayout>(); var drawn = await Task.Run(() => Partitions.Read(DiskDetector.Require(id)));
                     if (drawn.Stamp != stamp) { Send(new { type = "partPlan", id, changed = true, error = "As partições desse disco mudaram. Li de novo e limpei o plano." }); break; }
-                    var lines = new List<string>(); foreach (var step in asked) { lines.Add(PartitionRunner.Say(step, drawn)); drawn = Partitions.Plan(drawn, step); frames.Add(drawn); }
-                    Send(new { type = "partPlan", id, layout = drawn, steps = asked, says = lines, frames });
+                    var lines = new List<string>(); var real = new List<PartStep>();
+                    foreach (var step in asked) foreach (var each in step.Op == "pack" ? Partitions.Pack(drawn) : [step]) { real.Add(each); lines.Add(PartitionRunner.Say(each, drawn)); drawn = Partitions.Plan(drawn, each); frames.Add(drawn); }
+                    Send(new { type = "partPlan", id, layout = drawn, steps = real, says = lines, frames });
                 }
                 catch (AppException e) { Send(new { type = "partPlan", id, error = e.Message }); }
                 break;
@@ -386,6 +387,50 @@ internal sealed class MainForm : Form
                             Send(new { type = "progress", id, stage = text, step = i, pct = 100.0 * i / todo.Count });
                         }, ct, _moves, (i, l) => Send(new { type = "partLive", id, step = i, live = l, pct = (100.0 * i + l.Pct) / todo.Count }));
                         Send(new { type = "parted", id, good = true, text = n == 1 ? "Mudança pronta." : $"As {n} mudanças ficaram prontas." });
+                    }
+                    finally { await SendDisksAsync(); }
+                });
+                break;
+            case "kits" when id is not null:
+                try { var d0 = DiskDetector.Require(id); Send(new { type = "kits", id, list = DeviceKit.All.Select(k => new { k.Id, k.Group, k.Name, k.About, k.Steps, system = DeviceKit.SystemFor(k, d0.Size), why = DeviceKit.WhyNot(k, d0) }) }); }
+                catch (AppException e) { Send(new { type = "error", id, message = e.Message }); }
+                break;
+            case "kit" when id is not null:
+                var (kitId, kitName, kitSure) = (doc.RootElement.GetProperty("kit").GetString()!, doc.RootElement.GetProperty("name").GetString(), doc.RootElement.GetProperty("confirmed").GetBoolean());
+                await RunAsync(id, async _ =>
+                {
+                    Healthy(id); var d = DiskDetector.Require(id); var kit = DeviceKit.Find(kitId); _reports.TryGetValue(id, out var r);
+                    if (r?.Flash is { Fake: true }) throw new AppException("Esse pendrive é falso: ele perde arquivo. Use Consertar e formatar, que aproveita só a parte boa.");
+                    if (DeviceKit.WhyNot(kit, d) is { } not) throw new AppException(not); Eraser.Check(d, kitSure);
+                    _found.TryRemove(id, out Recovery? _); _rescues.DeleteTo(RescueState.TargetOf(d)); if (r is not null && HistoryStore.KeyOf(r) is { } key) { _erases.Delete(key); _scans.Delete(key); }
+                    try
+                    {
+                        var letter = await DeviceKit.RunAsync(d, kit, kitName, kitSure, (stage, pct) => Send(new { type = "progress", id, stage, pct }));
+                        Send(new { type = "kitDone", id, kit.Name, kit.Steps, letter });
+                    }
+                    finally { await SendDisksAsync(); }
+                });
+                break;
+            case "lostScan" when id is not null:
+                var lostWhole = doc.RootElement.GetProperty("whole").GetBoolean();
+                await RunAsync(id, async ct =>
+                {
+                    Healthy(id); var d = DiskDetector.Require(id); var layout = Partitions.Read(d);
+                    if (d.IsSystem) throw new AppException("No disco do Windows eu não mexo na tabela.");
+                    var list = await Task.Factory.StartNew(() => { using var io = new RawBlocks(d, false); return LostParts.Scan(io, layout, lostWhole, l => Send(new { type = "partLive", id, live = l, pct = l.Pct }), ct); }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                    Send(new { type = "lost", id, list, whole = lostWhole, stopped = ct.IsCancellationRequested });
+                });
+                break;
+            case "lostBack" when id is not null:
+                var backs = doc.RootElement.GetProperty("list").Deserialize<List<Lost>>(AppJson.Options) ?? [];
+                await RunAsync(id, async _ =>
+                {
+                    Healthy(id); var d = DiskDetector.Require(id);
+                    try
+                    {
+                        _found.TryRemove(id, out Recovery? _); await Task.Run(() => LostParts.Restore(d, backs)); var shut = 0;
+                        foreach (var x in backs) try { await PartitionRunner.SettleAsync(d, x.Start, ""); } catch (AppException) { shut++; }
+                        Send(new { type = "parted", id, good = shut == 0, text = shut > 0 ? "Pus de volta na tabela, mas o Windows não abriu todas. Os arquivos podem estar estragados: use Recuperar arquivos." : backs.Count == 1 ? "Partição de volta. Abra ela e confira os arquivos." : $"{backs.Count} partições de volta. Abra e confira os arquivos." });
                     }
                     finally { await SendDisksAsync(); }
                 });
@@ -434,7 +479,7 @@ internal sealed class MainForm : Form
                 break;
             case "clone" when id is not null:
                 var (cloneTo, sureClone) = (doc.RootElement.GetProperty("target").GetString()!, doc.RootElement.GetProperty("confirmed").GetBoolean());
-                long? cloneStart = doc.RootElement.TryGetProperty("start", out var cs) ? cs.GetInt64() : null; var cloneAt = doc.RootElement.TryGetProperty("at", out var ca) ? ca.GetInt64() : 0;
+                long? cloneStart = doc.RootElement.TryGetProperty("start", out var cs) ? cs.GetInt64() : null; var cloneAt = doc.RootElement.TryGetProperty("at", out var ca) ? ca.GetInt64() : 0; var swap = doc.RootElement.TryGetProperty("swap", out var sw) && sw.GetBoolean();
                 await RunAsync(id, async ct =>
                 {
                     Healthy(id); if (_reports.TryGetValue(cloneTo, out var there) && there.Verdict.Level == Level.Ruim) throw new AppException("O destino está em vermelho. Não vou pôr seus arquivos num disco que pode falhar.");
@@ -451,14 +496,14 @@ internal sealed class MainForm : Form
                             if (!sureClone) throw new AppException("Faltou confirmar.");
                             var part = Partitions.Read(from).Parts.Find(p => p.Start == start) ?? throw new AppException("Não achei essa partição.");
                             if (!await Work(() => Cloner.Partition(from, part, to, cloneAt, Tick, stop.Token))) throw new AppException("Você parou o clone. O original está igual, e o destino continua com o espaço livre.");
-                            await PartitionRunner.SettleAsync(to, cloneAt, ""); var made = Partitions.Read(to).Parts.Find(p => p.Start == cloneAt);
+                            await PartitionRunner.SettleAsync(to, cloneAt, ""); if (swap) await PartitionRunner.SwapAsync(from, start, to, cloneAt); var made = Partitions.Read(to).Parts.Find(p => p.Start == cloneAt);
                             Send(new { type = "parted", id, good = true, text = $"Clone pronto e conferido: {PartitionRunner.Name(part)} também está em {made?.Letter}: no {to.Model}." });
                         }
                         else
                         {
                             if (!await Work(() => Cloner.Disk(from, to, sureClone, Tick, stop.Token))) throw new AppException("Você parou o clone. O original está igual. O destino ficou sem partição: dá pra clonar de novo ou criar uma tabela.");
-                            foreach (var p in Partitions.Read(to).Parts.Where(p => p.Kind == "Dados").ToList()) try { await PartitionRunner.SettleAsync(to, p.Start, ""); } catch (AppException) { } // formato que o Windows não abre fica sem letra
-                            Send(new { type = "parted", id, good = true, text = $"Clone pronto e conferido. O {to.Model} tem as mesmas partições, com letras próprias. Se sobrou espaço, dá pra aumentar a última." });
+                            foreach (var p in Partitions.Read(to).Parts.Where(p => p.Kind == "Dados").ToList()) try { await PartitionRunner.SettleAsync(to, p.Start, ""); if (swap) await PartitionRunner.SwapAsync(from, p.Start, to, p.Start); } catch (AppException) { } // formato que o Windows não abre fica sem letra
+                            Send(new { type = "parted", id, good = true, text = $"Clone pronto e conferido. O {to.Model} tem as mesmas partições, {(swap ? "e ficou com as letras do original" : "com letras próprias")}. Se sobrou espaço, dá pra aumentar a última." });
                         }
                     }
                     finally { if (other) _running.TryRemove(cloneTo, out _); await SendDisksAsync(); }

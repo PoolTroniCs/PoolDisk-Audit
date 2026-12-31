@@ -45,17 +45,18 @@ function acts(disk, s, p) {
   const free = !p.guard && !d.windows, el = elastic(d, p), still = !s.part.steps.length;
   return [el && ['Mudar tamanho', open('resize')], el && !(d.style === 'MBR' && d.parts.length >= 4) && ['Dividir', open('split')],
     movable(d, p) && ['Mover', open('move')], joins(d, p).length && ['Juntar com a vizinha', open('merge')], still && p.kind === 'Dados' && known(p) && !p.guard && p.start >= 512 && ['Clonar partição', () => openClone(id, p)],
+    p.system === 'FAT32' && p.letter && !p.guard && ['Converter em NTFS', () => add(id, { op: 'ntfs', start: p.start })],
     p.letter && ['NTFS', 'exFAT', 'FAT32'].includes(p.system) && ['Trocar nome', open('label')], !p.guard && p.system && [p.letter ? 'Trocar letra' : 'Dar uma letra', open('letter')],
     still && p.system && p.kind === 'Dados' && ['Procurar erros', () => { begin(id, 'parts', 'Procurando erros em ' + partTitle(p)); post({ cmd: 'partCheck', id, start: p.start, fix: false }); }],
     still && s.partBroken === p.start && !p.guard && ['Consertar erros', () => askSure(id, `Vou consertar os erros de ${partTitle(p)}. Feche os programas que usam ela. Se tiver arquivo sem cópia, copie antes.`, () => { $('sureBox').close(); begin(id, 'parts', 'Consertando ' + partTitle(p)); post({ cmd: 'partCheck', id, start: p.start, fix: true }); }, { title: 'Consertar os erros?', yes: 'Sim, consertar' }), 'now'],
-    free && ['Formatar', open('format'), 'bad'], free && ['Apagar', () => add(id, { op: 'delete', start: p.start }), 'bad']].filter(Boolean);
+    free && p.kind === 'Dados' && ['Formatar', open('format'), 'bad'], free && ['Apagar', () => add(id, { op: 'delete', start: p.start }), 'bad']].filter(Boolean);
 }
 
 function drawParts(disk, s) {
   if ($('partPanel').hidden) return;
   const x = s.part;
   if ((!x || x.stale) && !s.busy && !s.partAsked) { s.partAsked = true; post({ cmd: 'partLoad', id: disk.id }); }
-  drawRun(s); drawHalf(s); $('cloneDisk').hidden = !!s.busy || !x?.real || x.half || !admin || disk.isSystem || !x.real.parts.some(p => p.kind === 'Dados');
+  drawRun(s); drawHalf(s); drawTools(disk, s);
   if (!x) { $('partAbout').textContent = 'Lendo as partições...'; $('partMap').replaceChildren(); $('partPick').hidden = $('partPlan').hidden = $('partNote').hidden = true; return; }
   if (x.error) { $('partAbout').textContent = x.error; $('partMap').replaceChildren(); $('partPick').hidden = $('partPlan').hidden = true; return; }
   // Aplicando: o desenho anda junto com o disco, uma mudança por vez.
@@ -75,10 +76,10 @@ function drawParts(disk, s) {
   $('partWhy').textContent = at.fresh ? 'Ela ainda só existe no desenho. Pra mudar de ideia, use Desfazer.' : at.guard && !at.gap ? `${at.guard} Por isso não apago nem formato.` : d.windows && !at.gap && !at.raw ? 'No disco do Windows eu não apago nem formato nada.'
     : at.raw ? (disk.flash ? '' : 'GPT serve pra quase tudo. MBR é só pra aparelho ou PC antigo.') : at.gap ? (a.length || blocked(disk, s) ? '' : d.extended ? 'Esse disco usa partição estendida, um jeito antigo. Ainda não crio nada nele.' : 'MBR só aceita 4 partições. Apague uma pra criar outra.')
     : disk.flash && !at.system && at.kind === 'Dados' ? 'O Windows não consegue abrir. Se tem arquivo importante, use Recuperar arquivos antes: consertar apaga tudo.'
-    : !elastic(d, at) && at.system ? 'Só NTFS muda de tamanho sem perder arquivos.' : elastic(d, at) && room(d, at) === at.length && movable(d, at) ? 'O espaço livre está antes dela. Use Mover pra encostar no começo, e depois Mudar tamanho.' : elastic(d, at) && room(d, at) === at.length ? 'Pra aumentar, precisa ter espaço livre logo depois dela.' : elastic(d, at) ? movable(d, at) ? 'No desenho, arraste a borda pra mudar o tamanho, ou ela inteira pra mover.' : 'Dá pra arrastar a borda dela no desenho.' : '';
+    : at.kind === 'Linux' ? 'É do Linux, e o Windows não abre. Aqui dá pra apagar.' : at.system === 'FAT32' && at.letter && !at.guard ? 'Pra mudar o tamanho ou guardar arquivo acima de 4 GB, use Converter em NTFS.' : !elastic(d, at) && at.system ? 'Só NTFS muda de tamanho sem perder arquivos.' : elastic(d, at) && room(d, at) === at.length && movable(d, at) ? 'O espaço livre está antes dela. Use Mover pra encostar no começo, e depois Mudar tamanho.' : elastic(d, at) && room(d, at) === at.length ? 'Pra aumentar, precisa ter espaço livre logo depois dela.' : elastic(d, at) ? movable(d, at) ? 'No desenho, arraste a borda pra mudar o tamanho, ou ela inteira pra mover.' : 'Dá pra arrastar a borda dela no desenho.' : '';
   say($('partWhy'), $('partWhy').textContent); // nome de ferramenta vira botão
   $('partWhy').hidden = !$('partWhy').textContent;
-  $('partPlan').hidden = !x.steps.length; $('partSteps').replaceChildren(...x.says.map((t, i) => el('li', t, ['delete', 'format', 'merge'].includes(x.steps[i].op) ? 'bad' : null)));
+  $('partPlan').hidden = !x.steps.length; $('partSteps').replaceChildren(...x.says.map((t, i) => el('li', t, ['delete', 'format', 'merge', 'clear'].includes(x.steps[i].op) ? 'bad' : null)));
 }
 
 /* Cada pedaço do desenho é o mesmo elemento do começo ao fim: assim ele cresce, encolhe e troca de cor em vez de pular. */
@@ -139,7 +140,7 @@ $('halfDrop').onclick = () => { const id = current, h = of(id).part.half; askSur
 /* Clonar: escolhe o espaço livre (partição) ou o disco inteiro (apaga o destino) */
 let cloning = null;
 function openClone(id, p) {
-  cloning = { id, p, spot: null }; $('cloneTitle').textContent = p ? `Clonar ${partTitle(p)}` : 'Clonar o disco inteiro'; $('cloneError').hidden = true; $('cloneYes').disabled = true;
+  cloning = { id, p, spot: null }; $('cloneTitle').textContent = p ? `Clonar ${partTitle(p)}` : 'Clonar o disco inteiro'; $('cloneError').hidden = true; $('cloneYes').disabled = true; $('cloneSwap').querySelector('input').checked = false; $('cloneSwap').hidden = p ? !p.letter : false;
   $('cloneText').textContent = p ? 'Faço uma cópia igual num espaço livre e confiro tudo. A original fica como está, mas não dá pra usar ela enquanto copio.' : 'O outro disco fica com as mesmas partições e arquivos, e eu confiro tudo. Só copio onde tem arquivo. Tudo que está no destino vai ser apagado.';
   $('cloneList').replaceChildren(el('p', 'Procurando onde cabe...')); $('cloneBox').showModal(); post({ cmd: 'cloneSetup', id, ...(p ? { start: p.start } : {}) });
 }
@@ -152,11 +153,62 @@ function receiveClone(m) {
   }).filter(Boolean);
   $('cloneList').replaceChildren(...(list.length ? list : [el('p', 'Ligue outro disco, e ele aparece aqui.')]));
 }
-$('cloneDisk').onclick = () => openClone(current, null);
+/* O que vale pro disco inteiro fica embaixo do desenho */
+function drawTools(disk, s) {
+  const x = s.part, d = x?.plan, id = disk.id, off = !!s.busy || !x?.real || x.half || blocked(disk, s) || disk.isSystem, line = off ? [] : [...d.parts].sort((a, b) => a.start - b.start), still = !x?.steps?.length;
+  const list = off ? [] : [['Formatar pra aparelho', () => openKit(id)],
+    d.style !== 'RAW' && line.some(p => movable(d, p) && p.start - reach(d, p)[0] >= 8 * MB) && ['Encostar tudo', () => add(id, { op: 'pack' })],
+    line.some(p => p.kind === 'Dados') && still && ['Clonar disco', () => openClone(id, null)],
+    line.length > 0 && still && !d.extended && (d.style === 'MBR' ? ['Converter pra GPT', () => add(id, { op: 'table', system: 'GPT' })] : disk.size <= 2 ** 41 && ['Converter pra MBR', () => add(id, { op: 'table', system: 'MBR' })]),
+    still && (d.style === 'RAW' || d.gaps.length > 0) && ['Procurar partição perdida', () => lostScan(id, false)],
+    line.length > 0 && ['Apagar todas', () => add(id, { op: 'clear' }), 'bad']].filter(Boolean);
+  $('partTools').hidden = !list.length; $('partTools').replaceChildren(...list.map(([name, run, tone]) => { const b = el('button', name, 'ghost' + (tone ? ' danger' : '')); b.onclick = run; return b; }));
+}
+
+/* Formatar pra videogame, TV, Linux... A lista vem do DeviceKit.cs */
+let kitting = null;
+function openKit(id) { kitting = { id, pick: null }; $('kitTitle').textContent = 'Formatar pra qual aparelho?'; $('kitText').textContent = 'Eu apago tudo e deixo do jeito que ele aceita.'; $('kitList').replaceChildren(el('p', 'Vendo o que serve nesse disco...')); $('kitList').hidden = false; $('kitHow').hidden = $('kitNameBox').hidden = true; $('kitYes').hidden = false; $('kitYes').disabled = true; $('kitYes').textContent = 'Formatar'; $('kitNo').textContent = 'Cancelar'; $('kitBox').showModal(); post({ cmd: 'kits', id }); }
+const kitSteps = list => { $('kitHow').hidden = !list.length; $('kitSteps').replaceChildren(...list.map(t => el('li', t))); };
+const systemName = q => ({ VAZIO: 'sem partição', ext4: 'ext4 (Linux)' })[q] ?? q;
+function receiveKits(m) {
+  if (!$('kitBox').open || kitting?.id !== m.id) return; const out = []; let group = null;
+  for (const k of m.list) {
+    if (k.group !== group) out.push(el('h4', group = k.group)); const l = el('label'), i = el('input'), t = el('span'); i.type = 'radio'; i.name = 'kit'; i.disabled = !!k.why;
+    i.onchange = () => { kitting.pick = k; kitSteps(k.steps); $('kitNameBox').hidden = k.system === 'VAZIO'; $('kitYes').disabled = false; $('kitHow').scrollIntoView({ block: 'nearest' }); };
+    t.append(el('b', k.name), el('small', k.about + (k.system === 'VAZIO' || k.about.includes(k.system) ? '' : ` Fica em ${systemName(k.system)}.`))); if (k.why) t.append(el('small', k.why, 'no')); l.append(i, t); out.push(l);
+  }
+  $('kitList').replaceChildren(...out);
+}
+function kitDone(m) {
+  if (document.querySelector('dialog[open]')) return; kitting = { id: m.id, letter: m.letter, done: true }; $('kitTitle').textContent = 'Pronto. Agora é com você'; $('kitText').textContent = m.name + (m.letter ? `, na letra ${m.letter}:` : ''); $('kitList').hidden = $('kitNameBox').hidden = true; kitSteps(m.steps);
+  $('kitYes').hidden = !m.letter; $('kitYes').disabled = false; $('kitYes').textContent = 'Abrir a pasta'; $('kitNo').textContent = 'Fechar'; $('kitBox').showModal();
+}
+$('kitNo').onclick = () => $('kitBox').close();
+$('kitYes').onclick = () => {
+  const { id, pick, letter, done } = kitting; $('kitBox').close(); if (done) { post({ cmd: 'open', id, letter }); return; } const name = $('kitName').value;
+  askSure(id, `Vai ficar pronto pra: ${pick.name}. Tudo que está nele some.`, () => { $('sureBox').close(); if (of(id).busy) return; begin(id, 'prepare', 'Limpando'); post({ cmd: 'kit', id, kit: pick.id, name, confirmed: true }); });
+};
+for (const b of ['kit', 'kitPen']) $(b).onclick = () => openKit(current);
+
+/* Partição que sumiu da tabela */
+let losing = null;
+function lostScan(id, whole) { begin(id, 'parts', 'Procurando partição perdida'); of(id).partLive = null; post({ cmd: 'lostScan', id, whole }); }
+function receiveLost(m) {
+  if (document.querySelector('dialog[open]')) return; losing = m; const n = m.list.length, crash = m.list.some((a, i) => m.list.some((b, k) => k > i && a.start < b.start + b.length && b.start < a.start + a.length));
+  $('lostTitle').textContent = n ? n === 1 ? 'Achei uma partição perdida' : `Achei ${n} partições perdidas` : 'Não achei nenhuma';
+  $('lostText').textContent = n ? 'Eu só ponho ela de volta na tabela, sem mexer nos arquivos.' + (crash ? ' Algumas ocupam o mesmo lugar, porque são de épocas diferentes: marque uma delas.' : '') : m.whole ? m.stopped ? 'Você parou antes do fim.' : 'Olhei o disco todo. Se os arquivos importam, use Recuperar arquivos.' : 'Olhei só onde elas costumam começar. No disco todo demora mais, e num HD grande pode levar horas.';
+  $('lostList').replaceChildren(...m.list.map((q, i) => { const l = el('label'), c = el('input'), t = el('span'); c.type = 'checkbox'; c.checked = !crash; c.onchange = lostReady; t.append(el('b', `${amount(q.length)} em ${q.system}`), el('small', `Começa em ${amount(q.start)} do disco`)); l.append(c, t); return l; }));
+  $('lostWhole').hidden = m.whole && !m.stopped; $('lostYes').hidden = !n; lostReady(); say($('lostText'), $('lostText').textContent); $('lostBox').showModal();
+}
+const lostPicks = () => losing.list.filter((_, i) => $('lostList').children[i].querySelector('input').checked);
+function lostReady() { $('lostYes').disabled = !losing.list.length || !lostPicks().length; }
+$('lostNo').onclick = () => $('lostBox').close();
+$('lostWhole').onclick = () => { $('lostBox').close(); lostScan(losing.id, true); };
+$('lostYes').onclick = () => { const list = lostPicks(), id = losing.id; $('lostBox').close(); begin(id, 'parts', 'Trazendo de volta'); of(id).partLive = null; post({ cmd: 'lostBack', id, list }); };
 $('cloneNo').onclick = () => $('cloneBox').close();
 $('cloneYes').onclick = () => {
   const { id, p, spot } = cloning; $('cloneBox').close();
-  const go = () => { if ($('sureBox').open) $('sureBox').close(); const s = of(id); if (s.busy) return; begin(id, 'parts', p ? `Clonando ${partTitle(p)}` : 'Clonando o disco'); s.partLive = null; post({ cmd: 'clone', id, target: spot.disk, confirmed: true, ...(p ? { start: p.start, at: spot.start } : {}) }); };
+  const go = () => { if ($('sureBox').open) $('sureBox').close(); const s = of(id); if (s.busy) return; begin(id, 'parts', p ? `Clonando ${partTitle(p)}` : 'Clonando o disco'); s.partLive = null; post({ cmd: 'clone', id, target: spot.disk, confirmed: true, swap: $('cloneSwap').querySelector('input').checked, ...(p ? { start: p.start, at: spot.start } : {}) }); };
   if (p) go(); else askSure(spot.disk, 'Esse é o DESTINO: tudo que está nele vai sumir, pra receber o clone. O disco original só vai ser lido.', go);
 };
 
@@ -238,9 +290,9 @@ $('partYes').onclick = () => {
 $('partUndo').onclick = () => { const x = of(current).part; if (!x?.steps.length) return; const cut = x.steps.at(-1).op === 'create' && x.steps.at(-2)?.op === 'resize' && x.steps.at(-2).start + x.steps.at(-2).length === x.steps.at(-1).start ? -2 : -1; plan(current, x.steps.slice(0, cut)); };
 $('partClear').onclick = () => plan(current, []);
 $('partApply').onclick = () => {
-  const id = current, s = of(id), x = s.part, dead = x.steps.map((q, i) => ['delete', 'format'].includes(q.op) ? x.says[i] : null).filter(Boolean), { steps, stamp } = x, joined = steps.some(q => q.op === 'merge'), moves = joined || steps.some(q => q.op === 'move');
+  const id = current, s = of(id), x = s.part, dead = x.steps.map((q, i) => ['delete', 'format', 'clear'].includes(q.op) ? x.says[i] : null).filter(Boolean), { steps, stamp } = x, joined = steps.some(q => q.op === 'merge'), moves = joined || steps.some(q => q.op === 'move');
   const go = () => { $('sureBox').close(); if (s.busy) return; s.message = ''; s.partLive = null; x.run = { at: -1, steps, says: x.says, frames: x.frames }; x.plan = x.real; begin(id, 'parts', 'Aplicando mudanças'); post({ cmd: 'partApply', id, stamp, steps, confirmed: true }); };
-  askSure(id, (joined ? 'Ao juntar, os arquivos mudam de letra, e a lixeira da que some não vai junto. ' : '') + (moves ? 'Pode levar horas, e dá pra parar e continuar. ' : '') + (dead.length ? `O que está nelas não volta: ${dead.join('; ')}. ` : 'Nada vai ser apagado de propósito, mas tenha cópia do que é importante. ') + 'Não desligue o PC nem tire o disco no meio.', go, { title: dead.length ? 'Vai apagar arquivos. Tem certeza?' : 'Aplicar as mudanças?', yes: dead.length ? 'Sim, apagar e aplicar' : 'Sim, aplicar' });
+  askSure(id, (steps.some(q => q.op === 'clear') ? 'Apagar todas é rápido, mas um programa de recuperação ainda acha os arquivos. Pra sumir de vez, use Zerar disco. ' : '') + (steps.some(q => q.op === 'ntfs') ? 'Converter em NTFS não tem volta sem formatar. ' : '') + (joined ? 'Ao juntar, os arquivos mudam de letra, e a lixeira da que some não vai junto. ' : '') + (moves ? 'Pode levar horas, e dá pra parar e continuar. ' : '') + (dead.length ? `O que está nelas não volta: ${dead.join('; ')}. ` : 'Nada vai ser apagado de propósito, mas tenha cópia do que é importante. ') + 'Não desligue o PC nem tire o disco no meio.', go, { title: dead.length ? 'Vai apagar arquivos. Tem certeza?' : 'Aplicar as mudanças?', yes: dead.length ? 'Sim, apagar e aplicar' : 'Sim, aplicar' });
 };
 
 post({ cmd: 'ready' }); // só com todas as telas carregadas

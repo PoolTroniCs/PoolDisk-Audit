@@ -10,6 +10,7 @@ const of = id => { if (!state.has(id)) state.set(id, { busy: null, pct: 0, stage
 function receive(m) {
   if (['parts', 'partPlan', 'partMin'].includes(m.type)) { receiveParts(m); return; }
   if (m.type === 'cloneSetup') { receiveClone(m); return; }
+  if (m.type === 'kits') { receiveKits(m); return; }
   if (m.type === 'hello') { $('version').textContent = 'versão ' + m.version; admin = m.admin; $('admin').hidden = admin; setSound(m.sound); version = m.version.split(' ')[0]; seen = m.seen ?? ''; if (m.first) openGuide(0); else if (unseen().length) openGuide(-1); return; }
   if (m.type === 'update') { onUpdate(m); return; }
   if (m.type === 'disks') {
@@ -98,6 +99,8 @@ function receive(m) {
     case 'said': s.message = m.text; s.good = m.good; s.failed = false; break;
     case 'ejected': s.busy = null; chime('bom'); break;
     case 'prepared': s.busy = null; s.resume = null; s.good = true; s.failed = false; s.message = m.letter ? `Pronto pra usar: letra ${m.letter}:, em ${m.system}.${m.use ? ` Usei só os ${size(m.use)} que ele guarda mesmo.` : ''}` : `Formatado em ${m.system}, mas o Windows ainda não deu uma letra. Tire e ligue de novo.`; chime('bom'); break;
+    case 'kitDone': s.busy = null; s.resume = null; s.good = true; s.failed = false; s.message = `Pronto pra: ${m.name}.`; forget(s); chime('bom'); kitDone(m); break;
+    case 'lost': s.busy = null; s.good = true; s.failed = false; s.message = ''; receiveLost(m); break;
     case 'parted': s.busy = null; s.good = m.good; s.failed = false; s.message = m.text; forget(s); if (m.broken) s.partBroken = m.start; else s.partBroken = null; chime(m.good ? 'bom' : 'cuidado'); break;
     case 'canceled': s.busy = null; s.failed = s.good = false; s.message = 'Você parou o teste.'; break;
     case 'error': s.busy = null; forget(s); s.good = false; s.message = m.message; s.failed = !!m.unexpected; break;
@@ -156,7 +159,7 @@ const asks = [
   [/Busca por tipo/, 'recoverScan'],
   [/Procurar discos/, 'refresh'],
   [/Histórico e SMART/, 'past'],
-  [/Voltar como estava|aba Partições/, 'parts'],
+  [/Voltar como estava|aba Partições|Procurar partição perdida|Procurar erros/, 'parts'],
   [/[Aa]nalise (o disco|ele|de novo)/, 'go'],
 ];
 const ready = id => !$(id).disabled && !$(id).hidden && !$(id).parentNode.hidden;
@@ -360,6 +363,7 @@ function drawView() {
   $('more').hidden = !!s.busy; $('audit').hidden = copy || !!s.busy; $('audit').disabled = !admin; $('audit').title = !admin ? 'Abra o app como administrador' : 'O teste mais confiável em até 1 hora, com laudo';
   const pen = isPen(d, r);
   $('flash').disabled = $('fixFlash').disabled = !!s.busy || !admin || d.isSystem; $('flash').title = !admin ? 'Abra o app como administrador' : 'Vê se é falso, se grava bem e qual a velocidade. Apaga tudo e já deixa formatado';
+  $('kit').disabled = $('kitPen').disabled = !!s.busy || !admin || d.isSystem || s.report?.verdict.level === 'ruim'; $('kit').title = $('kitPen').title = !admin ? 'Abra o app como administrador' : 'Pra PlayStation, Xbox, Switch, TV, carro ou Linux. Apaga tudo';
   $('fixFlash').title = !admin ? $('flash').title : 'Pra pendrive que o Windows não abre ou não formata. Apaga tudo'; $('eject').disabled = !!s.busy || !d.flash; $('eject').title = d.flash ? 'Fecha tudo antes, pra não estragar arquivo' : 'Só pra pendrive e cartão'; 
   for (const x of ['self', 'revive', 'prepare']) $(x).parentNode.hidden = pen;
   if (pen) { $('audit').hidden = true; if (d.flash && r && !d.isSystem && d.letters.length) { $('capacity').disabled = !!s.busy; $('capacity').title = 'Enche o espaço livre e confere, sem apagar o que tem. Precisa estar quase vazio'; } }
@@ -897,7 +901,7 @@ function openMenu(id, x, y, back) {
     [d.letters.length && ['Abrir no Explorador', () => post({ cmd: 'explore', id })], tap(pen ? 'copyPen' : 'copyTry'), tap('recover'), tap('image')],
     [tap('nick'), tap('label'), tap('pdf')],
     [pen ? tap('fixFlash', 'bad') : tap('prepare'), !pen && tap('erase', 'bad')],
-    [['Partições', () => { tab = 'parts'; drawView(); }], !d.isSystem && admin && ['Clonar disco', () => openClone(id, null)], ['Tirar do PC', () => openOut(id)]]
+    [['Partições', () => { tab = 'parts'; drawView(); }], !d.isSystem && admin && ['Clonar disco', () => openClone(id, null)], !d.isSystem && admin && s.report?.verdict.level !== 'ruim' && ['Formatar pra aparelho', () => openKit(id), 'bad'], ['Tirar do PC', () => openOut(id)]]
   ]).map(g => g.filter(Boolean)).filter(g => g.length);
   const menu = $('menu'); menu.replaceChildren(el('p', s.nick || d.model, 'menuName'));
   for (const g of groups) { const box = el('div'); for (const [name, run, tone, title] of g) { const b = el('button', name, tone); b.setAttribute('role', 'menuitem'); b.tabIndex = -1; if (title) b.title = title; b.onclick = () => { closeMenu(); run(); }; box.append(b); } menu.append(box); }
@@ -1141,7 +1145,7 @@ const pages = [
   ['click', 'Onde fica cada coisa', ['Em cima ficam as abas. Testes procura defeito. Salvar arquivos tira o que é seu de um disco com problema. Apagar e preparar deixa o disco pronto pra outro uso.', 'Quer o máximo de certeza? Use a Auditoria Full: leva até 1 hora e gera um laudo.']],
   ['listen', 'Enquanto ele trabalha', [['bom', 'Verde:', 'a velocidade está normal pra esse disco.'], ['cuidado', 'Amarelo ou vermelho:', 'está lendo ou gravando mais devagar do que devia. Eu digo se parece o disco ou o PC ocupado.'], 'Se um HD fizer um estalo repetido, tipo "clec, clec", clique em Parar. Pode ser a peça que lê o disco falhando.']],
   ['plug', 'Pendrive e cartão', ['Eles ganham uma aba só deles. Testar pendrive mostra se o tamanho é verdadeiro e se a memória está boa, mas apaga tudo: copie seus arquivos antes.', 'Ele não abre ou não formata? Use Consertar e formatar. Se ele se travou sozinho, eu aviso que não tem conserto.']],
-  ['click', 'Partições', ['Partição é um pedaço do disco que aparece com uma letra, tipo D:. Na aba Partições eu desenho o disco, e você cria, divide, junta, move, clona ou muda o tamanho.', 'Nada muda até você clicar em Aplicar. Apagar ou formatar uma partição leva embora o que está nela.']],
+  ['click', 'Partições', ['Partição é um pedaço do disco que aparece com uma letra, tipo D:. Na aba Partições eu desenho o disco, e você cria, divide, junta, move, clona ou muda o tamanho. Embaixo do desenho ficam as ferramentas do disco inteiro: Formatar pra aparelho (PlayStation, Xbox, TV, Linux), Procurar partição perdida e Apagar todas.', 'Nada muda até você clicar em Aplicar. Apagar ou formatar uma partição leva embora o que está nela.']],
   ['plug', 'Pra tirar um disco', ['Clique com o botão direito no disco e escolha Tirar do PC. Só tire quando eu disser que pode.', 'O botão direito mostra tudo que dá pra fazer com aquele disco.']],
   ['care', 'Só um cuidado', ['Alguns botões apagam o disco inteiro, como Zerar disco. Antes de apagar, eu sempre mostro o nome do disco e pergunto se você tem certeza.', 'Na dúvida, clique em Não.']],
 ];
@@ -1163,6 +1167,7 @@ const goals = [
 ];
 // Novidades de cada versão, em português simples. Toda versão nova entra aqui: os testes conferem.
 const news = [
+  ['0.28.0', ['Formatar pra aparelho: deixa o disco pronto pra PS3, PS4, PS5, Xbox, Switch, Wii U, TV, carro, câmera ou Linux, e mostra o que fazer depois.', 'Partições: Apagar todas, Encostar tudo, Converter entre GPT e MBR e FAT32 em NTFS, sem perder arquivos.', 'Procurar partição perdida traz de volta a que sumiu da tabela.', 'Ao clonar, dá pra passar a letra do disco antigo pro novo.']],
   ['0.27.0', ['Partições: agora dá pra mover, juntar com a vizinha e clonar uma partição ou o disco inteiro.', 'No desenho, arraste a partição inteira pelo espaço livre.', 'Se faltar luz enquanto movo, o app guarda o ponto: dá pra continuar ou voltar como estava.']],
   ['0.26.2', ['Ao aplicar as mudanças nas partições, o próprio desenho mostra cada uma acontecendo.', 'Bem mais rápido: a ferramenta do Windows fica pronta entre uma mudança e outra.', 'Clique duplo na partição abre a mudança mais comum, as setas andam pelo desenho e Ctrl+Z desfaz a última.']],
   ['0.26.1', ['Criar a tabela GPT e a partição de uma vez só agora já conta com os 16 MB que o Windows guarda pra ele.']],

@@ -23,7 +23,7 @@ public static class PartitionRunner
         Partitions.PlanAll(now, steps); // tudo tem que caber antes de começar a primeira
         if (steps[0].Op == "init") await Task.Run(() => Preparer.RequireEmpty(disk), ct);
         // O Windows só sabe o mínimo olhando o disco. Pergunta antes, pra não apagar a primeira e travar na segunda.
-        foreach (var s in steps) if (s.Op == "resize" && now.Parts.Find(p => p.Start == s.Start) is { } p && s.Length < p.Length && await SmallestAsync(disk, p) is var min && s.Length < min)
+        foreach (var s in steps) if (s.Op == "resize" && now.Parts.Find(p => p.Start == s.Start) is { System: "NTFS" } p && s.Length < p.Length && await SmallestAsync(disk, p) is var min && s.Length < min)
             throw new AppException($"Não mexi em nada: o Windows só consegue diminuir {Name(p)} até {Size(min)}, por causa de arquivos que ele não move.");
 
         for (var i = 0; i < steps.Count; i++)
@@ -36,6 +36,13 @@ public static class PartitionRunner
                 if (s.Op is "delete" or "format" && part is { Letter.Length: > 0 }) await Quiet(part.Letter[0]);
                 if (s.Op == "move") await MoveAsync(disk, part!, s.To, [.. steps.Skip(i + 1)], moves, l => live?.Invoke(i, l), ct);
                 else if (s.Op == "merge") await MergeAsync(disk, now, s, [.. steps.Skip(i + 1)], moves, l => live?.Invoke(i, l), ct);
+                else if (s.Op == "clear") await Long(() => { DiskTools.Clear(disk, now.Style == "GPT"); return true; });
+                else if (s.Op == "table")
+                {
+                    await Long(() => { DiskTools.Convert(disk, s.System == "GPT"); return true; });
+                    foreach (var p in now.Parts.Where(p => p.Letter.Length > 0)) await SettleAsync(disk, p.Start, p.Letter); // a letra é da identidade antiga
+                }
+                else if (s.Op == "ntfs") { await Quiet(part!.Letter[0]); await DiskTools.ToNtfsAsync(part); }
                 else await Shell(disk, s, part);
             }
             catch (AppException e) { throw new AppException((i == 0 ? "" : $"{Done(i)}. ") + $"Parei em \"{Say(s, now)}\": {e.Message}"); }
@@ -92,6 +99,17 @@ public static class PartitionRunner
         else if (p.Letter.Length == 0) await Shell(disk, new("lettering", start), p);
     }
 
+    /// <summary>A cópia fica com a letra da original, e a original com a da cópia. Assim os atalhos passam a abrir a cópia.</summary>
+    public static async Task SwapAsync(DiskInfo a, long atA, DiskInfo b, long atB)
+    {
+        PartInfo At(DiskInfo d, long at) => Partitions.Read(d).Parts.Find(p => p.Start == at) ?? throw new AppException("não achei a partição pra trocar a letra.");
+        var (x, y) = (At(a, atA), At(b, atB)); if (x.Letter.Length == 0 || y.Letter.Length == 0) return;
+        await Shell(a, new("letter", atA), x);
+        try { await Shell(b, new("letter", atB, Letter: x.Letter), y); }
+        catch (AppException) { await Shell(a, new("letter", atA, Letter: x.Letter), x); throw; }
+        await Shell(a, new("letter", atA, Letter: y.Letter), x);
+    }
+
     public static string Name(PartInfo? p) => p is null ? "partição" : p.Letter.Length > 0 ? p.Letter + ":" + (p.Label.Length > 0 ? " " + p.Label : "") : p.Label.Length > 0 ? p.Label : "partição sem letra";
     public static string Size(long b) => b >= 1000L << 30 ? $"{b / (double)(1L << 40):0.##} TB" : b >= 1L << 30 ? $"{b / (double)(1L << 30):0.##} GB" : $"{b / (double)(1L << 20):0} MB";
     public static string Say(PartStep s, DiskLayout d)
@@ -99,7 +117,7 @@ public static class PartitionRunner
         var p = d.Parts.Find(x => x.Start == s.Start); var name = Name(p);
         return s.Op switch
         {
-            "init" => $"Criar a tabela {s.System}", "create" => $"Criar partição de {Size(s.Length)} em {s.System}", "delete" => $"Apagar {name}, de {Size(p?.Length ?? 0)}",
+            "init" => $"Criar a tabela {s.System}", "clear" => "Apagar todas as partições", "table" => $"Converter a tabela pra {s.System}", "ntfs" => $"Converter {name} em NTFS", "create" => $"Criar partição de {Size(s.Length)} em {s.System}", "delete" => $"Apagar {name}, de {Size(p?.Length ?? 0)}",
             "format" => $"Formatar {name} em {s.System}", "label" => $"Trocar o nome de {name}", "letter" => string.IsNullOrEmpty(s.Letter) ? $"Tirar a letra de {name}" : $"Usar a letra {s.Letter}: em {name}",
             "move" => $"Mover {name} pro {(s.To < s.Start ? "começo" : "final")}", "merge" => $"Juntar {Name(d.Parts.Find(x => x.Start == s.To))} em {name}",
             "resize" => $"{(s.Length < (p?.Length ?? 0) ? "Diminuir" : "Aumentar")} {name} pra {Size(s.Length)}", _ => s.Op

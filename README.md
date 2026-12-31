@@ -48,6 +48,8 @@ By **PoolTroniCs**
 - Gera relatório em PDF e etiqueta de 60 x 40 mm com QR code, que abre no celular o resumo do disco sem internet. Imprime uma ou várias, em rolo ou em folha A4.
 - Troca disco SATA com o PC ligado, se a porta aceitar (opção Hot Plug da BIOS), e registra quando um disco interno some do Windows.
 - Partições com o disco desenhado: cria, apaga, formata, divide, move, junta com a vizinha, clona, muda tamanho, nome e letra, e procura erros. Ao mover, um diário guarda o ponto: se faltar luz, dá pra continuar ou voltar como estava. Tudo entra num plano, e nada muda no disco até clicar em Aplicar. O disco do Windows não deixa apagar nem formatar nada.
+- Ferramentas do disco inteiro: apagar todas as partições, encostar tudo pra juntar o espaço livre, converter entre GPT e MBR e de FAT32 pra NTFS sem perder arquivos, e trazer de volta partição que sumiu da tabela.
+- Formatar pra aparelho: PlayStation 3, 4 e 5, Xbox 360, One e Series, Switch, Wii U, TV, som de carro, câmera e Linux (ext4). Cria as pastas que o aparelho procura e mostra o que fazer depois. Não baixa nem inclui arquivo de sistema de nenhum console.
 - Copia arquivos pra um disco ou pendrive e confere se chegaram iguais, sem apagar nada.
 - Pendrive e cartão: descobre capacidade falsa, mede leitura e gravação, acha memória com defeito, refaz e formata em FAT32 (até acima de 32 GB), exFAT ou NTFS, e remove com segurança. O teste e a formatação apagam tudo.
 - Descobre disco com capacidade falsa, enchendo o espaço livre e lendo tudo de volta. Só roda em disco praticamente vazio e com confirmação.

@@ -1095,6 +1095,39 @@ Check("Soltar: porta SATA fixa não bloqueia", HotSwap.WhyNot(new("i", 60, "M", 
     var mt = new byte[48]; for (var i = 1; i <= 4; i++) mt = DiskTable.With(mt, Line(false, (long)i << 30, 1 << 30, 7)); var five = false; try { DiskTable.With(mt, Line(false, 9L << 30, 1 << 30, 7)); } catch (AppException) { five = true; }
     Check("Mover: no MBR as outras não mudam de lugar na tabela", five && DiskTable.Rows(DiskTable.Without(mt, 2L << 30)).Count == 3 && DiskTable.Without(mt, 2L << 30).Length == mt.Length && BitConverter.ToInt64(DiskTable.Without(mt, 2L << 30), 48 + 2 * 144 + 8) == 3L << 30);
 }
+// Ferramentas do disco inteiro
+{
+    const long M = 1 << 20; string Nope(Action a) { try { a(); return ""; } catch (AppException e) { return e.Message; } }
+    PartInfo Pt(long at, long mb, string sys, string letter, string kind = "Dados", string? guard = null) => new(at * M, mb * M, kind, sys, "", letter, 10 * M, guard);
+    var old = new DiskLayout("GPT", 10_000 * M, false, false, [Pt(1, 100, "", "", "Inicialização", "Essa partição é do sistema."), Pt(200, 1000, "NTFS", "E"), Pt(3000, 500, "exFAT", "F"), Pt(5000, 400, "", "", "Linux")]);
+    Check("Apagar todas: leva também as de inicialização", Partitions.Plan(old, new("clear")).Parts.Count == 0);
+    Check("Apagar todas: nunca no disco do Windows", Nope(() => Partitions.Plan(old with { Windows = true }, new("clear"))).Contains("Windows"));
+    Check("Apagar todas: respeita partição em uso", Nope(() => Partitions.Plan(old with { Parts = [Pt(1, 100, "NTFS", "E", guard: "Seus Documentos estão nela.")] }, new("clear"))).Contains("Documentos"));
+    var packed = Partitions.Pack(old); Check("Encostar: move em ordem e pula o que não anda", packed.Count == 2 && packed[0].To == 101 * M && packed[1].To == 1101 * M && Partitions.PlanAll(old, packed).Parts.Exists(p => p.Start == 5000 * M));
+    Check("Encostar: já encostado avisa", Nope(() => Partitions.Pack(Partitions.PlanAll(old, packed))).Contains("encostado")); Check("Encostar: não no Windows", Nope(() => Partitions.Pack(old with { Windows = true })).Length > 0);
+    var plain = old with { Parts = [Pt(200, 1000, "NTFS", "E"), Pt(3000, 500, "FAT32", "F")] }; Check("Converter tabela: partições no mesmo lugar", Partitions.Plan(plain, new("table", System: "MBR")) is { Style: "MBR", Parts: [{ Start: 200 * M }, { Start: 3000 * M }] });
+    Check("Converter tabela: com inicialização não", Nope(() => Partitions.Plan(old, new("table", System: "MBR"))).Contains("sistema")); Check("Converter tabela: MBR não passa de 2 TB", Nope(() => Partitions.Plan(plain with { Size = 3L << 40 }, new("table", System: "MBR"))).Contains("2 TB"));
+    Check("Converter tabela: GPT pede 1 MB no final", Nope(() => Partitions.Plan(new("MBR", 1000 * M, false, false, [Pt(1, 999, "NTFS", "E")]), new("table", System: "GPT"))).Contains("1 MB"));
+    Check("FAT32 em NTFS: só FAT32", Partitions.Plan(plain, new("ntfs", 3000 * M)).Parts[1].System == "NTFS" && Nope(() => Partitions.Plan(plain, new("ntfs", 200 * M))).Length > 0);
+    Check("Linux: não formata por cima, mas apaga", Nope(() => Partitions.Plan(old, new("format", 5000 * M, System: "NTFS"))).Contains("Apague") && Partitions.Plan(old, new("delete", 5000 * M)).Parts.Count == 3);
+    var tux = new Guid("0fc63daf-8483-4772-8e79-3d69d8477de4").ToByteArray(); var fromGpt = new byte[144]; fromGpt[0] = 1; tux.CopyTo(fromGpt, 32); var fromMbr = new byte[144]; fromMbr[32] = 0x83;
+    Check("Linux: o tipo passa de uma tabela pra outra", DiskTable.Twin(fromGpt, false, "", M)[32] == 0x83 && DiskTable.Twin(fromMbr, true, "", M).AsSpan(32, 16).SequenceEqual(tux));
+
+    DiskInfo Dk(double gb, DiskKind k = DiskKind.Hdd) => new("k", 60, "M", "S", (long)(gb * 1e9), "USB", k, false, []);
+    Check("Aparelho: PS5 com pendrive de 32 usa FAT32 e grande usa exFAT", DeviceKit.SystemFor(DeviceKit.Find("ps5up"), 31457280000) == "FAT32" && DeviceKit.SystemFor(DeviceKit.Find("ps5up"), 64_000_000_000) == "exFAT");
+    Check("Aparelho: PlayStation só de 250 GB a 8 TB", DeviceKit.WhyNot(DeviceKit.Find("psplay"), Dk(120)) is not null && DeviceKit.WhyNot(DeviceKit.Find("psplay"), Dk(240)) is null && DeviceKit.WhyNot(DeviceKit.Find("psplay"), Dk(8001)) is null && DeviceKit.WhyNot(DeviceKit.Find("psplay"), Dk(10000)) is not null);
+    Check("Aparelho: Xbox de 128 GB pra cima, 360 até 2 TB", DeviceKit.WhyNot(DeviceKit.Find("xoneplay"), Dk(64)) is not null && DeviceKit.WhyNot(DeviceKit.Find("xoneplay"), Dk(128)) is null && DeviceKit.WhyNot(DeviceKit.Find("x360play"), Dk(4000)) is not null);
+    Check("Aparelho: nenhum repetido, e FAT32 nunca passa de 2 TB", DeviceKit.All.Select(k => k.Id).Distinct().Count() == DeviceKit.All.Length && DeviceKit.All.Where(k => k.System == "FAT32").All(k => DeviceKit.WhyNot(k, Dk(3000)) is not null || k.Max == 0 && k.Id is "ps3up" or "x360up"));
+
+    // Partição perdida: uma FAT32 e uma NTFS de mentira, e um resto que só tem o primeiro setor
+    var drum = new byte[600 * M]; void Fat(long at, long len, bool list) { var p = FlashFormatter.PlanFat32(len, "ACHEI"); foreach (var (o, data) in p.Parts) if (list || o == 0) data.CopyTo(drum, at + o); }
+    Fat(20 * M, 100 * M, true); Fat(300 * M, 100 * M, false);
+    void Nt(long at, long len) { var b = new byte[512]; "NTFS    "u8.CopyTo(b.AsSpan(3)); BitConverter.TryWriteBytes(b.AsSpan(11), (ushort)512); b[13] = 8; BitConverter.TryWriteBytes(b.AsSpan(40), len / 512 - 1); BitConverter.TryWriteBytes(b.AsSpan(48), 10L); (b[510], b[511]) = (0x55, 0xAA); b.CopyTo(drum, at); b.CopyTo(drum, at + len - 512); "FILE"u8.CopyTo(drum.AsSpan((int)(at + 40960))); }
+    Nt(120 * M, 80 * M); Nt(450 * M, 149 * M); var reel = new Drum(drum); var bare = new DiskLayout("GPT", 600 * M, false, false, []);
+    var spotted = LostParts.Scan(reel, bare, false, _ => { }, default); Check("Perdida: acha as duas coladas e a do final", spotted.Count == 3 && spotted[0] == new Lost(20 * M, 100 * M, "FAT32") && spotted[1] == new Lost(120 * M, 80 * M, "NTFS") && spotted[2] == new Lost(450 * M, 149 * M, "NTFS"));
+    Check("Perdida: resto sem lista de arquivos não conta", !LostParts.Scan(reel, bare, true, _ => { }, default).Exists(x => x.Start == 300 * M)); Check("Perdida: não oferece o que já está na tabela", !LostParts.Scan(reel, bare with { Parts = [Pt(20, 100, "FAT32", "E")] }, true, _ => { }, default).Exists(x => x.Start == 20 * M));
+    Check("Perdida: disco sem tabela também", LostParts.Scan(reel, bare with { Style = "RAW" }, false, _ => { }, default).Count == 3);
+}
 // Partições: a conta e o que não pode
 {
     const long MB = 1L << 20, GB = 1L << 30;
@@ -1316,4 +1349,10 @@ sealed class CutDisk(long size, Random rnd) : IBlocks
     public int Write(long at, int count) { Burn(); _wet.Add((at, _data[..count])); return 0; }
     public int Flush() { Burn(); foreach (var (w, d) in _wet) d.CopyTo(Bytes, (int)w); _wet.Clear(); return 0; }
     public void Drop() { foreach (var (w, d) in _wet) for (var i = 0; i < d.Length; i += 512) if (rnd.Next(2) == 0) d.AsSpan(i, Math.Min(512, d.Length - i)).CopyTo(Bytes.AsSpan((int)w + i)); _wet.Clear(); }
+}
+
+sealed class Drum(byte[] d) : IBlocks
+{
+    private readonly byte[] _io = new byte[RawIo.Size]; public Span<byte> Data => _io; public int Flush() => 0; public int Write(long at, int n) => 1;
+    public int Read(long at, int n) { if (at < 0 || at + n > d.Length) return 1; d.AsSpan((int)at, n).CopyTo(_io); return 0; }
 }
