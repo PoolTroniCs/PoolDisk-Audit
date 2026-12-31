@@ -953,6 +953,10 @@ if (args.Contains("--real"))
             Check($"Pendrive falso tipo {kind}, {real} de 4096 ({entire}): {lie.Real / 4096}", lie is { Passed: false, Fake: true, Real: > 0 } && lie.Real / 4096 >= real * .85 && lie.Real / 4096 <= real * 1.02);
         }
     }
+    var crawl = new FakeStick(4096, 4096, 0) { Ms = 5000 }; var crawled = Stick(crawl, false);
+    Check($"Pendrive muito lento testa menos pontos ({crawl.Writes})", crawled is { Passed: true, Fewer: true } && crawl.Writes <= 45);
+    foreach (var (kind, real) in new[] { (1, 512L), (1, 1024L), (2, 512L), (2, 700L), (3, 512L), (3, 700L) })
+    { var lazy = Stick(new FakeStick(4096, real, kind) { Ms = 5000 }, false); Check($"Falso e lento tipo {kind}, {real}: {lazy.Real / 4096}", lazy is { Passed: false, Fake: true, Real: > 0 } && lazy.Real / 4096 >= real * .4 && lazy.Real / 4096 <= real * 1.02); }
     var worn = Stick(new FakeStick(4096, 4096, 0) { Bad = i => i == 2001 }, true); Check("Um ponto ruim no completo não vira falso", worn is { Passed: false, Fake: false, Wrong: 1 } && worn.Map.Count(c => c == 'x') == 1);
     var vanish = false; try { Stick(new FakeStick(4096, 4096, 0) { GoneAfter = 900 }, true); } catch (AppException e) { vanish = e.Message.Contains("sumiu"); } Check("Pendrive que some avisa", vanish);
     var lockd = false; try { Stick(new FakeStick(4096, 4096, 0) { WriteError = 19 }, false); } catch (AppException e) { lockd = e.Message == FlashFormatter.Locked; } Check("Pendrive travado avisa", lockd);
@@ -1111,6 +1115,7 @@ sealed class FakeStick(long claimed, long real, int mode) : IQuickDisk
 {
     private readonly Dictionary<long, byte[]> _data = []; private readonly byte[] _buffer = new byte[4096]; private int _writes, _uses;
     public Func<long, bool>? Bad { get; init; }
+    public double Ms { get; init; } = 1; public int Writes => _writes;
     public int GoneAfter { get; init; } = int.MaxValue;
     public int WriteError { get; init; }
     public Action<int>? Every { get; init; }
@@ -1119,7 +1124,7 @@ sealed class FakeStick(long claimed, long real, int mode) : IQuickDisk
     public double Clock => _uses / 1000.0;
     public int Write(long at, int count, out double ms)
     {
-        ms = 1; _uses++; _writes++; Every?.Invoke(_writes); var i = at / 4096; if (_writes > GoneAfter) return 1167; if (WriteError != 0) return WriteError;
+        ms = Ms; _uses++; _writes++; Every?.Invoke(_writes); var i = at / 4096; if (_writes > GoneAfter) return 1167; if (WriteError != 0) return WriteError;
         if (i >= real && mode == 3) return 1117;
         if (i < real || mode == 1) { var d = _buffer.ToArray(); if (Bad?.Invoke(i) == true) d[77] ^= 1; _data[i % real] = d; }
         return 0;

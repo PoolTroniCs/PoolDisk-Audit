@@ -21,6 +21,8 @@ public sealed class FlashResult
     public double WriteMbps { get; set; }
     public double ReadMbps { get; set; }
     public bool Stopped { get; set; }
+    /// <summary>Ele grava tão devagar que o rápido conferiu menos pontos, pra caber em poucos minutos.</summary>
+    public bool Fewer { get; set; }
     /// <summary>Uma letra por pedaço: o = bom, x = falhou, - = não testado.</summary>
     public string Map { get; set; } = "";
     public bool Passed => !Stopped && !Fake && Wrong + WriteErrors + ReadErrors == 0 && Tested > 0;
@@ -79,11 +81,20 @@ public static class FlashTester
         foreach (var b in new long[] { 1, 3 }) { places.Add(b); for (var step = 4L; b + step < total; step *= 2) places.Add(b + step); }
         var list = places.OrderDescending().ToList(); var share = full ? 5.0 : 60.0;
         var probe = new Meter(report, "Procurando capacidade falsa", list.Count * 2L * block, 0, share); long step1 = 0;
-        var lost = new HashSet<long>();
+        var lost = new HashSet<long>(); double spent = 0; const int Sample = 8, Few = 12; const double SlowMs = 500;
         for (var n = 0; n < list.Count; n++)
         {
-            if (!Write(list[n], out _)) lost.Add(list[n]);
+            if (!Write(list[n], out var took)) lost.Add(list[n]);
             if (ct.IsCancellationRequested) return End();
+            spent += took;
+            if (n == Sample - 1 && spent / Sample > SlowMs)
+            {
+                // Lento demais pra todos os pontos: ficam os de 1 + 2^n, que pegam quem dá a volta, e alguns espalhados.
+                var keep = new HashSet<long> { 1 }; for (var step = 4L; 1 + step < total; step *= 2) keep.Add(1 + step);
+                for (var k = 0; k < Few; k++) keep.Add(k * (total - 1) / Few);
+                list = [.. list.Take(Sample), .. keep.Where(i => i < list[Sample - 1]).OrderDescending()]; r.Fewer = true;
+                probe = new Meter(report, "Procurando capacidade falsa", list.Count * 2L * block, 0, share, startAt: step1 * block);
+            }
             probe.Tick(++step1 * block);
             if (lost.Count != 16 || n != 15) continue;
             // O final inteiro não grava: acha por tentativa onde começa a gravar, em vez de insistir em cada ponto.
@@ -189,7 +200,7 @@ public static class FlashVerdict
         else if (f is not null && f.Wrong + f.WriteErrors + f.ReadErrors > 0)
             Add(Level.Ruim, 85, "A memória está falhando", $"{f.Wrong} pontos voltaram trocados, {f.WriteErrors} não gravaram e {f.ReadErrors} não leram. Pendrive não tem conserto pra isso.");
         else if (f is { Passed: true, Full: true }) Add(Level.Bom, 0, "Guarda tudo que promete", $"Gravei e conferi os {Gb(f.Tested)}, sem nenhum erro." + old);
-        else if (f is { Passed: true }) Add(Level.Bom, 10, "Passou no teste rápido", $"Gravei e conferi {Gb(f.Tested)} em pontos espalhados. É amostra: pra ter certeza, faça o completo." + old);
+        else if (f is { Passed: true }) Add(Level.Bom, 10, "Passou no teste rápido", $"Gravei e conferi {Gb(f.Tested)} em pontos espalhados. É amostra{(f.Fewer ? ", e menor que o normal, porque ele grava devagar demais" : "")}: pra ter certeza, faça o completo." + old);
         if (f is { Passed: true, WriteMbps: > 0 })
         {
             var speed = $"Grava a {f.WriteMbps:N0} MB/s e lê a {f.ReadMbps:N0}. Um filme de 4 GB leva {(4000 / f.WriteMbps is var sec && sec >= 90 ? $"uns {sec / 60:N0} min" : $"uns {Math.Max(1, sec):N0} s")} pra copiar.";
