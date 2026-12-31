@@ -247,7 +247,7 @@ function track(s, live) {
   g.sum += live.mbps; g.n++;
   s.range = s.range ? [Math.min(s.range[0], live.mbps), Math.max(s.range[1], live.mbps)] : [live.mbps, live.mbps];
 }
-const span = sec => sec >= 3600 ? `${Math.floor(sec / 3600)} h ${Math.floor(sec % 3600 / 60)} min` : sec >= 60 ? `${Math.round(sec / 60)} min` : 'menos de 1 min';
+const span = sec => sec < 0 ? 'calculando' : sec >= 3600 ? `${Math.floor(sec / 3600)} h ${Math.floor(sec % 3600 / 60)} min` : sec >= 60 ? `${Math.round(sec / 60)} min` : 'menos de 1 min';
 const speedText = n => nf(n, n < 10 ? 1 : 0);
 function drawLive(s) {
   const l = s.live;
