@@ -1050,6 +1050,43 @@ Check("Soltar: porta SATA fixa não bloqueia", HotSwap.WhyNot(new("i", 60, "M", 
     finally { Directory.Delete(room, true); }
 }
 
+// Partições: a conta e o que não pode
+{
+    const long MB = 1L << 20, GB = 1L << 30;
+    bool No(DiskLayout d, PartStep s, string why) { try { Partitions.Plan(d, s); return false; } catch (AppException e) { return e.Message.Contains(why); } }
+    PartInfo Pt(long at, long len, string letter, string fs = "NTFS", long? used = null, string? guard = null, string kind = "Dados") => new(at, len, kind, fs, "", letter, used, guard);
+    var blank = new DiskLayout("RAW", 100 * GB, false, false, []);
+    Check("Partições: sem tabela não cria", No(blank, new("create", MB, GB, "NTFS"), "tabela") && blank.Gaps.Count == 0);
+    var gpt = Partitions.Plan(blank, new("init", System: "GPT"));
+    Check("Partições: GPT deixa o final livre pra cópia da tabela", gpt.Gaps is [{ Start: MB } g0] && g0.Start + g0.Length == 100 * GB - MB);
+    Check("Partições: MBR recusa disco acima de 2 TB", No(blank with { Size = 3L << 40 }, new("init", System: "MBR"), "2 TB"));
+    Check("Partições: não cria outra tabela por cima", No(gpt, new("init", System: "GPT"), "já tem"));
+    var one = Partitions.Plan(gpt, new("create", MB, 40 * GB, "NTFS", "Um", "K"));
+    Check("Partições: criar ocupa o espaço e marca como nova", one.Parts is [{ Fresh: true, Letter: "K", Label: "Um" }] && one.Gaps[0].Start == MB + 40 * GB && one.Stamp != gpt.Stamp);
+    Check("Partições: não cria em cima de outra", No(one, new("create", 20 * GB, GB, "NTFS"), "não cabe"));
+    Check("Partições: não cria fora do disco", No(one, new("create", 99 * GB, 2 * GB, "NTFS"), "não cabe"));
+    Check("Partições: não repete a letra", No(one, new("create", 50 * GB, GB, "NTFS", null, "K"), "já está em uso") && No(one, new("create", 50 * GB, GB, "NTFS", null, "C"), "D a Z"));
+    Check("Partições: FAT32 até 32 GB", No(one, new("create", 50 * GB, 33 * GB, "FAT32"), "32 GB"));
+    var full = new DiskLayout("GPT", 100 * GB, false, false, [Pt(MB, 40 * GB, "E", used: 10 * GB), Pt(MB + 40 * GB, 20 * GB, "F", "exFAT")]);
+    Check("Partições: não diminui abaixo dos arquivos", No(full, new("resize", MB, 10 * GB), "não cabem"));
+    Check("Partições: não cresce em cima da vizinha", No(full, new("resize", MB, 50 * GB), "espaço livre") && Partitions.Room(full, full.Parts[0]) == 40 * GB);
+    Check("Partições: só NTFS muda de tamanho", No(full, new("resize", MB + 40 * GB, 30 * GB), "Só NTFS"));
+    var split = Partitions.PlanAll(full, [new("resize", MB, 25 * GB), new("create", MB + 25 * GB, 15 * GB, "NTFS", "Nova")]);
+    Check("Partições: dividir não mexe na vizinha", split.Parts.Count == 3 && split.Parts[2] == full.Parts[1] && split.Parts[0].Used == 10 * GB);
+    var grown = Partitions.PlanAll(full, [new("delete", MB + 40 * GB), new("resize", MB, 60 * GB)]);
+    Check("Partições: apagar a vizinha libera pra crescer", grown.Parts is [{ Length: 60 * GB }]);
+    var win = new DiskLayout("GPT", 500 * GB, false, true, [Pt(MB, 200 * MB, "", "FAT32", null, "do sistema", "Inicialização"), Pt(GB, 300 * GB, "C", used: 100 * GB, guard: "É a partição do Windows."), Pt(400 * GB, 20 * GB, "H")]);
+    Check("Partições: Windows não apaga nem formata nada", win.Parts.All(p => No(win, new("delete", p.Start), "") && No(win, new("format", p.Start, 0, "NTFS"), "")));
+    Check("Partições: Windows não troca a letra do C:", No(win, new("letter", GB, 0, null, null, "K"), "Windows"));
+    Check("Partições: C: pode encolher, a de sistema não", Partitions.Plan(win, new("resize", GB, 200 * GB)).Parts[1].Length == 200 * GB && No(win, new("resize", MB, 100 * MB), "sistema"));
+    var mbr = new DiskLayout("MBR", 100 * GB, false, false, [.. Enumerable.Range(0, 4).Select(i => Pt(MB + i * 10 * GB, 10 * GB, ""))]);
+    Check("Partições: MBR para em 4", No(mbr, new("create", 50 * GB, GB, "NTFS"), "4 partições") && No(mbr with { Extended = true }, new("resize", MB, 5 * GB), "estendida"));
+    byte[] Raw(int style, int sign, params (long At, long Len, byte[] Type)[] rows) { var b = new byte[48 + 144 * 8]; BitConverter.TryWriteBytes(b.AsSpan(0), style); BitConverter.TryWriteBytes(b.AsSpan(4), style == 0 ? 4 : rows.Length); BitConverter.TryWriteBytes(b.AsSpan(8), sign); for (var i = 0; i < rows.Length; i++) { BitConverter.TryWriteBytes(b.AsSpan(48 + 144 * i + 8), rows[i].At); BitConverter.TryWriteBytes(b.AsSpan(48 + 144 * i + 16), rows[i].Len); rows[i].Type.CopyTo(b, 48 + 144 * i + 32); } return b; }
+    Check("Partições: disco em branco é sem tabela, não MBR", Partitions.Table(Raw(0, 0)).Style == "RAW" && Partitions.Table(Raw(0, 0, (MB, GB, [7]))).Style == "MBR" && Partitions.Table(Raw(0, 99)).Style == "MBR");
+    var kinds = Partitions.Table(Raw(1, 0, (GB, GB, new Guid("ebd0a0a2-b9e5-4433-87c0-68b6b72699c7").ToByteArray()), (MB, 100 * MB, new Guid("c12a7328-f81f-11d2-ba4b-00a0c93ec93b").ToByteArray()), (3 * GB, GB, new Guid("af9b60a0-1431-4f62-bc68-3311714a69ad").ToByteArray()))).Rows;
+    Check("Partições: reconhece sistema e dinâmica, em ordem", kinds.Select(r => r.Kind).SequenceEqual(["Inicialização", "Dados", "Dinâmica"]));
+}
+
 Console.WriteLine(failed == 0 ? "\nTudo certo." : $"\n{failed} falha(s).");
 return failed;
 

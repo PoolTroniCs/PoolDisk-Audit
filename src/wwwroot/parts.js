@@ -1,0 +1,143 @@
+/* Partições: o desenho mostra o plano. Quem faz a conta e segura o que não pode é o Partitions.cs. */
+const MB = 2 ** 20, GB = 2 ** 30;
+const amount = b => b >= 1000 * GB ? nf(b / GB / 1024, 2) + ' TB' : b >= GB ? nf(b / GB, b < 100 * GB ? 1 : 0) + ' GB' : nf(b / MB) + ' MB';
+const partTitle = p => p.letter ? `${p.letter}: ${p.label}`.trim() : p.label || (p.kind !== 'Dados' ? p.kind : 'Sem letra');
+let partMode = null;
+
+function receiveParts(m) {
+  const s = of(m.id);
+  if (m.type === 'parts') s.part = m.error ? { error: m.error, steps: [] } : { real: m.layout, plan: m.layout, stamp: m.layout.stamp, free: m.free, steps: [], says: [], mins: s.part?.mins ?? {}, pick: s.partPick ?? null };
+  else if (!s.part) return;
+  else if (m.type === 'partMin') { s.part.mins[m.start] = m.min ?? -1; if ($('partBox').open && partMode?.id === m.id && partMode.p?.start === m.start) limits(); }
+  else if (m.changed) { s.part = null; s.partNote = m.error; if ($('partBox').open) $('partBox').close(); }
+  else if (m.error) { if ($('partBox').open) { $('partError').textContent = m.error; $('partError').hidden = false; } else s.partNote = m.error; }
+  else { Object.assign(s.part, { plan: m.layout, steps: m.steps, says: m.says }); s.partNote = null; if ($('partBox').open) $('partBox').close(); }
+  if (m.id === current) drawView();
+}
+const plan = (id, steps) => { const s = of(id); s.partNote = null; post({ cmd: 'partPlan', id, stamp: s.part.stamp, steps }); };
+const add = (id, ...more) => plan(id, [...of(id).part.steps, ...more]);
+
+function pieces(d) {
+  if (d.style === 'RAW') return [{ start: 0, length: d.size, raw: true }];
+  return [...d.parts, ...d.gaps.map(g => ({ ...g, gap: true }))].sort((a, b) => a.start - b.start);
+}
+const room = (d, p) => { const g = d.gaps.find(g => g.start >= p.start + p.length && g.start - p.start - p.length < MB); return g ? g.start + g.length - p.start : p.length; };
+const elastic = (d, p) => !p.gap && !p.raw && !p.fresh && p.kind === 'Dados' && p.system === 'NTFS' && !d.extended;
+const blocked = (d, s) => s.report?.verdict.level === 'ruim' || !admin;
+
+function acts(disk, s, p) {
+  const id = disk.id, d = s.part.plan, open = mode => () => openPart(mode, id, p); if (blocked(disk, s)) return p.letter && !p.fresh ? [['Abrir', () => post({ cmd: 'open', id, letter: p.letter })]].slice(1) : [];
+  if (p.raw) return disk.flash ? [[$('fixFlash').textContent, () => doAsk('fixFlash')]] : [['Criar tabela GPT', () => add(id, { op: 'init', system: 'GPT' })], disk.size <= 2 ** 41 && ['Criar tabela MBR', () => add(id, { op: 'init', system: 'MBR' })]].filter(Boolean);
+  if (p.gap) return d.extended || (d.style === 'MBR' && d.parts.length >= 4) ? [] : [['Criar partição', open('create')]];
+  if (p.fresh) return [];
+  const free = !p.guard && !d.windows, el = elastic(d, p), still = !s.part.steps.length;
+  return [el && ['Mudar tamanho', open('resize')], el && !(d.style === 'MBR' && d.parts.length >= 4) && ['Dividir', open('split')],
+    p.letter && ['NTFS', 'exFAT', 'FAT32'].includes(p.system) && ['Trocar nome', open('label')], !p.guard && p.system && [p.letter ? 'Trocar letra' : 'Dar uma letra', open('letter')],
+    still && p.system && p.kind === 'Dados' && ['Procurar erros', () => { begin(id, 'parts', 'Procurando erros em ' + partTitle(p)); post({ cmd: 'partCheck', id, start: p.start, fix: false }); }],
+    still && s.partBroken === p.start && !p.guard && ['Consertar erros', () => askSure(id, `Vou consertar os erros de ${partTitle(p)}. Feche os programas que usam ela. Se tiver arquivo sem cópia, copie antes.`, () => { $('sureBox').close(); begin(id, 'parts', 'Consertando ' + partTitle(p)); post({ cmd: 'partCheck', id, start: p.start, fix: true }); }, { title: 'Consertar os erros?', yes: 'Sim, consertar' }), 'now'],
+    free && ['Formatar', open('format'), 'bad'], free && ['Apagar', () => add(id, { op: 'delete', start: p.start }), 'bad']].filter(Boolean);
+}
+
+function drawParts(disk, s) {
+  if ($('partPanel').hidden || s.busy) return;
+  const x = s.part;
+  if (!x) { $('partAbout').textContent = 'Lendo as partições...'; $('partMap').replaceChildren(); $('partPick').hidden = $('partPlan').hidden = $('partNote').hidden = true; if (!s.partAsked) { s.partAsked = true; post({ cmd: 'partLoad', id: disk.id }); } return; }
+  s.partAsked = false;
+  if (x.error) { $('partAbout').textContent = x.error; $('partMap').replaceChildren(); $('partPick').hidden = $('partPlan').hidden = true; return; }
+  const d = x.plan, list = pieces(d), free = d.gaps.reduce((a, g) => a + g.length, 0);
+  $('partAbout').textContent = d.style === 'RAW' ? 'Esse disco não tem tabela de partições. Crie uma pra começar.' : `Tabela ${d.style} · ${d.parts.length} ${d.parts.length === 1 ? 'partição' : 'partições'} · ${free ? amount(free) + ' livres' : 'sem espaço livre fora delas'}`;
+  $('partAbout').title = 'Os tamanhos aqui são os que o Windows mostra. Por isso um disco de 2 TB aparece com 1,82 TB.';
+  let at = list.find(p => p.start === x.pick); if (!at) at = [...list].sort((a, b) => b.length - a.length)[0]; x.pick = s.partPick = at.start;
+  $('partMap').replaceChildren(...list.map(p => segment(disk, s, p, p === at)));
+  const note = s.partNote ?? (s.report?.verdict.level === 'ruim' ? 'Esse disco está em vermelho. Aqui eu só mostro: mexer nas partições pode terminar de matar ele. Salve com o Resgate pra arquivo.' : !admin ? 'Abra o app como administrador pra mudar as partições.' : '');
+  $('partNote').hidden = !note; say($('partNote'), note);
+  $('partPick').hidden = false; $('partName').textContent = at.raw ? 'Disco sem tabela' : at.gap ? 'Espaço livre' : partTitle(at);
+  $('partInfo').textContent = [amount(at.length), at.system || (at.gap || at.raw ? '' : at.kind === 'Dados' ? 'formato que o Windows não abre' : at.kind), at.used != null && !at.fresh ? `${amount(at.used)} usados` : '', at.fresh ? 'vai ser criada' : ''].filter(Boolean).join(' · ');
+  const a = acts(disk, s, at);
+  $('partActs').replaceChildren(...a.map(([name, run, tone], i) => { const b = el('button', name, tone === 'now' ? 'primary now' : (at.gap || at.raw) && !i ? 'primary now' : 'ghost' + (tone ? ' danger' : '')); b.onclick = run; return b; }));
+  $('partWhy').textContent = at.fresh ? 'Ela ainda só existe no desenho. Pra mudar de ideia, use Desfazer.' : at.guard && !at.gap ? `${at.guard} Por isso não apago nem formato.` : d.windows && !at.gap && !at.raw ? 'No disco do Windows eu não apago nem formato nada.'
+    : at.raw ? (disk.flash ? '' : 'GPT serve pra quase tudo. MBR é só pra aparelho ou PC antigo.') : at.gap ? (a.length || blocked(disk, s) ? '' : d.extended ? 'Esse disco usa partição estendida, um jeito antigo. Ainda não crio nada nele.' : 'MBR só aceita 4 partições. Apague uma pra criar outra.')
+    : !elastic(d, at) && at.system ? 'Só NTFS muda de tamanho sem perder arquivos.' : elastic(d, at) && room(d, at) === at.length ? 'Pra aumentar, precisa ter espaço livre logo depois dela.' : elastic(d, at) ? 'Dá pra arrastar a borda dela no desenho.' : '';
+  $('partWhy').hidden = !$('partWhy').textContent;
+  $('partPlan').hidden = !x.steps.length; $('partSteps').replaceChildren(...x.says.map((t, i) => el('li', t, ['delete', 'format'].includes(x.steps[i].op) ? 'bad' : null)));
+}
+
+function segment(disk, s, p, on) {
+  const b = el('button', null, 'seg'); b.setAttribute('role', 'option'); b.setAttribute('aria-selected', on); b.style.flexGrow = Math.max(p.length / s.part.plan.size, .0001) * 1000;
+  b.dataset.fs = p.gap || p.raw ? 'gap' : p.kind !== 'Dados' ? 'sys' : ['NTFS', 'exFAT', 'FAT32'].includes(p.system) ? p.system : 'other'; b.classList.toggle('fresh', !!p.fresh);
+  const fill = el('i'); fill.style.width = p.used && p.length ? Math.min(100, 100 * p.used / p.length) + '%' : 0;
+  b.append(fill, el('b', p.raw ? 'Sem tabela' : p.gap ? 'Livre' : partTitle(p)), el('span', amount(p.length)), el('small', p.system || ''));
+  b.title = `${p.gap ? 'Livre' : p.raw ? 'Sem tabela' : partTitle(p)}, ${amount(p.length)}`;
+  const pick = () => { s.part.pick = s.partPick = p.start; if (wanted === 'partMap') { wanted = null; showTip(); } };
+  b.onclick = () => { if (dragged) { dragged = false; return; } pick(); drawView(); $('partMap').querySelector('[aria-selected=true]')?.focus(); };
+  b.oncontextmenu = e => { e.preventDefault(); e.stopPropagation(); pick(); drawView(); partMenu(disk, s, p, e.clientX, e.clientY); };
+  if (elastic(s.part.plan, p) && !blocked(disk, s)) { const h = el('em'); h.title = 'Arraste pra mudar o tamanho'; h.onpointerdown = e => drag(e, disk.id, s, p, b); b.append(h); }
+  return b;
+}
+function partMenu(disk, s, p, x, y) {
+  const list = acts(disk, s, p); if (!list.length) return; const menu = $('menu'), box = el('div');
+  for (const [name, run, tone] of list) { const b = el('button', name, tone === 'bad' ? 'bad' : null); b.setAttribute('role', 'menuitem'); b.tabIndex = -1; b.onclick = () => { closeMenu(); run(); }; box.append(b); }
+  menu.replaceChildren(el('p', p.gap ? 'Espaço livre' : p.raw ? 'Disco sem tabela' : partTitle(p), 'menuName'), box); menuBack = $('partMap').querySelector('[aria-selected=true]'); menu.hidden = false; menu.scrollTop = 0;
+  menu.style.left = Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8)) + 'px'; menu.style.top = Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8)) + 'px'; menu.querySelector('button').focus({ preventScroll: true });
+}
+
+/* Arrastar a borda: a régua é a partição mais o espaço livre colado nela */
+let dragged = false;
+function floor(s, p) { const min = s.part.mins[p.start]; return Math.max(min > 0 ? min : 0, 16 * MB, p.used != null ? Math.ceil(p.used / MB) * MB + 64 * MB : 0); }
+function drag(e, id, s, p, seg) {
+  e.preventDefault(); e.stopPropagation(); const d = s.part.plan, next = seg.nextElementSibling?.dataset.fs === 'gap' ? seg.nextElementSibling : null, max = room(d, p), left = seg.getBoundingClientRect().left, wide = (next && max > p.length ? next.getBoundingClientRect().right : seg.getBoundingClientRect().right) - left;
+  if (s.part.mins[p.start] == null) { s.part.mins[p.start] = 0; post({ cmd: 'partMin', id, start: p.start }); }
+  const handle = e.target; handle.setPointerCapture(e.pointerId); let to = p.length;
+  handle.onpointermove = q => {
+    to = Math.max(Math.min(floor(s, p), p.length), Math.min(max, Math.round((q.clientX - left) / wide * max / MB) * MB)); if (max - to < max / 200) to = max;
+    seg.children[2].textContent = amount(to); seg.classList.add('moving'); seg.style.flex = `0 0 ${Math.max(20, to / max * wide)}px`; if (next && max > p.length) next.style.flex = `0 0 ${Math.max(0, wide - to / max * wide)}px`;
+  };
+  handle.onpointerup = handle.onpointercancel = q => { handle.onpointermove = handle.onpointerup = handle.onpointercancel = null; dragged = true; setTimeout(() => { dragged = false; }); s.part.pick = s.partPick = p.start; if (q.type === 'pointerup' && to !== p.length) add(id, { op: 'resize', start: p.start, length: to }); drawView(); };
+}
+
+/* Uma janela só: cada ação mostra os campos dela */
+function openPart(mode, id, p) {
+  const s = of(id), d = s.part.plan; partMode = { mode, id, p }; const has = { create: 'snfl', format: 'fn', resize: 's', split: 'snfl', label: 'n', letter: 'l' }[mode], name = partTitle(p);
+  $('partTitle').textContent = { create: 'Criar partição', format: `Formatar ${name}`, resize: `Mudar o tamanho de ${name}`, split: `Dividir ${name}`, label: `Trocar o nome de ${name}`, letter: `Letra de ${name}` }[mode];
+  $('partText').textContent = { create: 'Uso um pedaço do espaço livre. As outras partições ficam como estão.', format: 'Formatar apaga tudo que está nela. As outras partições ficam como estão.', resize: 'Os arquivos ficam. Mesmo assim, tenha cópia do que é importante: se faltar luz no meio, pode dar problema.', split: 'Tiro um pedaço vazio do final dela e crio outra partição. Os arquivos ficam na primeira.', label: '', letter: 'Programa instalado nela pode parar de abrir se a letra mudar.' }[mode];
+  $('partText').hidden = !$('partText').textContent; $('partError').hidden = true;
+  for (const [x, box] of [['s', 'partSizeBox'], ['f', 'partFs'], ['n', 'partNameBox'], ['l', 'partLetterBox']]) $(box).hidden = !has.includes(x);
+  $('partLabel').value = mode === 'format' || mode === 'label' ? p.label : ''; const taken = new Set(d.parts.map(q => q.letter));
+  const free = [...new Set([...s.part.free, ...s.part.real.parts.map(q => q.letter).filter(Boolean)])].sort().filter(l => !taken.has(l));
+  $('partLetter').replaceChildren(...[...(mode === 'letter' ? (p.letter ? [['', 'Sem letra: some do Explorador']] : []) : [['', 'O Windows escolhe']]), ...free.map(l => [l, l + ':'])].map(([v, t]) => { const o = el('option', t); o.value = v; return o; }));
+  if (mode === 'letter' && p.letter && free.length) $('partLetter').value = free[0];
+  $('partSizeName').textContent = mode === 'split' ? 'Tamanho da nova partição' : 'Tamanho';
+  if (has.includes('s')) { if (mode !== 'create' && s.part.mins[p.start] == null) { s.part.mins[p.start] = 0; post({ cmd: 'partMin', id, start: p.start }); } partMode.at = null; limits(); }
+  systems(); $('partBox').showModal(); if (has === 'n') $('partLabel').select();
+}
+function limits() {
+  const { mode, id, p } = partMode, s = of(id), d = s.part.plan, low = mode === 'create' ? 16 * MB : Math.min(floor(s, p), p.length);
+  const [min, max] = mode === 'create' ? [16 * MB, p.length] : mode === 'split' ? [16 * MB, Math.max(16 * MB, Math.floor((p.length - low) / MB) * MB)] : [low, room(d, p)];
+  Object.assign(partMode, { min, max }); partMode.at = Math.max(min, Math.min(max, partMode.at ?? (mode === 'create' ? max : mode === 'split' ? Math.round(max / 2 / MB) * MB : p.length)));
+  const r = $('partRange'); r.min = min / MB; r.max = max / MB; r.step = 1; const waiting = mode !== 'create' && s.part.mins[p.start] === 0;
+  $('partLimit').textContent = `de ${amount(min)} até ${amount(max)}` + (waiting ? ' (vendo com o Windows até onde dá...)' : ''); sized();
+}
+function sized(typing) {
+  const m = partMode; $('partRange').value = m.at / MB; if (!typing) $('partSize').value = +(m.at / GB).toFixed(3);
+  const whole = m.mode === 'split' ? m.p.length : m.max, [a, b] = $('partMini').children, part = 100 * m.at / whole; a.style.width = (m.mode === 'split' ? 100 - part : part) + '%'; b.style.width = (m.mode === 'split' ? part : 100 - part) + '%'; $('partMini').className = m.mode; systems();
+}
+function systems() { const long = partMode.mode === 'format' ? partMode.p.length : partMode.at ?? 0, ok = long <= 32 * GB && long >= 64 * MB; $('partFat').hidden = !ok; if (!ok && $('partFat').querySelector('input').checked) document.querySelector('[name=partSystem]').checked = true; }
+$('partRange').oninput = () => { const v = +$('partRange').value * MB; partMode.at = partMode.max - v < MB ? partMode.max : v; sized(); };
+$('partSize').oninput = () => { const v = Math.round(+$('partSize').value * 1024) * MB; if (!v) return; partMode.at = Math.max(partMode.min, Math.min(partMode.max, v)); sized(true); };
+$('partSize').onchange = () => sized();
+$('partNo').onclick = () => $('partBox').close();
+$('partYes').onclick = () => {
+  const { mode, id, p, at } = partMode, system = document.querySelector('[name=partSystem]:checked').value, name = $('partLabel').value, letter = $('partLetter').value || null; if (!of(id).part) { $('partBox').close(); return; }
+  if (mode === 'create') add(id, { op: 'create', start: p.start, length: at, system, name, letter });
+  else if (mode === 'split') add(id, { op: 'resize', start: p.start, length: p.length - at }, { op: 'create', start: p.start + p.length - at, length: at, system, name, letter });
+  else add(id, { op: mode, start: p.start, length: mode === 'resize' ? at : 0, system: mode === 'format' ? system : null, name, letter });
+};
+$('partUndo').onclick = () => { const x = of(current).part, cut = x.steps.at(-1).op === 'create' && x.steps.at(-2)?.op === 'resize' && x.steps.at(-2).start + x.steps.at(-2).length === x.steps.at(-1).start ? -2 : -1; plan(current, x.steps.slice(0, cut)); };
+$('partClear').onclick = () => plan(current, []);
+$('partApply').onclick = () => {
+  const id = current, s = of(id), x = s.part, dead = x.steps.map((q, i) => ['delete', 'format'].includes(q.op) ? x.says[i] : null).filter(Boolean), { steps, stamp } = x;
+  const go = () => { $('sureBox').close(); if (s.busy) return; s.message = ''; begin(id, 'parts', 'Começando'); post({ cmd: 'partApply', id, stamp, steps, confirmed: true }); };
+  askSure(id, (dead.length ? `O que está nelas não volta: ${dead.join('; ')}. ` : 'Nada vai ser apagado de propósito, mas tenha cópia do que é importante. ') + 'Não desligue o PC nem tire o disco no meio.', go, { title: dead.length ? 'Vai apagar arquivos. Tem certeza?' : 'Aplicar as mudanças?', yes: dead.length ? 'Sim, apagar e aplicar' : 'Sim, aplicar' });
+};
+
+post({ cmd: 'ready' }); // só com todas as telas carregadas

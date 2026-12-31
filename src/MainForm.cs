@@ -330,6 +330,60 @@ internal sealed class MainForm : Form
                     SaveAndSend(id, report);
                 });
                 break;
+            case "partLoad" when id is not null:
+                try { var table = await Task.Run(() => Partitions.Read(DiskDetector.Require(id))); Send(new { type = "parts", id, layout = table, free = FreeLetters() }); }
+                catch (AppException e) { Send(new { type = "parts", id, error = e.Message }); }
+                break;
+            case "partPlan" when id is not null:
+                try
+                {
+                    var asked = Steps(doc); var stamp = doc.RootElement.GetProperty("stamp").GetString();
+                    var drawn = await Task.Run(() => Partitions.Read(DiskDetector.Require(id)));
+                    if (drawn.Stamp != stamp) { Send(new { type = "partPlan", id, changed = true, error = "As partições desse disco mudaram. Li de novo e limpei o plano." }); break; }
+                    var lines = new List<string>(); foreach (var step in asked) { lines.Add(PartitionRunner.Say(step, drawn)); drawn = Partitions.Plan(drawn, step); }
+                    Send(new { type = "partPlan", id, layout = drawn, steps = asked, says = lines });
+                }
+                catch (AppException e) { Send(new { type = "partPlan", id, error = e.Message }); }
+                break;
+            case "partMin" when id is not null:
+                var partFrom = doc.RootElement.GetProperty("start").GetInt64();
+                try
+                {
+                    var least = await Task.Run(async () => { var d = DiskDetector.Require(id); var p = Partitions.Read(d).Parts.Find(x => x.Start == partFrom) ?? throw new AppException("Não achei essa partição."); return await PartitionRunner.SmallestAsync(d, p); });
+                    Send(new { type = "partMin", id, start = partFrom, min = least });
+                }
+                catch (AppException e) { Send(new { type = "partMin", id, start = partFrom, error = e.Message }); }
+                break;
+            case "partCheck" when id is not null:
+                var (looked, repair) = (doc.RootElement.GetProperty("start").GetInt64(), doc.RootElement.GetProperty("fix").GetBoolean());
+                await RunAsync(id, async _ =>
+                {
+                    var d = DiskDetector.Require(id); var p = Partitions.Read(d).Parts.Find(x => x.Start == looked) ?? throw new AppException("Não achei essa partição.");
+                    if (repair && p.Guard is { } why) throw new AppException(why);
+                    if (repair) Healthy(id);
+                    var fine = await PartitionRunner.CheckAsync(d, p, repair); var name = PartitionRunner.Name(p);
+                    Send(new { type = "parted", id, good = fine, start = looked, broken = !fine && !repair, text = fine ? repair ? $"{name}: verifiquei e consertei o que dava." : $"{name}: não achei erro nos arquivos." : repair ? $"{name}: o Windows não conseguiu consertar tudo. Copie o que é importante." : $"{name}: achei erro no sistema de arquivos." });
+                });
+                break;
+            case "partApply" when id is not null:
+                var (todo, seenStamp, yes) = (Steps(doc), doc.RootElement.GetProperty("stamp").GetString()!, doc.RootElement.GetProperty("confirmed").GetBoolean());
+                await RunAsync(id, async ct =>
+                {
+                    Healthy(id); var d = DiskDetector.Require(id);
+                    _found.TryRemove(id, out Recovery? _);
+                    try
+                    {
+                        var n = await PartitionRunner.ApplyAsync(d, seenStamp, todo, yes, (i, text) =>
+                        {
+                            // O disco vai mudar: zeramento, teste ou resgate parado não pode mais continuar em cima dele.
+                            if (i == 0) { _rescues.DeleteTo(RescueState.TargetOf(d)); if (_reports.TryGetValue(id, out var r) && HistoryStore.KeyOf(r) is { } key) { _erases.Delete(key); _scans.Delete(key); } }
+                            Send(new { type = "progress", id, stage = text, pct = 100.0 * i / todo.Count });
+                        }, ct);
+                        Send(new { type = "parted", id, good = true, text = n == 1 ? "Mudança pronta." : $"As {n} mudanças ficaram prontas." });
+                    }
+                    finally { await SendDisksAsync(); }
+                });
+                break;
             case "prepare" when id is not null:
                 var system = doc.RootElement.GetProperty("system").GetString()!;
                 var mbr = doc.RootElement.GetProperty("mbr").GetBoolean();
@@ -1240,6 +1294,10 @@ internal sealed class MainForm : Form
         }
     }
     private readonly ConcurrentDictionary<string, bool> _heard = new();
+
+    private static List<PartStep> Steps(JsonDocument doc) => doc.RootElement.GetProperty("steps").Deserialize<List<PartStep>>(AppJson.Options) ?? [];
+    private static string FreeLetters() { var used = DriveInfo.GetDrives().Select(d => d.Name[0]).ToHashSet(); return string.Concat("DEFGHIJKLMNOPQRSTUVWXYZ".Where(c => !used.Contains(c))); }
+    private void Healthy(string id) { if (_reports.TryGetValue(id, out var r) && r.Verdict.Level == Level.Ruim) throw new AppException("Esse disco está em vermelho. Mexer nas partições pode terminar de matar ele. Salve os arquivos com o Resgate pra arquivo."); }
 
     private void Unexpected(Exception e, string? id)
     {

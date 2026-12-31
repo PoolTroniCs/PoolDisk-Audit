@@ -41,7 +41,7 @@
     </header>
     <p id="message" class="warn" role="status" hidden><span id="messageText"></span> <button id="report1" class="link">Enviar erro</button></p>
     <nav id="tabs" role="tablist" aria-label="Partes da tela">
-      <button role="tab" data-tab="result">Resultado</button><button role="tab" data-tab="flash" id="penTab" hidden>Pendrive</button><button role="tab" data-tab="tests">Testes</button><button role="tab" data-tab="files">Salvar arquivos</button><button role="tab" data-tab="wipe">Apagar e preparar</button><button role="tab" data-tab="past">Histórico e SMART</button>
+      <button role="tab" data-tab="result">Resultado</button><button role="tab" data-tab="flash" id="penTab" hidden>Pendrive</button><button role="tab" data-tab="parts">Partições</button><button role="tab" data-tab="tests">Testes</button><button role="tab" data-tab="files">Salvar arquivos</button><button role="tab" data-tab="wipe">Apagar e preparar</button><button role="tab" data-tab="past">Histórico e SMART</button>
     </nav>
 
     <div id="need" hidden><span>Essas opções abrem depois da análise.</span><button id="needGo" class="primary now">Analisar agora</button></div>
@@ -106,6 +106,14 @@
         <div class="tool"><button id="rescue" class="ghost">Resgatar</button><p></p></div>
         <div class="tool" id="imageSlot"><button id="image" class="ghost">Resgate pra arquivo</button><p></p></div>
       </div>
+    </div>
+    <div data-panel="parts" id="partPanel">
+      <div id="partHead"><p id="partAbout"></p><div class="legend" id="partKeys"><i data-fs="NTFS"></i>NTFS<i data-fs="exFAT"></i>exFAT<i data-fs="FAT32"></i>FAT32<i data-fs="sys"></i>sistema<i data-fs="gap"></i>livre</div></div>
+      <div id="partMap" role="listbox" aria-label="Partições do disco"></div>
+      <p id="partNote" class="warn" hidden></p>
+      <section id="partPick" class="card"><div><h4 id="partName"></h4><p id="partInfo"></p></div><div id="partActs"></div><p id="partWhy" class="small"></p></section>
+      <section id="partPlan" class="card" hidden><h4>O que vai mudar</h4><ol id="partSteps"></ol><p class="small">Nada foi feito ainda. O desenho acima mostra como vai ficar.</p>
+        <div class="actions"><button id="partClear" class="ghost">Limpar</button><button id="partUndo" class="ghost">Desfazer a última</button><button id="partApply" class="primary now">Aplicar</button></div></section>
     </div>
     <div data-panel="wipe"><h4>Apagar</h4><div class="tiles">
         <div class="tool danger"><button id="erase" class="ghost danger">Zerar disco</button><p></p></div>
@@ -357,6 +365,20 @@
   <input id="flashName" type="text" maxlength="11" autocomplete="off" spellcheck="false">
   <div class="actions"><button id="flashNo" class="ghost">Cancelar</button><button id="flashYes" class="primary"></button></div>
 </dialog>
+<dialog id="partBox" aria-labelledby="partTitle">
+  <h3 id="partTitle"></h3>
+  <p id="partText"></p>
+  <div id="partSizeBox"><div id="partMini"><i></i><i></i></div><input id="partRange" type="range" aria-label="Tamanho"><label id="partSizeName" for="partSize"></label><div id="partSizeRow"><input id="partSize" type="number" step="any"> GB <span id="partLimit"></span></div></div>
+  <fieldset class="options" id="partFs"><legend>Formato</legend>
+    <label><input type="radio" name="partSystem" value="NTFS" checked><span><b>NTFS</b><small>Pra usar só no Windows. É a única que muda de tamanho depois.</small></span></label>
+    <label><input type="radio" name="partSystem" value="exFAT"><span><b>exFAT</b><small>Pra levar entre Windows, Mac e TV.</small></span></label>
+    <label id="partFat"><input type="radio" name="partSystem" value="FAT32"><span><b>FAT32</b><small>Pra som de carro e aparelho antigo. Arquivo de até 4 GB.</small></span></label>
+  </fieldset>
+  <div id="partNameBox"><label for="partLabel">Nome que aparece no Explorador</label><input id="partLabel" type="text" maxlength="32" autocomplete="off" spellcheck="false"></div>
+  <div id="partLetterBox"><label for="partLetter">Letra</label><select id="partLetter"></select></div>
+  <p id="partError" class="warn" hidden></p>
+  <div class="actions"><button id="partNo" class="ghost">Cancelar</button><button id="partYes" class="primary">Colocar no plano</button></div>
+</dialog>
 <dialog id="prepareBox" aria-labelledby="prepareTitle">
   <h3 id="prepareTitle">Preparar disco pra uso</h3>
   <p id="prepareDisk"></p>
@@ -395,5 +417,6 @@
 <div id="tip" role="status" hidden><p><b id="tipTitle"></b> <span id="tipText"></span></p><button id="tipOther" class="ghost">Outra coisa</button><button id="tipClose" class="ghost">Fechar ajuda</button></div>
 <script src="common.js"></script>
 <script src="app.js"></script>
+<script src="parts.js"></script>
 </body>
 </html>
