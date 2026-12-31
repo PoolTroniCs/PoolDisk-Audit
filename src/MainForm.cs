@@ -412,7 +412,7 @@ internal sealed class MainForm : Form
                 });
                 break;
             case "alienFind" when id is not null:
-                try { Idle(id); Send(new { type = "alienSpots", id, spots = await Task.Run(() => Explorer.Find(DiskDetector.Require(id), AlienFolder)) }); }
+                try { Idle(id); var (spots, plain) = await Task.Run(() => { var where = DiskDetector.Require(id); return (Explorer.Find(where, AlienFolder), Explorer.Plain(Partitions.Read(where))); }); Send(new { type = "alienSpots", id, spots, plain }); }
                 catch (AppException e) { Send(new { type = "alienSpots", id, error = e.Message }); }
                 catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception) { Send(new { type = "alienSpots", id, error = "Não consegui ler o disco: " + e.Message }); }
                 break;
@@ -741,6 +741,12 @@ internal sealed class MainForm : Form
                     catch (AppException e) { freed = e.Message; throw; }
                 });
                 Send(new { type = "out", id, state, text = freed });
+                break;
+            case "open" when id is not null:
+                // Só abre letra que é mesmo desse disco
+                var wantedLetter = (doc.RootElement.GetProperty("letter").GetString() ?? "").TrimEnd(':');
+                if (DiskDetector.Require(id).Letters.Any(l => l[..1].Equals(wantedLetter, StringComparison.OrdinalIgnoreCase))) ShellOpen.Try($"{wantedLetter}:\\");
+                else Send(new { type = "error", id, message = $"Não achei mais a letra {wantedLetter}: nesse disco." });
                 break;
             case "explore" when id is not null:
                 if (DiskDetector.Require(id).Letters is [var root, ..]) ShellOpen.Try($"{root}:\\");

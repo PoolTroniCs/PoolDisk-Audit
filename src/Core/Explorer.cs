@@ -15,6 +15,9 @@ public static class Explorer
 
     private static AlienVolume? Any(Ledger l) => (AlienVolume?)ExtVolume.Open(l) ?? Fatx.Open(l);
 
+    /// <summary>As partições que o próprio Windows abre. Servem pra explicar quando aqui não tem nada pra mostrar.</summary>
+    public static List<PartInfo> Plain(DiskLayout d) => [.. d.Parts.Where(p => p.Letter.Length > 0 && p.System is not ("" or "RAW"))];
+
     public static List<Spot> Find(DiskInfo disk, string logs)
     {
         var d = Partitions.Read(disk); var list = new List<Spot>();

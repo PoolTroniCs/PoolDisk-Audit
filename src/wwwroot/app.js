@@ -1181,6 +1181,7 @@ const goals = [
 ];
 // Novidades de cada versão, em português simples. Toda versão nova entra aqui: os testes conferem.
 const news = [
+  ['0.29.1', ['Abrir Linux ou Xbox 360: quando não tem o que mostrar, explico por quê e já deixo o botão do que fazer.', 'Abrir a pasta, depois de formatar pra um aparelho, agora abre mesmo.', 'Disco formatado pro Xbox 360 mostra o passo que falta fazer no console.']],
   ['0.29.0', ['Abrir Linux ou Xbox 360: veja as pastas que o Windows não mostra, copie pro PC, traga arquivos, crie pasta, troque nome e apague.', 'Pendrive de instalação: escolha a imagem do Windows ou do Linux, e eu gravo e confiro.', 'Levar o Windows pra outro disco: copio com programas e arquivos, e o disco novo passa a ligar o PC.', 'Disco antigo com partição estendida agora aparece certo e pode ser convertido pra GPT sem perder arquivos.']],
   ['0.28.0', ['Formatar pra aparelho: deixa o disco pronto pra PS3, PS4, PS5, Xbox, Switch, Wii U, TV, carro, câmera ou Linux, e mostra o que fazer depois.', 'Partições: Apagar todas, Encostar tudo, Converter entre GPT e MBR e FAT32 em NTFS, sem perder arquivos.', 'Procurar partição perdida traz de volta a que sumiu da tabela.', 'Ao clonar, dá pra passar a letra do disco antigo pro novo.']],
   ['0.27.0', ['Partições: agora dá pra mover, juntar com a vizinha e clonar uma partição ou o disco inteiro.', 'No desenho, arraste a partição inteira pelo espaço livre.', 'Se faltar luz enquanto movo, o app guarda o ponto: dá pra continuar ou voltar como estava.']],

@@ -6,7 +6,7 @@ const alienBusy = on => { alien.wait = on; $('alienBox').classList.toggle('waiti
 const alienSay = (text, bad) => { $('alienNote').textContent = text ?? ''; $('alienNote').className = bad ? 'warn' : ''; $('alienNote').hidden = !text; };
 function openAlien(id, start) {
   const s = of(id); if (s.busy) return; asking = id; alien = { id, spot: null, path: '/', want: start, picks: new Set(), items: [], ask: null }; $('alienDisk').textContent = about(id);
-  $('alienSpots').replaceChildren(el('p', 'Procurando pastas de Linux e Xbox 360...')); $('alienOpen').hidden = true; alienSay(''); alienAsk(null); alienReady(); $('alienBox').showModal(); post({ cmd: 'alienFind', id });
+  $('alienSpots').replaceChildren(el('p', 'Procurando pastas de Linux e Xbox 360...')); $('alienOpen').hidden = true; $('alienOut').hidden = false; alienSay(''); alienAsk(null); alienReady(); $('alienBox').showModal(); post({ cmd: 'alienFind', id });
 }
 function receiveSpots(m) {
   if (!$('alienBox').open || alien?.id !== m.id) return; if (m.error) { $('alienSpots').replaceChildren(); alienSay(m.error, true); return; }
@@ -14,9 +14,23 @@ function receiveSpots(m) {
     const b = el('button', null, 'spot'); b.append(el('b', q.label || (q.system === '?' ? 'Não consegui abrir' : q.system)), el('small', q.why ?? `${q.system} · ${amount(q.length)}${q.free != null ? ` · ${amount(q.free)} livres` : ''}`)); b.disabled = !!q.why; b.onclick = () => alienEnter(q); b.spot = q; return b;
   }));
   const good = m.spots.filter(q => !q.why);
-  if (!m.spots.length) $('alienSpots').replaceChildren(el('p', 'Não achei pasta de Linux nem de Xbox 360 nesse disco. HD interno de PlayStation é criptografado, então nenhum programa de PC abre. Se o Windows já mostra as pastas, use o Explorador dele.'));
+  $('alienOut').hidden = !good.length;
+  if (!m.spots.length) $('alienSpots').replaceChildren(...alienNone(m));
   const go = good.find(q => q.start === alien.want) ?? (good.length === 1 ? good[0] : null); if (go) alienEnter(go);
 }
+/* Nada de Linux ou Xbox aqui: diz o que é e o que fazer, com o botão junto */
+function alienNone(m) {
+  const plain = m.plain ?? [], fat = plain.find(p => p.system === 'FAT32' && /xbox/i.test(p.label)) ?? plain.find(p => p.system === 'FAT32'), ready = fat && /xbox/i.test(fat.label), out = [];
+  const again = el('button', 'Procurar de novo', 'ghost'); again.onclick = () => openAgain(m.id);
+  if (ready) out.push(el('p', `Esse disco está pronto pro Xbox 360 (${fat.letter}:, FAT32), mas ainda está sem as pastas do console. Quem cria elas é o próprio 360:`));
+  else if (plain.length) out.push(el('p', 'Aqui não tem Linux nem Xbox 360. Esse disco o próprio Windows já abre.'));
+  else out.push(el('p', 'Não achei pasta de Linux nem de Xbox 360 nesse disco. HD interno de PlayStation é criptografado, então nenhum programa de PC abre.'));
+  if (ready) { const how = el('ol', null, 'steps'); how.append(...['Ligue ele no Xbox 360 e abra Configurações, Sistema, Armazenamento.', 'Escolha o dispositivo USB e mande configurar.', 'Traga de volta pro PC e clique em Procurar de novo. Aí as pastas aparecem aqui.'].map(t => el('li', t))); out.push(how, again); }
+  else if (fat) out.push(el('small', 'É pra Xbox 360? As pastas só aparecem depois que você configura ele no console, em Armazenamento.'));
+  for (const p of plain) { const b = el('button', `Abrir ${p.letter}: no Windows`, plain.length === 1 && !ready ? 'primary now' : 'ghost'); b.onclick = () => post({ cmd: 'open', id: m.id, letter: p.letter }); out.push(b); }
+  return out;
+}
+const openAgain = id => { $('alienBox').close(); openAlien(id); };
 function alienEnter(q) { Object.assign(alien, { spot: q, path: '/', picks: new Set(), items: [] }); for (const b of $('alienSpots').children) b.setAttribute('aria-pressed', b.spot === q); $('alienOpen').hidden = false; $('alienList').replaceChildren(); alienSay(''); alienAsk(null); alienGo('/'); }
 function alienGo(path) { alien.path = path; alien.picks.clear(); alienBusy(true); alienPost({ cmd: 'alienList' }); }
 function receiveAlien(m) {

@@ -1020,6 +1020,12 @@ Check("Soltar: porta SATA fixa não bloqueia", HotSwap.WhyNot(new("i", 60, "M", 
 // Tudo que o app pede precisa virar botão na tela
 {
     var home = new[] { "..", "../../../..", "." }.Select(x => Path.Combine(x, "src")).First(x => File.Exists(Path.Combine(x, "PoolDiskAudit.csproj")));
+    // Botão que manda um comando que ninguém atende não faz nada: não pode existir
+    var wired = Directory.GetFiles(Path.Combine(home, "wwwroot"), "*.js").SelectMany(f => System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(f), "cmd: ?([^,}]+)").SelectMany(m => System.Text.RegularExpressions.Regex.Matches(m.Groups[1].Value, "'(\\w+)'").Select(x => x.Groups[1].Value))).Distinct().ToList();
+    var served = System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(Path.Combine(home, "MainForm.cs")), "(?:case|or) \"(\\w+)\"").Select(m => m.Groups[1].Value).ToHashSet(); var dead = wired.Where(c => !served.Contains(c)).ToList();
+    Check($"Botões: os {wired.Count} comandos da tela têm destino. {string.Join(", ", dead)}", wired.Count > 40 && dead.Count == 0);
+    List<PartInfo> somePlain = [new(1, 9, "Dados", "FAT32", "XBOX360", "E", 0), new(20, 9, "Dados", "RAW", "", "F", null), new(40, 9, "Linux", "", "", "", null)];
+    Check("Explorador: só chama de aberto pelo Windows o que tem letra e formato", Explorer.Plain(new("MBR", 99, false, false, somePlain)) is [{ Letter: "E" }]);
     var twice = new[] { "common.js", "app.js", "parts.js", "explorer.js" }.Where(f => File.Exists(Path.Combine(home, "wwwroot", f))).SelectMany(f => System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(Path.Combine(home, "wwwroot", f)), @"(?m)^(?:const|let|(?:async )?function) +([\w$]+)").Select(m => m.Groups[1].Value)).GroupBy(n => n).Where(g => g.Count() > 1).Select(g => g.Key).ToList();
     Check("Tela: nenhum nome repetido entre os arquivos " + string.Join(", ", twice), twice.Count == 0);
     var js = File.ReadAllText(Path.Combine(home, "wwwroot/app.js")); var table = js[js.IndexOf("const asks = [")..]; table = table[..table.IndexOf("];")];
