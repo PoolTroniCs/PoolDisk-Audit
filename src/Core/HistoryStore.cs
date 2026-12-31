@@ -23,8 +23,10 @@ public sealed partial class HistoryStore(string folder)
 
     /// <summary>Só vale o serial lido pelo SMART: sem SMART, o serial pode ser do adaptador e misturaria discos diferentes.</summary>
     public static string? KeyOf(Report r) => r.Disk is { OwnSerial: true } d ? KeyOf(d.Model, d.Serial) : KeyOf(r.Smart?.Model, r.Smart?.Serial);
-    public static string? KeyOf(string? model, string? serial) => string.IsNullOrWhiteSpace(serial) ? null : Clean($"{model}_{serial}");
+    public static string? KeyOf(string? model, string? serial) => !IsReal(serial) ? null : Clean($"{model}_{serial}");
 
+    /// <summary>Disco barato às vezes sai de fábrica com serial de enfeite, igual em todos. Aí o histórico de um cairia no outro.</summary>
+    internal static bool IsReal(string? serial) => serial?.Trim() is { Length: >= 4 } s && s.Trim('0') is { Length: >= 2 } core && core.Distinct().Count() >= 2 && !"0123456789ABCDEF0123456789".Contains(s.ToUpperInvariant()) && !"1234567890123456789012345678901234567890".Contains(s);
     public static string Clean(string text) => Unsafe().Replace(text.Trim(), "_");
 
     /// <summary>Salva a análise. Se for a mesma (mesmo horário), atualiza em vez de repetir.</summary>

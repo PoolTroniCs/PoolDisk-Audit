@@ -274,10 +274,11 @@ main>*{max-width:1240px;margin-inline:auto}
 [data-panel]>h4{margin:24px 0 12px}
 .tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}main{scrollbar-gutter:stable}
 .tool{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px}.tool button{width:100%;white-space:normal}.tool p{margin-top:10px;color:var(--dim);font-size:14px;line-height:1.45}
+.tool>small{display:block;color:var(--dim);font-size:13px;margin-bottom:8px}.setting{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 0;border-top:1px solid var(--line)}.setting small{display:block;color:var(--dim)}.setting button{flex:none}
 .tool.danger{border-color:#ff476650}.tool.off button{opacity:.45}
 #historyBox{margin-bottom:8px}#pastNone{margin-top:24px;color:var(--dim)}
 #auditBox ol{list-style:decimal}
-@media(max-width:1080px){#tabs button{padding:10px 11px}.stage{grid-template-columns:210px minmax(0,1fr);gap:24px}.stage.working{grid-template-columns:280px minmax(0,1fr)}.cols{grid-template-columns:1fr;gap:0}#auditSteps li{grid-template-columns:1fr auto}#auditSteps span{grid-column:1/-1}}
+@media(max-width:1080px){#tabs{gap:0}#tabs button{padding:10px 9px;font-size:14px}.stage{grid-template-columns:210px minmax(0,1fr);gap:24px}.stage.working{grid-template-columns:280px minmax(0,1fr)}.cols{grid-template-columns:1fr;gap:0}#auditSteps li{grid-template-columns:1fr auto}#auditSteps span{grid-column:1/-1}}
 .drops{list-style:none;padding:0;margin:10px 0}.drops li{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:9px 0;border-top:1px solid var(--line)}.drops strong,.drops div span{display:block}.drops div span{color:var(--dim);font-size:14px}.drops button{flex:none}.steps{padding-left:22px;margin:10px 0}.steps li{margin:5px 0}
 #dropsBox{margin:18px 0}
 .slot{position:relative;flex-shrink:0;display:grid}.slot .disk{padding-right:38px}

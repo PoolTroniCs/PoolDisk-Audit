@@ -89,7 +89,7 @@ public static partial class Partitions
         switch (s.Op)
         {
             case "delete":
-                Loose(d, part); if (part.Start < 512) throw new AppException("Esse disco não tem tabela de verdade: a partição é ele inteiro. Use Consertar e formatar ou Zerar disco."); // o Windows inventa uma
+                Loose(d, part); if (part.Start < 512) throw new AppException("Esse disco não tem tabela de verdade: a partição é ele inteiro. Use Formatar pendrive com problema ou Apagar disco inteiro."); // o Windows inventa uma
                 parts.RemoveAt(i); break;
             case "format":
                 Loose(d, part); if (part.Kind != "Dados") throw new AppException("Apague ela e crie outra no lugar."); Format(s.System, part.Length);

@@ -46,7 +46,7 @@ public static class SelfTester
                 double done = 100 - now.Remaining;
                 // O SATA só informa de 10 em 10%. Dentro da faixa, completa pelo tempo que o fabricante promete.
                 if (minutes is > 0 && !adopted) done = Math.Clamp(clock.Elapsed.TotalMinutes / minutes.Value * 100, Math.Max(0, done - 10), done);
-                report(Math.Min(99, done), $"Autoteste {(adopted ? "que já estava rodando" : full ? "completo" : "rápido")}{(now.Temperature is { } c ? $", a {c} °C" : "")}");
+                report(Math.Min(99, done), $"Teste interno {(adopted ? "que já estava rodando" : full ? "completo" : "rápido")}{(now.Temperature is { } c ? $", a {c} °C" : "")}");
                 if (now.Temperature >= maxTemperature) throw new AppException($"Parei o autoteste: o disco chegou a {now.Temperature} °C. Deixe esfriar, coloque um ventilador e tente de novo.");
                 await wait(TimeSpan.FromSeconds(now.Remaining > 20 && (full || adopted) ? 20 : 5), ct);
                 if (await Ask(ct) is { } next) { now = next; missed = 0; }

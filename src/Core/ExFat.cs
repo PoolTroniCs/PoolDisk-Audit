@@ -6,9 +6,10 @@ namespace PoolDiskAudit.Core;
 /// <summary>Lê a lista de arquivos do exFAT direto do disco, usando a cópia do começo se o original estragou.</summary>
 public sealed class ExFat
 {
-    private sealed record Item(ExFat Volume, uint First, bool Straight, long Size, long Ready) : IContent
+    private sealed record Item(ExFat Volume, uint First, bool Straight, long Size, long Ready, bool Gone) : IContent
     {
         public long Start => Volume.Valid(First) ? Volume.At(First) : -1;
+        public string? Doubt(RawSource s, string name) => Gone && Size > 0 ? Volume.Reused(s, this) ? Recoverer.Taken : Recoverer.Looks(s, Start, name) == true ? null : Recoverer.Guess : null;
         public long CopyTo(RawSource s, Sink w, CancellationToken ct) => Volume.Copy(this, s, w, ct);
     }
     private long Fat { get; init; }
@@ -36,7 +37,19 @@ public sealed class ExFat
     private bool HasBitmap(RawSource s)
     {
         var d = new byte[512]; if (!s.Get(At(Root), d)) return false;
-        for (var i = 0; i < d.Length; i += 32) if (d[i] == 0x81) return true;
+        for (var i = 0; i < d.Length; i += 32) if (d[i] == 0x81) { _used = U32(d, i + 20); return true; }
+        return false;
+    }
+
+    private uint _used; // onde fica o mapa de espaço usado
+    private bool Reused(RawSource s, Item f)
+    {
+        if (!Valid(_used)) return true; var d = new byte[1 << 16];
+        for (long c = f.First - 2L, end = c + (f.Size + Cluster - 1) / Cluster; c < end;)
+        {
+            if (c >= Clusters) return true; var n = (int)Math.Min(d.Length * 8L - 8, end - c); if (!s.Get(At(_used) + c / 8, d.AsSpan(0, (int)((c % 8 + n + 7) / 8)))) return true;
+            for (var i = 0; i < n; i++) if ((d[(c % 8 + i) / 8] >> (int)((c + i) % 8) & 1) != 0) return true; c += n;
+        }
         return false;
     }
 
@@ -83,7 +96,7 @@ public sealed class ExFat
                     var node = tree.Add(dir.Node, name.ToString(), true, 0, when, gone); folders++;
                     if (!gone && size > 0) todo.Enqueue((first, straight, size, node));
                 }
-                else { tree.Add(dir.Node, name.ToString(), false, size, when, gone, new Item(this, first, straight, size, Math.Clamp(I64(stream, 8), 0, size))); files++; found += size; }
+                else { tree.Add(dir.Node, name.ToString(), false, size, when, gone, new Item(this, first, straight, size, Math.Clamp(I64(stream, 8), 0, size), gone)); files++; found += size; }
                 i += 32 * more;
             }
             progress(Math.Min(99, 100.0 * found / Math.Max(1, Clusters * (long)Cluster)));

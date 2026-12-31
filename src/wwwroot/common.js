@@ -24,9 +24,9 @@ function metricItems(r) {
     ['Teste de pendrive', r.flash && (r.flash.fake ? 'Falso' : r.flash.passed ? r.flash.full ? 'Completo, passou' : 'Rápido, passou' : 'Falhou')],
     ['Guarda mesmo', r.flash?.fake && r.flash.real && 'uns ' + size(r.flash.real)], ['Lê e grava', r.flash?.writeMbps && `${nf(r.flash.readMbps)} e ${nf(r.flash.writeMbps)} MB/s`],
     ['Capacidade', r.capacity && (r.capacity.passed ? 'Confere' : 'Não confere')],
-    ['Diagnóstico rápido', r.quick && (r.quick.disconnected || r.quick.readErrors || r.quick.writeErrors || r.quick.mismatches || r.quick.stalls || r.quick.crcAdded ? 'Com problema' : 'Passou')],
-    ['Estabilidade', r.stability && (r.stability.disconnected || r.stability.failed || r.stability.mismatches || r.stability.crcAdded || r.stability.hangs ? 'Com problema' : 'Estável')],
-    ['Autoteste', r.selfTest && (r.selfTest.passed ? 'Passou' : 'Falhou')],
+    ['Teste rápido', r.quick && (r.quick.disconnected || r.quick.readErrors || r.quick.writeErrors || r.quick.mismatches || r.quick.stalls || r.quick.crcAdded ? 'Com problema' : 'Passou')],
+    ['Cabo e conexão', r.stability && (r.stability.disconnected || r.stability.failed || r.stability.mismatches || r.stability.crcAdded || r.stability.hangs ? 'Com problema' : 'Estável')],
+    ['Teste interno', r.selfTest && (r.selfTest.passed ? 'Passou' : 'Falhou')],
     ['Resgate', r.rescue && (r.rescue.lost ? bytes(r.rescue.lost) + ' perdidos' : 'Copiou tudo')],
     ['Leitura completa', r.fullRead && (r.fullRead.bad ? nf(r.fullRead.bad) + ' com defeito' : 'Sem defeito')],
     ['Pontos lidos', r.surface && `${r.surface.tested} de ${r.surface.planned}`]

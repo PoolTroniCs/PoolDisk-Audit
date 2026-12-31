@@ -52,7 +52,7 @@ public static class StabilityTester
                     if (read(at, count) is { Error: 0 } third && third.Hash == hash) { result.Mismatches++; Paint(at, "bad"); }
             }
             if (now - lastTime < .5) continue;
-            report(new("Estabilidade", 100 * now / seconds, (bytes - lastBytes) / 1e6 / (now - lastTime), bytes / 1e6 / now, (long)(now * 1000), (long)(seconds * 1000), seconds - now) { Reads = result.Reads });
+            report(new("Testando a conexão", 100 * now / seconds, (bytes - lastBytes) / 1e6 / (now - lastTime), bytes / 1e6 / now, (long)(now * 1000), (long)(seconds * 1000), seconds - now) { Reads = result.Reads });
             (lastTime, lastBytes) = (now, bytes);
         }
         return result;

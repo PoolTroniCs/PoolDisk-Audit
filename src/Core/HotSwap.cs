@@ -49,7 +49,7 @@ public static partial class HotSwap
     public static async Task ReleaseAsync(DiskInfo disk, Action<string, double> stage, CancellationToken ct)
     {
         if (WhyNot(disk) is { } why) throw new AppException(why);
-        var node = Node(disk.Number) ?? throw new AppException("O Windows não achou esse disco. Clique em Procurar discos.");
+        var node = Node(disk.Number) ?? throw new AppException("O Windows não achou esse disco. Clique em Atualizar lista.");
         var open = new List<SafeFileHandle>();
         try
         {

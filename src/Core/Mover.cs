@@ -48,7 +48,7 @@ public sealed class MoveStore(string folder)
         var bytes = new byte[sums.Length * 8]; Buffer.BlockCopy(sums, 0, bytes, 0, bytes.Length);
         Put(At(s.Disk, ".sum"), bytes); Put(At(s.Disk, ".pos"), new byte[2 * Slot]);
         Put(At(s.Disk, ".tmp"), JsonSerializer.SerializeToUtf8Bytes(s, AppJson.Options));
-        File.Move(At(s.Disk, ".tmp"), At(s.Disk, ".json"), true); // só existe mudança depois que este aparece
+        Native.MoveNow(At(s.Disk, ".tmp"), At(s.Disk, ".json")); // só existe mudança depois que este aparece
         static void Put(string path, byte[] data) { using var f = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough); f.Write(data); f.Flush(true); }
     }
 
@@ -114,7 +114,7 @@ public static class Mover
             if (ct.IsCancellationRequested) return null;
             if (!Bit(map, u)) { u++; continue; }
             var run = Run(map, n, u, 1, n, io.Data.Length / unit); var bytes = Bytes(length, u, run, unit);
-            if (io.Read(from + u * unit, bytes) is var e and not 0) throw new AppException(Native.IsDisconnected(e) ? "O disco desconectou. Não mexi em nada." : "Não mexi em nada: um pedaço dela não lê. Use Resgatar antes de mexer nesse disco.");
+            if (io.Read(from + u * unit, bytes) is var e and not 0) throw new AppException(Native.IsDisconnected(e) ? "O disco desconectou. Não mexi em nada." : "Não mexi em nada: um pedaço dela não lê. Use Copiar pra outro disco antes de mexer nesse disco.");
             Sum(io.Data[..bytes], sums, u, unit); u += run; tick(seen += run, total);
         }
         return sums;
@@ -248,6 +248,7 @@ public sealed class RawBlocks : IBlocks, IDisposable
     {
         try { Handle = Native.Open($@"\\.\PhysicalDrive{disk.Number}", Native.GenericRead | (write ? Native.GenericWrite : 0), flags: Native.NoBuffering); }
         catch (Win32Exception e) { _io.Dispose(); throw new AppException(e.NativeErrorCode == Native.ErrorAccessDenied ? "o Windows não deixou abrir o disco. Abra o app como administrador." : $"não consegui abrir o disco ({e.Message})."); }
+        try { DiskDetector.Same(Handle, disk, write); } catch { _io.Dispose(); Handle.Dispose(); throw; }
         Sector = Math.Max(512, Native.SectorSize(Handle));
     }
     public Span<byte> Data => _io.Data;

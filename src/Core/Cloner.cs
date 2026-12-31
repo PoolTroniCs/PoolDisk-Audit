@@ -18,7 +18,7 @@ public static class Cloner
                 if (!Bit(u)) { u++; continue; }
                 var run = 1; while (run < most && u + run < hi && Bit(u + run)) run++;
                 var bytes = (int)(Math.Min(length, (u + run) * Mover.Unit) - u * Mover.Unit);
-                if (from.Read(start + u * Mover.Unit, bytes) != 0 && from.Read(start + u * Mover.Unit, bytes) != 0) throw new AppException("Um pedaço do original não lê. Ele continua como estava. Pra disco com defeito, use Resgatar.");
+                if (from.Read(start + u * Mover.Unit, bytes) != 0 && from.Read(start + u * Mover.Unit, bytes) != 0) throw new AppException("Um pedaço do original não lê. Ele continua como estava. Pra disco com defeito, use Copiar pra outro disco.");
                 wrote.Add((u, bytes, StabilityTester.Hash(from.Data[..bytes]))); from.Data[..bytes].CopyTo(to.Data);
                 if (to.Write(target + u * Mover.Unit, bytes) != 0) throw new AppException("O destino deu erro ao gravar. O original continua como estava.");
                 tick(bytes); u += run;
@@ -60,7 +60,7 @@ public static class Cloner
         if (source.Number == target.Number) return "O destino não pode ser o próprio disco.";
         if (source.IsSystem || from.Parts.Exists(p => p.Kind == "Inicialização")) return "Esse disco liga o Windows, e isso ainda não clono. Ele precisa de um cuidado a mais pra ligar no disco novo.";
         if (from.Style == "RAW" || from.Parts.Count == 0) return "Esse disco não tem partição pra clonar.";
-        if (from.Extended || from.Parts.Exists(p => p.Kind == "Dinâmica")) return "Esse disco usa um jeito antigo de partição que ainda não clono. Use Resgatar, que copia tudo igual.";
+        if (from.Extended || from.Parts.Exists(p => p.Kind == "Dinâmica")) return "Esse disco usa um jeito antigo de partição que ainda não clono. Use Copiar pra outro disco, que copia tudo igual.";
         if (from.Parts.Find(p => p.Guard is not null && p.Kind == "Dados") is { } busy) return busy.Guard + " Está em uso, então não dá pra clonar agora.";
         if (target.IsSystem) return "O destino é o disco do Windows.";
         var there = new DiskLayout(from.Style, target.Size, false, false, []);

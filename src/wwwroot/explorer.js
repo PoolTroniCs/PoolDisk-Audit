@@ -38,6 +38,7 @@ function receiveAlien(m) {
   alien.items = m.items; alien.only = m.readOnly; const parts = m.path.split('/').filter(Boolean), names = new Set(m.items.map(i => i.name)); for (const x of alien.picks) if (!names.has(x)) alien.picks.delete(x);
   $('alienPath').replaceChildren(...['', ...parts].flatMap((n, i) => { const b = el('button', n || alien.spot.label || alien.spot.system, 'link'); b.onclick = () => { alienSay(''); alienGo('/' + parts.slice(0, i).join('/')); }; return i ? [el('span', '›'), b] : [b]; }));
   $('alienOnly').textContent = m.readOnly ? `Só dá pra ler: ${m.readOnly}` : ''; $('alienOnly').hidden = !m.readOnly;
+  if (m.readOnly?.includes('verificador de erros')) { const b = el('button', 'Já passei o verificador', 'ghost'); b.onclick = () => { alienBusy(true); alienPost({ cmd: 'alienTrust' }); }; $('alienOnly').append(' ', b); }
   const sorted = [...m.items].sort((a, b) => b.folder - a.folder || a.name.localeCompare(b.name, 'pt', { numeric: true })), shown = sorted.slice(0, 1500);
   $('alienList').replaceChildren(...shown.map(n => {
     const row = el('div', null, 'file'), c = el('input'), box = el('div'); c.type = 'checkbox'; c.disabled = !!n.blocked; c.checked = alien.picks.has(n.name); c.setAttribute('aria-label', n.name); c.onchange = () => { c.checked ? alien.picks.add(n.name) : alien.picks.delete(n.name); alienReady(); };
@@ -83,7 +84,7 @@ function receiveIso(m) {
 }
 $('isoNo').onclick = () => $('isoBox').close(); $('isoPick').onclick = () => post({ cmd: 'isoPick', id: isoing.id });
 $('isoYes').onclick = () => { const { id, iso } = isoing; $('isoBox').close(); askSure(id, `Vai virar o pendrive de instalação de ${iso.name}. Tudo que está nele some.`, () => { $('sureBox').close(); if (of(id).busy) return; if (id === current) tab = 'parts'; begin(id, 'parts', 'Fazendo o pendrive de instalação'); of(id).partLive = null; post({ cmd: 'iso', id, confirmed: true }); }); };
-for (const b of ['iso', 'isoPen']) $(b).onclick = () => openIso(current);
+$('iso').onclick = () => openIso(current);
 
 /* Levar o Windows */
 let moving = null;

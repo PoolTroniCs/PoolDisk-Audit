@@ -5,7 +5,7 @@ namespace PoolDiskAudit.Core;
 
 /// <summary>
 /// Cria uma partição e formata. Só aceita disco sem partição e com as duas pontas zeradas: assim, um disco de PS4 ou PS5,
-/// que o Windows mostra como vazio, nunca é formatado sem passar antes pelo Zerar disco.
+/// que o Windows mostra como vazio, nunca é formatado sem passar antes pelo Apagar disco inteiro.
 /// </summary>
 public static class Preparer
 {
@@ -14,7 +14,7 @@ public static class Preparer
     public static void Check(DiskInfo disk, string system, bool mbr)
     {
         if (disk.IsSystem) throw new AppException("Esse é o disco do Windows. Não mexo nele.");
-        if (disk.Letters.Length > 0) throw new AppException("Esse disco já tem partição. Pra começar do zero, use Zerar disco antes.");
+        if (disk.Letters.Length > 0) throw new AppException("Esse disco já tem partição. Pra começar do zero, use Apagar disco inteiro antes.");
         if (system is not ("NTFS" or "exFAT")) throw new AppException("Formato desconhecido.");
         if (mbr && disk.Size > MbrMax) throw new AppException("MBR só enxerga até 2 TB. Use GPT nesse disco.");
         if (disk.Size < 64L << 20) throw new AppException("O disco é pequeno demais.");
@@ -34,7 +34,7 @@ public static class Preparer
         foreach (var start in new[] { 0, size - edge })
             for (long at = 0; at < edge; at += RawIo.Size)
                 if (!isZero(start + at, (int)Math.Min(RawIo.Size, edge - at)))
-                    throw new AppException("Esse disco não está limpo: tem partição sem letra ou dados que o Windows não reconhece, como os de PS4 e PS5. Use Zerar disco antes. O rápido leva segundos.");
+                    throw new AppException("Esse disco não está limpo: tem partição sem letra ou dados que o Windows não reconhece, como os de PS4 e PS5. Use Apagar disco inteiro antes. O rápido leva segundos.");
     }
 
     public static void RequireEmpty(DiskInfo disk)
@@ -59,6 +59,7 @@ public static class Preparer
         var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
             "-NoProfile -NonInteractive -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(Script)))
         { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        DiskDetector.Same(disk);
         info.Environment.Remove("PSModulePath"); // herdado do PowerShell 7, esconde os módulos do Windows
         info.Environment["PD_N"] = disk.Number.ToString();
         info.Environment["PD_SIZE"] = disk.Size.ToString();
@@ -76,7 +77,7 @@ public static class Preparer
         if (letters.Length == Math.Max(1, parts?.Count ?? 1)) return letters;
         var why = lines.LastOrDefault(l => l.StartsWith("ERRO="))?[5..] ?? "sem resposta do Windows";
         throw new AppException(lines.Contains("COMECOU")
-            ? $"O Windows não terminou de preparar o disco ({why}). Use Zerar disco no modo rápido e tente de novo."
+            ? $"O Windows não terminou de preparar o disco ({why}). Use Apagar disco inteiro no modo rápido e tente de novo."
             : $"Não mexi no disco: {why}");
     }
 
@@ -91,7 +92,7 @@ public static class Preparer
           $d = Get-Disk -Number $n
           if ($d.IsSystem -or $d.IsBoot) { throw 'esse é o disco do Windows.' }
           if ([math]::Abs([decimal]$d.Size - [decimal]$env:PD_SIZE) -gt 16MB) { throw 'o disco mudou de lugar. Analise de novo.' }
-          if ($d.PartitionStyle -ne 'RAW' -or $d.NumberOfPartitions -gt 0) { throw 'o Windows ainda vê uma tabela de partições nele. Use Zerar disco antes.' }
+          if ($d.PartitionStyle -ne 'RAW' -or $d.NumberOfPartitions -gt 0) { throw 'o Windows ainda vê uma tabela de partições nele. Use Apagar disco inteiro antes.' }
           'COMECOU'
           if ($d.IsOffline) { Set-Disk -Number $n -IsOffline $false }
           if ($d.IsReadOnly) { Set-Disk -Number $n -IsReadOnly $false }

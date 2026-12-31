@@ -47,7 +47,7 @@ public static class Reviver
             throw new AppException("O próprio disco avisou que vai falhar. Sobrevida aqui seria enganação: aposente ele.");
         if (s.Spare is { } spare && s.SpareThreshold is { } min && spare <= min || s.WearPercent >= 100)
             throw new AppException("Esse SSD gastou a vida útil ou ficou sem blocos reservas. Regravar só apressa o fim.");
-        if (map is null) throw new AppException("Primeiro preciso achar os pontos ruins. Rode Zerar disco no Completo, com a Conferência completa marcada.");
+        if (map is null) throw new AppException("Primeiro preciso achar os pontos ruins. Rode Apagar disco inteiro no Completo, com a Conferência completa marcada.");
         if (map.Errors >= MaxWeak || map.Weak.Count > MaxWeak)
             throw new AppException("Tem defeito demais nesse disco. Não compensa: ele falharia de novo logo.");
     }

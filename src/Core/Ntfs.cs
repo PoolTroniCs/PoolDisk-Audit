@@ -176,9 +176,9 @@ public sealed class Ntfs
                     var r = chunk.AsSpan(p, RecordSize);
                     if (!r[..4].SequenceEqual("FILE"u8)) continue;
                     if (!Fix(r)) { Broken++; continue; }
-                    var owner = I64(r, 32) & 0xFFFFFFFFFFFF;
+                    var link = I64(r, 32); var owner = link & 0xFFFFFFFFFFFF; // a continuação da própria lista aponta pro registro 0, mas com número de uso: só zero inteiro é registro principal
                     if (Parse(r) is not { } e) continue;
-                    if (owner == 0) { entries[number] = e; continue; }
+                    if (link == 0) { entries[number] = e; continue; }
                     if (owner == number || !e.InUse) continue;
                     extra.Add((owner, e));
                 }

@@ -56,7 +56,7 @@ public sealed class Updater(string api = Updater.Api, string downloads = Updater
         var work = Path.Combine(app, WorkFolder);
         if (Directory.Exists(work)) Directory.Delete(work, true);
         Directory.CreateDirectory(work);
-        var zip = Path.Combine(work, "pacote.zip");
+        var zip = Path.Combine(work, "pacote.zip"); var fresh = Path.Combine(work, "novo");
         using (var idle = new CancellationTokenSource())
         using (var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
         {
@@ -64,7 +64,7 @@ public sealed class Updater(string api = Updater.Api, string downloads = Updater
             using var answer = await Web.GetAsync(next.Url, HttpCompletionOption.ResponseHeadersRead, idle.Token);
             answer.EnsureSuccessStatusCode();
             await using var from = await answer.Content.ReadAsStreamAsync(idle.Token);
-            await using (var to = File.Create(zip))
+            await using var to = new FileStream(zip, FileMode.Create, FileAccess.ReadWrite, FileShare.Read); // fica aberto até abrir o pacote: ninguém troca o arquivo depois de conferido
             {
                 var buffer = new byte[1 << 16]; long done = 0; int n;
                 while ((n = await from.ReadAsync(buffer, idle.Token)) > 0)
@@ -80,9 +80,8 @@ public sealed class Updater(string api = Updater.Api, string downloads = Updater
             }
             if (!Convert.ToHexString(hash.GetHashAndReset()).Equals(next.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new AppException("O arquivo baixado não confere com o do GitHub. Nada foi trocado.");
+            await to.FlushAsync(); to.Position = 0; ZipFile.ExtractToDirectory(to, fresh); // recusa sozinho arquivo que tente sair da pasta
         }
-        var fresh = Path.Combine(work, "novo");
-        ZipFile.ExtractToDirectory(zip, fresh); // recusa sozinho arquivo que tente sair da pasta
         var exe = Path.Combine(fresh, Exe);
         if (!File.Exists(exe) || !Version.TryParse(FileVersionInfo.GetVersionInfo(exe).ProductVersion, out var inside) || inside != next.Version)
             throw new AppException("O pacote não tem a versão prometida. Nada foi trocado.");
@@ -105,10 +104,13 @@ public sealed class Updater(string api = Updater.Api, string downloads = Updater
                 catch (IOException) when (tries < 10) { Thread.Sleep(100); } // antivírus costuma segurar o arquivo por um instante
             moves.Push((from, to));
         }
-        void Undo() { while (moves.TryPop(out var m)) File.Move(m.To, m.From, true); }
+        var mark = Path.Combine(app, WorkFolder, Halfway);
+        void Undo() { while (moves.TryPop(out var m)) File.Move(m.To, m.From, true); File.Delete(mark); }
         try
         {
-            foreach (var file in Directory.GetFiles(fresh, "*", SearchOption.AllDirectories))
+            using (var f = new FileStream(mark, FileMode.Create, FileAccess.Write, FileShare.None, 1, FileOptions.WriteThrough)) f.WriteByte(1);
+            // O programa em si por último: se a luz cair no meio, ainda abre o antigo, que desfaz a troca.
+            foreach (var file in Directory.GetFiles(fresh, "*", SearchOption.AllDirectories).OrderBy(f => Path.GetFileNameWithoutExtension(f).Equals("PoolDiskAudit", StringComparison.OrdinalIgnoreCase)))
             {
                 var name = Path.GetRelativePath(fresh, file); var target = Path.Combine(app, name);
                 if (File.Exists(target)) Move(target, Path.Combine(old, name));
@@ -116,7 +118,7 @@ public sealed class Updater(string api = Updater.Api, string downloads = Updater
             }
         }
         catch { Undo(); throw; }
-        return Undo;
+        File.Delete(mark); return Undo;
     }
 
     /// <summary>Se o app veio pelo instalador, acerta a versão que aparece em Aplicativos Instalados.</summary>
@@ -135,10 +137,28 @@ public sealed class Updater(string api = Updater.Api, string downloads = Updater
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
     }
 
+    private const string Halfway = "no-meio";
+    /// <summary>A luz caiu no meio de uma troca: põe os arquivos antigos de volta. Verdadeiro se pôs, e aí o app precisa abrir de novo.</summary>
+    public static bool Repair(string app)
+    {
+        var work = Path.Combine(app, WorkFolder); var mark = Path.Combine(work, Halfway); if (!File.Exists(mark)) return false; var old = Path.Combine(work, "velho");
+        try
+        {
+            if (Directory.Exists(old)) foreach (var file in Directory.GetFiles(old, "*", SearchOption.AllDirectories))
+            {
+                var target = Path.Combine(app, Path.GetRelativePath(old, file)); Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                if (File.Exists(target)) File.Move(target, Path.Combine(work, Guid.NewGuid().ToString("N"))); // em uso, o Windows deixa trocar de nome, mas não apagar
+                File.Move(file, target);
+            }
+            File.Delete(mark); return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; } // tenta de novo na próxima
+    }
+
     /// <summary>Apaga as sobras. Se algo ainda estiver em uso, fica pra próxima abertura.</summary>
     public static void Clean(string app)
     {
-        try { if (Directory.Exists(Path.Combine(app, WorkFolder))) Directory.Delete(Path.Combine(app, WorkFolder), true); }
+        try { if (Directory.Exists(Path.Combine(app, WorkFolder)) && !File.Exists(Path.Combine(app, WorkFolder, Halfway))) Directory.Delete(Path.Combine(app, WorkFolder), true); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 }

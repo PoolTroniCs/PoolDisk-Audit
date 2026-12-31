@@ -14,6 +14,9 @@ public abstract class AlienVolume(Ledger ledger)
     public virtual long? Free => null;
     /// <summary>Por que só dá pra ler. Nulo quando grava.</summary>
     public string? ReadOnly { get; protected set; }
+    /// <summary>Uma gravação ficou no meio e o disco mudou em outro aparelho: gravar por cima pioraria.</summary>
+    public const string Doubt = "Uma gravação ficou no meio, e depois esse disco foi usado em outro aparelho. Passe o verificador de erros do próprio aparelho antes de gravar aqui.";
+    public void Forbid(string why) => ReadOnly ??= why;
 
     public abstract List<AlienItem> List(string path);
     public abstract void CopyOut(string path, Stream to, Action<int> tick, CancellationToken ct);
@@ -134,7 +137,7 @@ public sealed class Ledger(IBlocks io, long start, long length, string? file)
         using var m = new MemoryStream(); using var w = new BinaryWriter(m); w.Write("PDA1"u8); w.Write(start); w.Write(length); w.Write(pages.Count); foreach (var p in pages) { w.Write(p.Page); w.Write(p.Old); w.Write(p.New); }
         w.Flush(); var body = m.ToArray(); Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         using (var f = new FileStream(file + ".novo", FileMode.Create, FileAccess.Write)) { f.Write(body); f.Write(SHA256.HashData(body)); f.Flush(true); }
-        File.Move(file + ".novo", file, true);
+        Native.MoveNow(file + ".novo", file);
     }
 
     /// <summary>Termina uma gravação que ficou no meio. Só mexe se cada pedaço ainda for o de antes ou o de depois.</summary>
@@ -150,7 +153,7 @@ public sealed class Ledger(IBlocks io, long start, long length, string? file)
             var n = (int)Math.Min(Page, (length - page * Page) / 512 * 512); if (io.Read(start + page * Page, n) != 0) throw new AppException("O disco não está lendo. Não terminei a gravação que ficou no meio.");
             for (var o = 0; o < n; o += 512) if (io.Data.Slice(o, 512) is var x && !x.SequenceEqual(old.AsSpan(o, 512)) && !x.SequenceEqual(now.AsSpan(o, 512)))
             {
-                File.Move(file, file + ".velho", true); throw new AppException("Uma gravação ficou no meio, e depois esse disco foi usado em outro aparelho. Não mexi nele. Passe o verificador de erros do próprio aparelho.");
+                Native.MoveNow(file, file + ".velho"); return false; // daqui pra frente só lê, até a pessoa dizer que verificou
             }
         }
         Apply(io, start, length, pages); File.Delete(file); return true;

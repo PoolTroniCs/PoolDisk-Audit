@@ -96,7 +96,7 @@ public static class Rescuer
         {
             if (!Native.IsDisconnected(error)) return;
             Save();
-            throw new RescueLostException($"O disco ruim desconectou. Já salvei {state.SavedPct():0.##}%. Ligue de novo, analise e clique em Resgatar pra continuar daqui.");
+            throw new RescueLostException($"O disco ruim desconectou. Já salvei {state.SavedPct():0.##}%. Ligue de novo, analise e clique em Copiar pra outro disco pra continuar daqui.");
         }
         bool Halt()
         {
@@ -300,7 +300,7 @@ public static class Rescuer
 
         public void CheckTarget(RescueState state)
         {
-            var (good, all) = (0, 0);
+            var (good, all) = (0, 0); if (state.Samples.Count == 0) return; // parou antes da primeira amostra
             foreach (var s in Random.Shared.GetItems(state.Samples.ToArray(), Math.Min(20, state.Samples.Count)))
             {
                 all++;

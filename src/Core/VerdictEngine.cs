@@ -36,7 +36,7 @@ public static class VerdictEngine
         foreach (var g in grew ?? []) Add(g.Level, g.Level == Level.Ruim ? 70 : 31, g.Title + " durante a auditoria", g.Text);
         if (quick is { } q)
         {
-            var trade = solved ? "" : "Desligue o PC, troque o cabo de dados, a porta e o cabo de energia, e repita o Diagnóstico rápido. Se continuar com tudo trocado, é o disco.";
+            var trade = solved ? "" : "Desligue o PC, troque o cabo de dados, a porta e o cabo de energia, e repita o Teste rápido. Se continuar com tudo trocado, é o disco.";
             var day = quickWhen is { } seenAt ? $" de {seenAt:dd/MM HH:mm}" : ""; // veio de uma análise anterior
             string N(int n, string one, string many) => n == 1 ? "1 " + one : $"{n:N0} {many}";
             var where = q.Again > 0 && q.Again >= q.Gone ? "Voltei nos lugares e continuaram ruins: parece defeito em pontos fixos do disco. O Teste completo mostra onde."
@@ -54,8 +54,8 @@ public static class VerdictEngine
             var hdd = kind == DiskKind.Hdd;
             if (kind != DiskKind.Nvme && s.Passed == false)
                 Add(Level.Ruim, 80, "O próprio disco avisou que vai falhar", "O autodiagnóstico SMART reprovou o disco.");
-            else if (s.Attributes.Any(a => a.FailingNow))
-                Add(Level.Ruim, 70, "Indicador abaixo do limite do fabricante", string.Join(", ", s.Attributes.Where(a => a.FailingNow).Select(a => a.Name)));
+            else if (s.Attributes.Any(a => a.FailingNow && a.Id is not (190 or 194)))
+                Add(Level.Ruim, 70, "Indicador abaixo do limite do fabricante", string.Join(", ", s.Attributes.Where(a => a.FailingNow && a.Id is not (190 or 194)).Select(a => a.Name)));
             if (s.SelfTestFailed) Add(Level.Ruim, 60, "Falhou no último autoteste", "O teste interno do disco encontrou erro.");
 
             if ((s.CriticalWarning & 0b11101) != 0)
@@ -84,7 +84,7 @@ public static class VerdictEngine
                 if (t >= HeatLimit(kind, s)) Add(Level.Cuidado, 31, $"Quente demais: {t} °C", "Melhore a ventilação e analise de novo.");
             }
             if (s.CrcErrors is > 0) Add(Level.Bom, 2, $"{s.CrcErrors:N0} erros de comunicação", "Costuma ser cabo ou adaptador, não o disco. Se o número subir, troque o cabo.");
-            foreach (var a in s.Attributes.Where(a => a.FailedBefore))
+            foreach (var a in s.Attributes.Where(a => a.FailedBefore || a.FailingNow && a.Id is 190 or 194))
                 if (a.Id is 190 or 194) Add(Level.Bom, 3, "Já esquentou demais no passado", "A temperatura passou do limite do fabricante em algum momento. Cuide da ventilação.");
                 else Add(Level.Cuidado, 31, "Indicador já ficou abaixo do limite", $"{a.Name} falhou no passado e depois se recuperou.");
             if (hdd && s.LoadCycles is > 200000) Add(Level.Bom, 4, $"{s.LoadCycles:N0} estacionamentos da cabeça", "Desgaste mecânico acumulado. Sozinho não é defeito.");
@@ -103,7 +103,7 @@ public static class VerdictEngine
                 $"Não consegui ler esses pedaços de 64 KB. O primeiro fica em {fullRead.BadAt[0] / 1e9:0.#} GB." + (fullRead.StoppedEarly ? " Parei antes do fim pra não forçar o disco." : ""));
         else if (fullRead is { } f && f.Read == f.Size)
         {
-            if (f.SkippedBytes * 10 > f.Size) Add(Level.Bom, 0, "Leitura completa sem falha, mas com áreas vazias", $"Em {100.0 * f.SkippedBytes / f.Size:0}% do disco o HD respondeu sem ler o prato. Só Zerar disco, no Completo, testa essas áreas, e isso apaga tudo.");
+            if (f.SkippedBytes * 10 > f.Size) Add(Level.Bom, 0, "Leitura completa sem falha, mas com áreas vazias", $"Em {100.0 * f.SkippedBytes / f.Size:0}% do disco o HD respondeu sem ler o prato. Só Apagar disco inteiro, no Completo, testa essas áreas, e isso apaga tudo.");
             else Add(Level.Bom, 0, "Disco inteiro lido sem defeito", "Todos os setores responderam na leitura completa.");
         }
         if (fullRead is { Slow: > 0, Pace: null } && fullRead.Slow * 200L > fullRead.Read / RawIo.Size)
@@ -114,13 +114,13 @@ public static class VerdictEngine
             Add(rescue.Lost > 65536 ? Level.Ruim : Level.Cuidado, rescue.Lost > 65536 ? 80 : 45, $"{rescue.Lost / 1024:N0} KB sem leitura no resgate", $"Nem insistindo o disco leu esses pedaços. O primeiro fica em {rescue.LostAt[0] / 1e9:0.#} GB.");
         if (stability is { } st)
         {
-            const string swap = "Troque o cabo, a porta ou o adaptador e repita a Estabilidade: pode não ser culpa do disco.";
+            const string swap = "Troque o cabo, a porta ou o adaptador e repita o Testar cabo e conexão: pode não ser culpa do disco.";
             var time = $"{st.Ran / 60:0.#} min";
-            if (st.Disconnected) Add(Level.Cuidado, 31, $"Desconectou no teste de estabilidade, em {time}", swap);
+            if (st.Disconnected) Add(Level.Cuidado, 31, $"Desconectou no teste de cabo e conexão, em {time}", swap);
             if (st.Mismatches > 0) Add(Level.Cuidado, 31, $"{st.Mismatches} leituras voltaram trocadas", "O mesmo lugar do disco devolveu dados diferentes. " + swap);
             if (st.CrcAdded > 0) Add(Level.Cuidado, 31, $"+{st.CrcAdded} erros de comunicação durante o teste", "O próprio disco registrou. É quase sempre cabo ou adaptador. " + swap);
-            if (st.Failed > 0) Add(Level.Cuidado, 45, $"{st.Failed} leituras falharam no teste de estabilidade", swap + " Se continuar, rode o Teste completo pra ver se são setores ruins.");
-            if (st.Hangs > 0) Add(st.Hangs >= 3 ? Level.Cuidado : Level.Bom, st.Hangs >= 3 ? 31 : 3, $"Travou {st.Hangs} {(st.Hangs == 1 ? "vez" : "vezes")} no teste de estabilidade", $"A pior demorou {st.WorstMs / 1000:0.#} s pra responder. " + swap);
+            if (st.Failed > 0) Add(Level.Cuidado, 45, $"{st.Failed} leituras falharam no teste de cabo e conexão", swap + " Se continuar, rode o Teste completo pra ver se são setores ruins.");
+            if (st.Hangs > 0) Add(st.Hangs >= 3 ? Level.Cuidado : Level.Bom, st.Hangs >= 3 ? 31 : 3, $"Travou {st.Hangs} {(st.Hangs == 1 ? "vez" : "vezes")} no teste de cabo e conexão", $"A pior demorou {st.WorstMs / 1000:0.#} s pra responder. " + swap);
             if (st.Clean) Add(Level.Bom, 0, $"Conexão estável por {time}", $"{st.Reads:N0} leituras aleatórias, sem erro, travada nem queda.");
         }
         if (surface is { Instant: > 0 } && surface.Instant * 10 > surface.Tested)
@@ -132,7 +132,7 @@ public static class VerdictEngine
             else if (age >= TimeSpan.Zero)
                 Add(Level.Bom, 5, "Teste completo já ficou velho", $"{skipped} O último teste do disco inteiro foi em {proven:dd/MM/yyyy}, há {(int)age.Value.TotalDays} dias. Pra recuperar os 5 pontos, faça outro Teste completo.");
             else
-                Add(Level.Bom, 5, "Superfície testada só em parte", $"{skipped} Só Zerar disco, no Completo, testa essas áreas, e isso apaga tudo.");
+                Add(Level.Bom, 5, "Superfície testada só em parte", $"{skipped} Só Apagar disco inteiro, no Completo, testa essas áreas, e isso apaga tudo.");
         }
         if (speed is { } v)
         {
@@ -156,13 +156,13 @@ public static class VerdictEngine
             string Few(List<SlowArea> l) => string.Join("; ", l.Take(3).Select(Spot)) + (l.Count > 3 ? $"; e mais {l.Count - 3}" : "");
             var still = pace.Areas.Where(a => a.Again == true).ToList(); var others = pace.Areas.Where(a => a.Again != true).ToList();
             if (still.Count > 0) Add(still.Count >= 3 ? Level.Cuidado : Level.Bom, still.Count >= 3 ? 31 : 8, still.Count == 1 ? $"1 trecho lento de verdade {work}" : $"{still.Count} trechos lentos de verdade {work}",
-                $"Voltei neles e continuaram devagar: {Few(still)}. O Dar sobrevida consegue isolar.");
+                $"Voltei neles e continuaram devagar: {Few(still)}. A opção Usar disco com defeito consegue isolar.");
             if (others.Count > 0) Add(Level.Bom, 0, others.Count == 1 ? $"1 trecho ficou lento {work}" : $"{others.Count} trechos ficaram lentos {work}",
                 $"{Few(others)}. {(others.All(a => a.Again == false) ? "Na volta responderam bem, então não descontei." : "Não deu pra confirmar em todos.")} Se aparecerem no mesmo lugar em outro teste, é o disco.");
             if (pace.Passed > 0) Add(Level.Bom, 0, pace.Passed == 1 ? $"1 engasgo passageiro {work}" : $"{pace.Passed} engasgos passageiros {work}",
                 "Voltei nesses lugares e responderam rápido, então não descontei. " + (pace.Busy > 0 ? $"Em {pace.Busy}, outro programa usava o disco ou o processador estava cheio." : "O disco ou o PC só estava ocupado naquela hora."));
             if (pace.Resets > 0)
-                if (pace.Mates.Count == 0) Add(Level.Cuidado, 31, $"O Windows precisou destravar o disco {pace.Resets} {(pace.Resets == 1 ? "vez" : "vezes")} {work}", "Ele estava sozinho na controladora. Troque o cabo e a porta e repita o Diagnóstico rápido: se continuar, é o disco.");
+                if (pace.Mates.Count == 0) Add(Level.Cuidado, 31, $"O Windows precisou destravar o disco {pace.Resets} {(pace.Resets == 1 ? "vez" : "vezes")} {work}", "Ele estava sozinho na controladora. Troque o cabo e a porta e repita o Teste rápido: se continuar, é o disco.");
                 else Add(Level.Bom, 3, $"A controladora travou {pace.Resets} {(pace.Resets == 1 ? "vez" : "vezes")} {work}", $"O Windows não diz qual disco causou. Na mesma controladora estava: {string.Join(", ", pace.Mates)}. Repita só com este ligado.");
         }
         if (twoWay is { } tw)
@@ -175,12 +175,12 @@ public static class VerdictEngine
             {
                 var bad = tw.Percent < 60; var write = tw.Slow == "gravacao";
                 Add(bad ? Level.Cuidado : Level.Bom, bad ? 31 : 5, write ? $"Lê bem, mas grava devagar: {tw.Percent}% da leitura" : $"Grava bem, mas lê devagar: {tw.Percent}% da gravação",
-                    facts + " Num HD bom, as duas são quase iguais." + where + (write ? " Pode ser a cabeça gravando mal, vibração ou falta de energia." : " O disco pode estar insistindo pra ler setores fracos.") + (solved ? "" : " Troque o cabo de energia e repita o Diagnóstico rápido: se continuar, é o disco."));
+                    facts + " Num HD bom, as duas são quase iguais." + where + (write ? " Pode ser a cabeça gravando mal, vibração ou falta de energia." : " O disco pode estar insistindo pra ler setores fracos.") + (solved ? "" : " Troque o cabo de energia e repita o Teste rápido: se continuar, é o disco."));
             }
         }
         if (knock is not null)
             Add(knock.Strong ? Level.Ruim : Level.Cuidado, knock.Strong ? 70 : 31, knock.Strong ? "Fortes sinais de batida de agulha" : "Possível batida de agulha",
-                $"Sinais: {string.Join("; ", knock.Signs)}. " + (knock.Strong ? "Pare de usar. Se tem algo importante nele, vá direto em Resgate pra arquivo." : "Eu não escuto o disco: encoste o ouvido nele trabalhando. Se ouvir estalo repetido, pare e use o Resgate pra arquivo. Cabo ou energia ruim também travam assim."));
+                $"Sinais: {string.Join("; ", knock.Signs)}. " + (knock.Strong ? "Pare de usar. Se tem algo importante nele, vá direto em Salvar disco morrendo." : "Eu não escuto o disco: encoste o ouvido nele trabalhando. Se ouvir estalo repetido, pare e use o Salvar disco morrendo. Cabo ou energia ruim também travam assim."));
         if (revive is { } life2)
             Add(Level.Cuidado, 31, "Disco em sobrevida", (life2.Treated == 0 ? "Não tinha ponto ruim pra regravar. " : $"Regravei {life2.Treated} pontos ruins e {life2.Healed} voltaram. ") + $"Está usando {life2.Length / 1e9:N0} de {life2.Size / 1e9:N0} GB{(life2.Parts > 1 ? $", em {life2.Parts} partições" : "")}{(life2.Zones > 0 ? ", longe dos trechos que engasgaram" : "")}. Pode falhar sem avisar: só coisa que você pode perder.");
         if (thermal is not null && thermal.Max >= thermal.Limit)

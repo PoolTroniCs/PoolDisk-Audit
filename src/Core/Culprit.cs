@@ -19,7 +19,7 @@ public sealed class CulpritResult
 /// <summary>Junta os diagnósticos do disco com os de outros discos no mesmo lugar. Uma falha sozinha nunca separa cabo de disco: só a troca separa.</summary>
 public static class Culprit
 {
-    public const string Trade = "Desligue o PC, ligue esse disco com outro cabo de dados, outra porta e outro cabo de energia, e repita o Diagnóstico rápido. Se tiver um disco bom, teste ele no lugar antigo.";
+    public const string Trade = "Desligue o PC, ligue esse disco com outro cabo de dados, outra porta e outro cabo de energia, e repita o Teste rápido. Se tiver um disco bom, teste ele no lugar antigo.";
 
     public static bool Failed(QuickResult q) => q.Disconnected || q.Errors > 0 || q.Mismatches > 0 || q.CrcAdded > 0 || q.Stalls >= 3;
 
@@ -41,7 +41,7 @@ public static class Culprit
             c.Who = changed ? "ligacao" : ""; c.Sure = changed && after.Count >= 2 ? "provavel" : "suspeito"; c.Ask = !changed;
             c.Link.Add($"Falhou em {Day(last)} e depois passou {(after.Count == 1 ? "1 vez" : after.Count + " vezes")}{(changed ? ", ligado em outro lugar" : "")}.");
             c.Disk.Add("Defeito que vai e volta também pode sumir por um tempo e voltar.");
-            c.Next = after.Count >= 2 ? "Troque o cabo antigo e use com cópia de segurança por uns dias antes de confiar." : "Repita o Diagnóstico rápido de 10 minutos: passar uma vez só não prova que sarou.";
+            c.Next = after.Count >= 2 ? "Troque o cabo antigo e use com cópia de segurança por uns dias antes de confiar." : "Repita o Teste rápido de 10 minutos: passar uma vez só não prova que sarou.";
             return c;
         }
 
@@ -70,7 +70,7 @@ public static class Culprit
         else if (moved || proof || here) (c.Who, c.Sure) = ("disco", "provavel");
         c.Ask = !told || !proof;
         c.Next = c.Sure == "confirmado" ? "Não precisa testar mais. Salve o que for importante e aposente esse disco."
-            : c.Who == "disco" && told ? "Pra confirmar, teste um disco bom no lugar onde este falhava." : c.Who == "disco" && proof && !moved ? "Pra confirmar, ligue este com outro cabo, outra porta e outra energia, e repita o Diagnóstico rápido." : Trade;
+            : c.Who == "disco" && told ? "Pra confirmar, teste um disco bom no lugar onde este falhava." : c.Who == "disco" && proof && !moved ? "Pra confirmar, ligue este com outro cabo, outra porta e outra energia, e repita o Teste rápido." : Trade;
         return c;
     }
 }

@@ -16,6 +16,7 @@ public static class FlashFormatter
     private const string Policy = "Uma regra do Windows neste PC proíbe gravar em pendrive (WriteProtect). O pendrive pode estar bom: teste em outro PC.";
     public const long Start = 1 << 20; // a partição começa em 1 MB
     private const int Sector = 512;
+    public const string TooBig = "Esse disco passa de 2 TB, e esse jeito de formatar não alcança o resto dele. Não apaguei nada. Use a aba Partições, com tabela GPT.";
 
     /// <summary>Por que não dá pra gravar, ou nulo quando dá.</summary>
     public static string? WhyLocked(DiskInfo disk)
@@ -25,7 +26,7 @@ public static class FlashFormatter
             using var h = Native.Open($@"\\.\PhysicalDrive{disk.Number}", Native.GenericRead);
             if (Native.Ioctl(h, 0x70024, [], 0) is not null || System.Runtime.InteropServices.Marshal.GetLastPInvokeError() != 19) return null;
             if (Forbidden()) return Policy;
-            return Native.Ioctl(h, 0x700F0, [], 16) is { } a && (a[8] & 2) != 0 ? "O Windows marcou ele como somente leitura. Consertar e formatar tira essa marca, mas apaga tudo." : Locked;
+            return Native.Ioctl(h, 0x700F0, [], 16) is { } a && (a[8] & 2) != 0 ? "O Windows marcou ele como somente leitura. Formatar pendrive com problema tira essa marca, mas apaga tudo." : Locked;
         }
         catch (Win32Exception) { return null; }
     }
@@ -50,13 +51,13 @@ public static class FlashFormatter
     }
 
     /// <summary>O primeiro setor, com uma partição só.</summary>
-    public static byte[] Mbr(long length, byte type)
+    public static byte[] Mbr(long length, byte type, int sector = Sector)
     {
         var b = new byte[Sector];
         BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(440), (uint)Random.Shared.NextInt64(1, uint.MaxValue));
         new byte[] { 0, 0xFE, 0xFF, 0xFF, type, 0xFE, 0xFF, 0xFF }.CopyTo(b, 446);
-        BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(454), (uint)(Start / Sector));
-        BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(458), (uint)Math.Min(uint.MaxValue, length / Sector));
+        BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(454), (uint)(Start / sector));
+        BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(458), (uint)Math.Min(uint.MaxValue, length / sector));
         (b[510], b[511]) = (0x55, 0xAA);
         return b;
     }
@@ -105,7 +106,7 @@ public static class FlashFormatter
         if (system is not ("FAT32" or "exFAT" or "NTFS")) throw new AppException("Formato desconhecido.");
         var length = ((use is { } u ? Math.Min(u, disk.Size) : disk.Size) - Start - (1 << 20)) / (1 << 20) * (1 << 20);
         if (length < 32 << 20) throw new AppException("O espaço que sobrou é pequeno demais pra formatar.");
-        var label = Label(name, system);
+        var label = Label(name, system); var plan = system == "FAT32" ? PlanFat32(length, label) : null; // se não couber, falha antes de apagar
         await Task.Run(() =>
         {
             using var alone = Eraser.Alone();
@@ -113,6 +114,7 @@ public static class FlashFormatter
             {
                 using var raw = new Eraser.PhysicalDisk(disk);
                 if (system == "FAT32" && raw.SectorSize != Sector) throw new AppException("Esse pendrive usa setores diferentes. Use exFAT.");
+                if (length / Math.Max(Sector, raw.SectorSize) > uint.MaxValue) throw new AppException(TooBig);
                 stage("Destravando", 5); raw.SetOffline(false); RequireWritable(raw);
                 raw.Prepare(disk);
                 void Must(int error)
@@ -123,7 +125,7 @@ public static class FlashFormatter
                 }
                 void Zero(long from, long to) { for (var at = from; at < to; at += RawIo.Size) Must(raw.WriteZeros(at, (int)Math.Min(RawIo.Size, to - at))); }
                 stage("Limpando", 15);
-                var plan = system == "FAT32" ? PlanFat32(length, label) : null; var edge = Math.Min(disk.Size, 16L << 20);
+                var edge = Math.Min(disk.Size, 16L << 20);
                 Zero(0, Math.Min(disk.Size, Math.Max(edge, Start + (plan?.ZeroUntil + 4095 & ~4095L ?? 0))));
                 if (use is null) Zero(disk.Size - (1 << 20), disk.Size); // cópia da tabela GPT, que confunde o Windows
                 stage("Formatando", 60);
@@ -132,7 +134,7 @@ public static class FlashFormatter
                     long page = at & ~4095L; Must(raw.ReadHash(page, 4096, out _)); data.CopyTo(raw.Data[(int)(at - page)..]); Must(raw.Write(page, 4096));
                 }
                 foreach (var (at, data) in plan?.Parts ?? []) Put(Start + at, data);
-                Put(0, Mbr(length, plan is null ? (byte)7 : (byte)0x0C));
+                Put(0, Mbr(length, plan is null ? (byte)7 : (byte)0x0C, Math.Max(Sector, raw.SectorSize)));
                 Must(raw.FlushAll());
                 // Lê de volta: pendrive ruim diz que gravou e não gravou.
                 Must(raw.ReadHash(0, 4096, out _)); if (raw.Data[510] != 0x55 || raw.Data[446 + 4] != (plan is null ? 7 : 0x0C)) throw new AppException("Ele disse que gravou, mas não guardou nada. A memória morreu: não tem conserto.");
@@ -154,7 +156,7 @@ public static class FlashFormatter
     {
         var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile -NonInteractive -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(Script)))
         { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
-        info.Environment.Remove("PSModulePath");
+        info.Environment.Remove("PSModulePath"); DiskDetector.Same(disk);
         foreach (var (k, v) in new[] { ("PD_N", disk.Number.ToString()), ("PD_SIZE", disk.Size.ToString()), ("PD_LEN", length.ToString()), ("PD_FS", system), ("PD_LABEL", label) }) info.Environment[k] = v;
         using var p = Process.Start(info) ?? throw new AppException("Não consegui abrir o PowerShell do Windows.");
         var errors = p.StandardError.ReadToEndAsync(); var output = await p.StandardOutput.ReadToEndAsync(); await errors; await p.WaitForExitAsync();

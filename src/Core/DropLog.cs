@@ -122,7 +122,7 @@ public sealed class DropStore(string path)
     {
         var open = drops.Where(d => !d.Mine && d.Gone <= now && now - d.Gone < TimeSpan.FromDays(30)).ToList(); if (open.Count == 0) return null;
         var week = open.Count(d => now - d.Gone < TimeSpan.FromDays(7)); var last = open.Max(d => d.Gone);
-        return week >= 2 ? new(Level.Cuidado, $"Sumiu do Windows {week} vezes em 7 dias", $"A última foi em {last:dd/MM 'às' HH:mm}, com o PC ligado. Se ninguém tirou, pode ser o cabo, a energia, a porta ou o próprio disco. Se foi você, marque isso na aba Histórico e SMART.")
+        return week >= 2 ? new(Level.Cuidado, $"Sumiu do Windows {week} vezes em 7 dias", $"A última foi em {last:dd/MM 'às' HH:mm}, com o PC ligado. Se ninguém tirou, pode ser o cabo, a energia, a porta ou o próprio disco. Se foi você, marque isso na aba aba Histórico.")
             : new(Level.Desconhecido, open.Count == 1 ? "Sumiu do Windows uma vez" : $"Sumiu do Windows {open.Count} vezes em 30 dias", $"A última foi em {last:dd/MM 'às' HH:mm}, com o PC ligado. Não tirei nota por isso: pode ter sido alguém trocando o cabo.");
     }
 }

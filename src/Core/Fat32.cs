@@ -9,6 +9,7 @@ public sealed class Fat32
     private sealed record Item(Fat32 Volume, uint First, bool Gone, long Size) : IContent
     {
         public long Start => Volume.Valid(First) ? Volume.At(First) : -1;
+        public string? Doubt(RawSource s, string name) => Gone && Size > 0 ? Volume.Reused(s, this) ? Recoverer.Taken : Recoverer.Looks(s, Start, name) == true ? null : Recoverer.Guess : null;
         public long CopyTo(RawSource s, Sink w, CancellationToken ct) => Volume.Copy(this, s, w, ct);
     }
     private static readonly Encoding Dos = CodePagesEncodingProvider.Instance.GetEncoding(850)!;
@@ -109,6 +110,18 @@ public sealed class Fat32
     {
         try { return new DateTime(1980 + (d >> 9), d >> 5 & 15, d & 31, t >> 11, t >> 5 & 63, (t & 31) * 2); }
         catch (ArgumentOutOfRangeException) { return null; }
+    }
+
+    /// <summary>Algum pedaço do lugar dele já é de outro arquivo.</summary>
+    private bool Reused(RawSource s, Item f)
+    {
+        var d = new byte[1 << 16];
+        for (long c = f.First, end = f.First + (f.Size + Cluster - 1) / Cluster; c < end;)
+        {
+            if (c >= Clusters + 2L) return true; var n = (int)Math.Min(d.Length / 4, end - c); if (!Tables.Any(t => s.Get(t + c * 4, d.AsSpan(0, n * 4)))) return true;
+            for (var i = 0; i < n; i++) if ((U32(d, i * 4) & 0x0FFFFFFF) != 0) return true; c += n;
+        }
+        return false;
     }
 
     private long Copy(Item f, RawSource s, Sink write, CancellationToken ct)

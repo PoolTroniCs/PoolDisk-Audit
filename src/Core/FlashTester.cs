@@ -186,7 +186,7 @@ public static class FlashTester
     /// <summary>Pendrive, cartão ou um USB que esconde a saúde. Disco de verdade tem os testes dele.</summary>
     public static void Check(DiskInfo disk, SmartData? smart, bool confirmed)
     {
-        if (disk.Bus is not ("USB" or "SD") || !disk.Flash && smart is not null) throw new AppException("Isso é só pra pendrive e cartão de memória.");
+        if (disk.Bus is not ("USB" or "SD") || !disk.Flash) throw new AppException("Isso é só pra pendrive e cartão de memória. Pra HD ou SSD em adaptador USB, use os outros testes.");
         Eraser.Check(disk, confirmed);
         if (disk.Size > 2L << 40) throw new AppException("Isso é só pra pendrive e cartão de até 2 TB.");
     }
@@ -242,8 +242,8 @@ public static class FlashVerdict
         if (r.Surface is { Bad: > 0 } s) Add(Level.Ruim, 80, $"{s.Bad} ponto(s) não leram", "Salve seus arquivos agora, antes de qualquer teste.");
         if (r.FullRead is { Bad: > 0 }) Add(Level.Ruim, 80, "Tem pedaços que não leem", $"{r.FullRead.Bad} no teste completo de leitura.");
         if (r.Erase is { Stopped: false, Passed: false }) Add(Level.Ruim, 80, "Falhou ao zerar", "Pode ter sobrado dado antigo.");
-        if (r.Quick is { } q && Culprit.Failed(q)) Add(Level.Cuidado, 40, "Travou ou falhou no diagnóstico rápido", "Ligue em outra porta, direto no PC, e repita o Diagnóstico rápido. Se repetir, é ele.");
-        if (r.Stability is { } t && !FullAudit.Steady(t)) Add(Level.Cuidado, 40, "Mau contato ou travadas", "Ligue em outra porta, direto no PC, e repita a Estabilidade. Se repetir, é ele.");
+        if (r.Quick is { } q && Culprit.Failed(q)) Add(Level.Cuidado, 40, "Travou ou falhou no diagnóstico rápido", "Ligue em outra porta, direto no PC, e repita o Teste rápido. Se repetir, é ele.");
+        if (r.Stability is { } t && !FullAudit.Steady(t)) Add(Level.Cuidado, 40, "Mau contato ou travadas", "Ligue em outra porta, direto no PC, e repita o Testar cabo e conexão. Se repetir, é ele.");
         if (r.Protected is { } locked) Add(Level.Cuidado, 45, "Está travado: só lê, não grava", locked);
 
         var worst = why.Count == 0 ? Level.Bom : why.Max(x => x.Level);

@@ -93,7 +93,7 @@ public sealed class ReadResult
     [JsonIgnore] public bool Clean => Bad == 0 && Size > 0 && Read == Size && SkippedBytes * 10 <= Size;
 }
 
-/// <summary>Resultado do teste de estabilidade: leituras aleatórias por alguns minutos.</summary>
+/// <summary>Resultado do teste de cabo e conexão: leituras aleatórias por alguns minutos.</summary>
 public sealed class StabilityResult
 {
     public double Seconds { get; set; }

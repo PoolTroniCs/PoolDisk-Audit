@@ -11,11 +11,12 @@ public static partial class Feedback
     public static (string Title, string Body) Build(string version, DiskInfo? disk, Report? report, string? error, string? says)
     {
         var model = report?.Smart?.Model ?? disk?.Model;
+        string[] secrets = [disk?.Serial ?? "", report?.Disk.Serial ?? "", report?.Smart?.Serial ?? ""]; // limpa antes de cortar: metade de um serial passaria
         var text = new StringBuilder();
         text.AppendLine($"**App:** {version}  ").AppendLine($"**Windows:** {Environment.OSVersion.Version}  ");
         if (disk is not null) text.AppendLine($"**Disco:** {model}, {disk.Size / 1e9:0} GB, {report?.Disk.Kind ?? disk.Kind}, {disk.Bus}  ");
         if (report?.Smart?.Firmware is { } fw) text.AppendLine($"**Firmware:** {fw}  ");
-        if (says is null && error is not null) text.AppendLine().AppendLine("### Erro").AppendLine("```").AppendLine(Cut(error, 1800)).AppendLine("```");
+        if (says is null && error is not null) text.AppendLine().AppendLine("### Erro").AppendLine("```").AppendLine(Cut(Clean(error, secrets), 1800)).AppendLine("```");
         if (report is not null)
         {
             var v = report.Verdict;
@@ -29,11 +30,10 @@ public static partial class Feedback
             {
                 text.AppendLine().AppendLine("### SMART (id nome = bruto, valor/pior/limite)").AppendLine("```");
                 var attributes = string.Join('\n', smart.Attributes.Select(a => a.Id > 0 ? $"{a.Id} {a.Name} = {a.Raw}, {a.Value}/{a.Worst}/{a.Threshold}" : $"{a.Name} = {a.Raw}"));
-                text.AppendLine(Cut(attributes, 2500)).AppendLine("```");
+                text.AppendLine(Cut(Clean(attributes, secrets), 2500)).AppendLine("```");
             }
         }
         var title = says is not null ? $"[Veredito] {model}: app disse {report?.Verdict.Level}, é {says}" : $"[Erro] {Short((error ?? "sem detalhes").Split('\n')[0].Trim())}";
-        string[] secrets = [disk?.Serial ?? "", report?.Disk.Serial ?? "", report?.Smart?.Serial ?? ""];
         return (Clean(title, secrets), Clean(text.ToString().Trim(), secrets));
     }
 

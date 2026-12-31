@@ -25,8 +25,8 @@ public sealed class LeftoverResult
         if (Data == 0) return new(Level.Cuidado, "Restos: não dá pra garantir", $"{BadBytes / 1024:N0} KB não leram, e pode ter dado antigo neles. O resto que li só tem zeros.");
         var share = 100.0 * Data / Read; var pct = share < .1 ? "menos de 0,1%" : $"{share:0.#}%";
         if (Files > 0 || Partitions > 0) return new(Level.Ruim, $"Restos: ainda dá pra recuperar arquivos",
-            (Files == 0 ? "" : Full ? $"Achei {Files:N0} arquivos inteiros.{list} " : $"Achei o começo de {Files:N0} arquivos.{list} ") + $"Tem dado em {pct} do que li {where}. Pra apagar de verdade, use Zerar disco, no completo.");
-        return new(Level.Cuidado, "Restos: tem dado, mas não achei arquivo inteiro", $"Tem dado em {pct} do que li {where}. Pode ser pedaço de arquivo. Pra apagar de verdade, use Zerar disco, no completo.");
+            (Files == 0 ? "" : Full ? $"Achei {Files:N0} arquivos inteiros.{list} " : $"Achei o começo de {Files:N0} arquivos.{list} ") + $"Tem dado em {pct} do que li {where}. Pra apagar de verdade, use Apagar disco inteiro, no completo.");
+        return new(Level.Cuidado, "Restos: tem dado, mas não achei arquivo inteiro", $"Tem dado em {pct} do que li {where}. Pode ser pedaço de arquivo. Pra apagar de verdade, use Apagar disco inteiro, no completo.");
     }
 }
 

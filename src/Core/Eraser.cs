@@ -326,6 +326,7 @@ public static class Eraser
         {
             Size = disk.Size;
             _disk = Native.Open($@"\\.\PhysicalDrive{disk.Number}", Native.GenericRead | Native.GenericWrite, flags: Native.NoBuffering);
+            try { DiskDetector.Same(_disk, disk, true); } catch { _disk.Dispose(); throw; }
             _io = new RawIo(CancellationToken.None, 60); // HD SMR pode pausar bastante enquanto se organiza
         }
 

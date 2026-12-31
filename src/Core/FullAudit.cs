@@ -9,6 +9,8 @@ public sealed class SweepResult
     /// <summary>O que leu de verdade, sem contar área vazia que o HD respondeu sem ler o prato.</summary>
     public long Read { get; set; }
     public long Hollow { get; set; }
+    /// <summary>Quanto voltou só com zeros.</summary>
+    public long Zeros { get; set; }
     public int Slices { get; set; }
     /// <summary>Partes em que o disco leu de verdade, e não só respondeu que está vazio.</summary>
     public int RealSlices { get; set; }
@@ -112,7 +114,8 @@ public static class FullAudit
                 }
                 if (error != 0) continue;
                 moved += count; latest = count / 1e3 / Math.Max(ms, .001);
-                if (kind == DiskKind.Hdd && latest > 300) { hollow += count; continue; }
+                var blank = kind == DiskKind.Hdd && !disk.Data[..count].ContainsAnyExcept((byte)0); if (blank) r.Zeros += count;
+                if (IsHollow(kind, latest, blank)) { hollow += count; continue; }
                 good.Add((at, count, ms, busy));
                 if (!hung) rate = .98 * rate + .02 * latest;
                 var now = Now(); if (now - told < .5) continue; told = now;
@@ -174,7 +177,7 @@ public static class FullAudit
         if (r.Audit is not { } a) return;
         var steps = new List<AuditStep>(); var q = r.Quick; var w = a.Sweep; var st = r.Stability; var disc = r.Culprit;
         string N(long n, string one, string many) => n == 1 ? "1 " + one : $"{n:N0} {many}";
-        steps.Add(new("Autoteste do próprio disco", a.SelfTest switch { true => "ok", false => "ruim", _ => "pulado" }, a.SelfTest switch { true => "Passou no teste interno curto.", false => "O teste interno do disco encontrou erro.", _ => a.SelfWhy ?? "Não rodou." }));
+        steps.Add(new("Teste interno do disco", a.SelfTest switch { true => "ok", false => "ruim", _ => "pulado" }, a.SelfTest switch { true => "Passou no teste interno curto.", false => "O teste interno do disco encontrou erro.", _ => a.SelfWhy ?? "Não rodou." }));
         if (q is not null) steps.Add(new(q.Wrote ? "Ler e gravar em ordem sorteada" : "Ler em ordem sorteada", Culprit.Failed(q) ? "ruim" : q.Clean ? "ok" : "atencao",
             $"{q.Visits:N0} paradas em {q.Regions} regiões. " + (q.Clean ? "Nenhum erro e nenhuma travada." : $"{N(q.Stalls, "travada", "travadas")} (a pior de {q.WorstMs / 1000:0.#} s), {N(q.Errors, "erro", "erros")} e {N(q.Mismatches, "dado trocado", "dados trocados")}." + (q.Disconnected ? " O disco sumiu do Windows." : ""))));
         steps.Add(w is null ? new("Varredura do disco", "pulado", "Não precisou: o defeito já estava provado.") : new("Varredura do disco", w.Failed ? "ruim" : w.Stalls > 0 || w.Areas.Any(x => x.Again == true) || w.Slices < Slices ? "atencao" : "ok",
@@ -191,21 +194,29 @@ public static class FullAudit
         if (q is { Wrote: false }) a.Limits.Add($"A gravação não foi testada{(q.ReadOnlyWhy is { } why ? $", porque {why}" : "")}.");
         if (w is { Whole: false, Spread99: { } n } && !Empty(w)) a.Limits.Add($"Não leu tudo. Uma área ruim de {2.0 * w.Size / Slices / 1e9:0.##} GB ou mais teria sido atravessada, e {N(n, "ponto ruim espalhado", "pontos ruins espalhados")} ou mais teriam 99% de chance de aparecer. Um defeito isolado menor que isso pode ter escapado.");
         if (w is not null && Empty(w)) a.Limits.Add("Hoje não deu pra testar a superfície das partes vazias, porque o HD responde sem ler o prato." + (proven is { } day ? $" Pra elas, vale o zeramento ou a leitura do disco inteiro de {day:dd/MM/yyyy}, que terminou sem erro." : " Pra provar essa parte, só um zeramento completo."));
+        if (w is not null && Blurry(w)) a.Limits.Add("Boa parte do disco devolveu só zeros, e por uma conexão lenta não dá pra saber se ele leu o prato ou respondeu pronto. Ligue direto no SATA pra ter certeza.");
         a.Limits.Add("O laudo vale pro momento do teste. Nenhum teste prevê toda falha: mantenha cópia do que é importante.");
 
         var failed = steps.Any(s => s.State == "ruim") || r.Verdict.Level == Level.Ruim;
         var busy = (q?.BusyStalls ?? 0) + (w?.BusyStalls ?? 0) >= 3;
-        var thin = w is null || w.Slices < Slices || w.Coverage < .05 && proven is null;
+        var thin = w is null || w.Slices < Slices || (!Enough(w) || Blurry(w)) && proven is null;
         (a.Outcome, a.Title, a.Text) = failed ? ("reprovado", "Reprovado", disc is { Who: "disco", Sure: "confirmado" } ? "O defeito é do disco, confirmado com a troca de cabo, porta e energia. Não use mais."
                 : steps[0].State == "ruim" || w is { Bad: > 0 } || r.Verdict.Level == Level.Ruim ? "Achei defeito no próprio disco. Salve o que for importante e troque ele."
-                : "Falhou durante o teste. Não confie nele do jeito que está. " + (disc?.Who == "disco" ? "Tudo indica que é o disco." : "Troque cabo, porta e energia e repita o Diagnóstico rápido pra saber se é o disco."))
-            : r.Verdict.Level == Level.Desconhecido ? ("inconclusivo", "Inconclusivo", "Não falhou, mas o adaptador esconde a saúde do disco. Ligue direto no SATA e repita a Auditoria Full.")
-            : busy ? ("inconclusivo", "Inconclusivo", "Outros programas disputaram o disco durante o teste. Feche tudo e repita a Auditoria Full.")
+                : "Falhou durante o teste. Não confie nele do jeito que está. " + (disc?.Who == "disco" ? "Tudo indica que é o disco." : "Troque cabo, porta e energia e repita o Teste rápido pra saber se é o disco."))
+            : r.Verdict.Level == Level.Desconhecido ? ("inconclusivo", "Inconclusivo", "Não falhou, mas o adaptador esconde a saúde do disco. Ligue direto no SATA e repita a Auditoria com laudo.")
+            : busy ? ("inconclusivo", "Inconclusivo", "Outros programas disputaram o disco durante o teste. Feche tudo e repita a Auditoria com laudo.")
             : thin ? ("inconclusivo", "Inconclusivo", "Não falhou, mas consegui ler pouco do disco de verdade. Faça o Teste completo ou zere antes.")
             : r.Verdict.Level == Level.Cuidado || steps.Any(s => s.State == "atencao") ? ("ressalvas", "Aprovado com ressalvas", "Passou nos testes de agora, mas tem sinais que pedem atenção. Não deixe nada importante só nele.")
             : ("aprovado", "Aprovado", w!.Whole ? "Passou em todas as etapas, com o disco inteiro lido."
                 : Empty(w) && proven is { } full ? $"Passou em todas as etapas. A superfície das partes vazias conta com o teste do disco inteiro de {full:dd/MM/yyyy}." : "Passou em todas as etapas.");
     }
+    /// <summary>Nenhum HD lê o prato a mais de 300 MB/s. Numa porta mais lenta a resposta pronta não passa disso, mas aí ela vem só com zeros e no limite da porta.</summary>
+    internal const double HollowAny = 300, HollowBlank = 240;
+    internal static bool IsHollow(DiskKind kind, double mbps, bool blank) => kind == DiskKind.Hdd && (mbps > HollowAny || mbps > HollowBlank && blank);
+    /// <summary>Num USB antigo tudo chega devagar: não dá pra saber se os zeros vieram do prato.</summary>
+    private static bool Blurry(SweepResult w) => w.Mbps is > 0 and < 60 && w.Zeros > w.Read / 4;
+    /// <summary>Em disco grande, 5% não cabe no tempo. Um pedaço de cada uma das 1.000 partes, somando 100 GB, já é amostra boa.</summary>
+    private static bool Enough(SweepResult w) => w.Coverage >= .05 || w.Read >= 100e9 && !Empty(w);
     private static bool Empty(SweepResult w) => w.Hollow > w.Size / 100;
     internal static bool Steady(StabilityResult s) => s is { Failed: 0, Mismatches: 0, CrcAdded: 0, Disconnected: false, Hangs: < 3 };
 }

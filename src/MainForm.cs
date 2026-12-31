@@ -96,6 +96,8 @@ internal sealed class MainForm : Form
                 if (!_toldHide) _tray.Say("Continuo de olho nos discos", _running.IsEmpty ? "Estou perto do relógio. Pra fechar de vez, clique com o botão direito e escolha Sair." : "O trabalho continua rodando. Estou perto do relógio: clique pra abrir.", false);
                 _toldHide = true; return;
             }
+            // Fechar no meio de uma gravação estraga o disco: pergunta, manda parar e espera cada um terminar direito.
+            if (!_exit && e.CloseReason is (CloseReason.UserClosing or CloseReason.TaskManagerClosing) && (_updating || !_running.IsEmpty)) { e.Cancel = true; _ = LeaveAsync(); return; }
             foreach (var c in _running.Values) c.Cancel();
             wait.Unregister(null); _watchTimer.Stop(); _tray.Dispose();
         };
@@ -117,8 +119,30 @@ internal sealed class MainForm : Form
 
     private void Exit()
     {
-        if (!_running.IsEmpty && MessageBox.Show("Tem um disco trabalhando, e sair agora para o trabalho. Sair mesmo assim?", "PoolDisk Audit", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        if (_updating || !_running.IsEmpty) { _ = LeaveAsync(); return; }
         _exit = true; Close();
+    }
+
+    private bool _leaving;
+    private async Task LeaveAsync()
+    {
+        if (_leaving) return;
+        if (_updating) { MessageBox.Show("O app está se atualizando. Ele fecha e abre sozinho.", "PoolDisk Audit", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        _leaving = true;
+        try
+        {
+            if (MessageBox.Show("Tem disco trabalhando. Se sair, eu paro o trabalho e espero o disco terminar o que está gravando.\n\nSair mesmo assim?", "PoolDisk Audit", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            Text = "PoolDisk Audit: parando os trabalhos, espere...";
+            foreach (var c in _running.Values) try { c.Cancel(); } catch (ObjectDisposedException) { }
+            while (true)
+            {
+                for (var i = 0; i < 300 && !_running.IsEmpty; i++) await Task.Delay(100);
+                if (_running.IsEmpty) break;
+                if (MessageBox.Show("O disco ainda não parou. Fechar à força pode deixar uma mudança pela metade.\n\nEsperar mais um pouco?", "PoolDisk Audit", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) break;
+            }
+            _exit = true; Close();
+        }
+        finally { _leaving = false; if (!IsDisposed) Text = "PoolDisk Audit"; }
     }
 
     /// <summary>O Vigia: olha a saúde de cada disco livre e avisa o que piorou.</summary>
@@ -213,9 +237,18 @@ internal sealed class MainForm : Form
             ? _env.CreateWebResourceResponse(new MemoryStream(p.Pdf), 200, "OK", "Content-Type: application/pdf\nCache-Control: no-store") : _env.CreateWebResourceResponse(null, 404, "Not Found", "");
         core.WebMessageReceived += async (_, e) => await HandleAsync(e.WebMessageAsJson);
         core.SetVirtualHostNameToFolderMapping("app.pooldisk", WebFolder, CoreWebView2HostResourceAccessKind.Deny);
+        core.ProcessFailed += (_, e) =>
+        {
+            _lastError = $"A tela parou: {e.ProcessFailedKind}, {e.Reason}";
+            // O trabalho nos discos não depende da tela: ela volta e mostra o que ainda está rodando.
+            if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited) { _reloaded = true; core.Reload(); }
+            else if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+                MessageBox.Show(_running.IsEmpty ? "A tela do app parou de funcionar. Feche e abra ele de novo." : "A tela do app parou de funcionar, mas o disco continua trabalhando. Se fechar o app, eu paro o trabalho com segurança antes.", "PoolDisk Audit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        };
         core.Navigate(Host + "index.html");
     }
 
+    private bool _reloaded;
     private async Task HandleAsync(string message)
     {
         using var doc = JsonDocument.Parse(message);
@@ -224,7 +257,7 @@ internal sealed class MainForm : Form
         // Com uma partição no meio do caminho, o disco parece vazio ali. Nada pode gravar nele até terminar.
         if (command is "prepare" or "revive" or "flash" or "fixFlash" or "capacity" or "erase" or "audit" or "quick" or "rescue" or "clone" or "kit" or "lostBack" or "iso" or "winMove" or "alienIn" or "alienChange")
             foreach (var one in new[] { command == "rescue" ? null : id, doc.RootElement.TryGetProperty("target", out var aim) ? aim.GetString() : null })
-                if (one is not null && DiskDetector.List().Find(d => d.Id == one) is { } half && _moves.Has(RescueState.TargetOf(half)) && await Task.Run(() => _moves.Pending(half, Partitions.Read(half))) is not null)
+                if (one is not null && await Task.Run(() => DiskDetector.List().Find(d => d.Id == one)) is { } half && _moves.Has(RescueState.TargetOf(half)) && await Task.Run(() => _moves.Pending(half, Partitions.Read(half))) is not null)
                 { Send(new { type = "error", id, message = $"O {half.Model} tem uma partição no meio da mudança. Termine na aba Partições antes." }); return; }
         switch (command)
         {
@@ -232,6 +265,7 @@ internal sealed class MainForm : Form
                 using (var user = WindowsIdentity.GetCurrent())
                     Send(new { type = "hello", version = Application.ProductVersion, first = FirstTime(), seen = SeenVersion(), sound = !File.Exists(MuteFile), admin = new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator) });
                 await SendDisksAsync();
+                if (_reloaded) { _reloaded = false; foreach (var (known, r) in _reports) if (!_running.ContainsKey(known)) { var (changed, shown) = Past(r); Send(new { type = "result", id = known, report = r, changes = changed, rows = shown, quiet = true }); SendResume(known, r); } }
                 _ = Task.Run(FinishUpdate);
                 if (_wentBack) Send(new { type = "update", state = "error", message = "A versão nova não abriu direito, então voltei pra que estava funcionando." });
                 SendWatch();
@@ -337,7 +371,7 @@ internal sealed class MainForm : Form
                 });
                 break;
             case "partLoad" when id is not null:
-                try { var table = await Task.Run(() => Partitions.Read(DiskDetector.Require(id))); var here = DiskDetector.Require(id); var half = _running.ContainsKey(id) ? null : await Task.Run(() => _moves.Pending(here, table)); Send(new { type = "parts", id, layout = table, free = FreeLetters(), half }); _ = Task.Run(PartitionRunner.WarmAsync); }
+                try { var calm = await SettledAsync(id); var (here, table) = await Task.Run(() => { var x = DiskDetector.Require(id); return (x, Partitions.Read(x)); }); var half = !calm ? null : await Task.Run(() => _moves.Pending(here, table)); Send(new { type = "parts", id, layout = table, free = FreeLetters(), half }); _ = Task.Run(PartitionRunner.WarmAsync); }
                 catch (AppException e) { Send(new { type = "parts", id, error = e.Message }); }
                 break;
             case "partPlan" when id is not null:
@@ -400,7 +434,7 @@ internal sealed class MainForm : Form
                 await RunAsync(id, async _ =>
                 {
                     Healthy(id); var d = DiskDetector.Require(id); var kit = DeviceKit.Find(kitId); _reports.TryGetValue(id, out var r);
-                    if (r?.Flash is { Fake: true }) throw new AppException("Esse pendrive é falso: ele perde arquivo. Use Consertar e formatar, que aproveita só a parte boa.");
+                    if (r?.Flash is { Fake: true }) throw new AppException("Esse pendrive é falso: ele perde arquivo. Use Formatar pendrive com problema, que aproveita só a parte boa.");
                     if (DeviceKit.WhyNot(kit, d) is { } not) throw new AppException(not); Eraser.Check(d, kitSure);
                     _found.TryRemove(id, out Recovery? _); _rescues.DeleteTo(RescueState.TargetOf(d)); if (r is not null && HistoryStore.KeyOf(r) is { } key) { _erases.Delete(key); _scans.Delete(key); }
                     try
@@ -412,7 +446,7 @@ internal sealed class MainForm : Form
                 });
                 break;
             case "alienFind" when id is not null:
-                try { Idle(id); var (spots, plain) = await Task.Run(() => { var where = DiskDetector.Require(id); return (Explorer.Find(where, AlienFolder), Explorer.Plain(Partitions.Read(where))); }); Send(new { type = "alienSpots", id, spots, plain }); }
+                try { await IdleAsync(id); var (spots, plain) = await Task.Run(() => { var where = DiskDetector.Require(id); return (Explorer.Find(where, AlienFolder), Explorer.Plain(Partitions.Read(where))); }); Send(new { type = "alienSpots", id, spots, plain }); }
                 catch (AppException e) { Send(new { type = "alienSpots", id, error = e.Message }); }
                 catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception) { Send(new { type = "alienSpots", id, error = "Não consegui ler o disco: " + e.Message }); }
                 break;
@@ -420,7 +454,7 @@ internal sealed class MainForm : Form
                 var peekAt = AlienAt(doc);
                 try
                 {
-                    Idle(id); var seen = await Task.Run(() => Explorer.Use(DiskDetector.Require(id), peekAt.Start, peekAt.Length, peekAt.Inside, false, AlienFolder, v => (Items: v.List(peekAt.Path), v.ReadOnly)));
+                    await IdleAsync(id); var seen = await Task.Run(() => Explorer.Use(DiskDetector.Require(id), peekAt.Start, peekAt.Length, peekAt.Inside, false, AlienFolder, v => (Items: v.List(peekAt.Path), v.ReadOnly)));
                     Send(new { type = "alienList", id, start = peekAt.Start, path = peekAt.Path, items = seen.Items, readOnly = DiskDetector.Require(id).IsSystem ? "fica no disco do Windows." : seen.ReadOnly });
                 }
                 catch (AppException e) { Send(new { type = "alienList", id, error = e.Message }); }
@@ -447,7 +481,14 @@ internal sealed class MainForm : Form
                         Send(new { type = "alienChanged", id, text });
                     }
                     catch (AppException e) { Send(new { type = "alienChanged", id, error = e.Message }); }
+                    catch (Exception e) when (e is not OperationCanceledException) { _lastError = e.ToString(); Send(new { type = "alienChanged", id, error = "Deu um erro inesperado, e parei: " + e.Message }); }
                 });
+                break;
+            case "alienTrust" when id is not null:
+                var trustAt = AlienAt(doc);
+                try { await IdleAsync(id); await Task.Run(() => Explorer.Trust(DiskDetector.Require(id), trustAt.Start, trustAt.Inside, AlienFolder)); Send(new { type = "alienChanged", id, text = "Certo, já dá pra gravar aqui." }); }
+                catch (AppException e) { Send(new { type = "alienChanged", id, error = e.Message }); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception) { Send(new { type = "alienChanged", id, error = "Não consegui liberar: " + e.Message }); }
                 break;
             case "alienOut" when id is not null:
                 var outAt = AlienAt(doc); var outNames = doc.RootElement.GetProperty("names").Deserialize<List<string>>() ?? []; string? outTo = null;
@@ -515,14 +556,14 @@ internal sealed class MainForm : Form
                 {
                     Healthy(id); if (_reports.TryGetValue(winTo, out var there) && there.Verdict.Level == Level.Ruim) throw new AppException("O destino está em vermelho. Não vou pôr o seu Windows num disco que pode falhar.");
                     var (from, to) = (DiskDetector.Require(id), DiskDetector.Require(winTo)); using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    if (!_running.TryAdd(winTo, stop)) throw new AppException("O disco de destino está ocupado com outro trabalho. Espere terminar.");
+                    Hold(winTo, id, "Recebendo o Windows", stop);
                     try
                     {
                         Eraser.Check(to, winSure); _found.TryRemove(winTo, out Recovery? _); _rescues.DeleteTo(RescueState.TargetOf(to)); if (there is not null && HistoryStore.KeyOf(there) is { } key) { _erases.Delete(key); _scans.Delete(key); _reads.Delete(key); }
                         await WindowsMover.RunAsync(from, to, winSure, l => Send(new { type = "partLive", id, live = l, pct = l.Pct }), stop.Token);
                         Send(new { type = "kitDone", id, name = $"O Windows também está no {to.Model}", letter = "", steps = new[] { "Desligue o PC e tire o disco antigo. Com os dois ligados, o Windows pode confundir um com o outro.", "Ligue só com o disco novo. Se não iniciar sozinho, escolha ele na lista de início (F12, F11, F8 ou Esc).", "Confira seus programas e arquivos. Guarde o disco antigo sem mexer por uns dias, até ter certeza.", "A partição de recuperação do Windows não vai junto. Se precisar dela, use um pendrive de instalação." } });
                     }
-                    finally { _running.TryRemove(winTo, out _); await SendDisksAsync(); }
+                    finally { Free(winTo); await SendDisksAsync(); }
                 });
                 break;
             case "lostScan" when id is not null:
@@ -599,7 +640,7 @@ internal sealed class MainForm : Form
                     Healthy(id); if (_reports.TryGetValue(cloneTo, out var there) && there.Verdict.Level == Level.Ruim) throw new AppException("O destino está em vermelho. Não vou pôr seus arquivos num disco que pode falhar.");
                     var (from, to) = (DiskDetector.Require(id), DiskDetector.Require(cloneTo));
                     using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct); var other = cloneTo != id;
-                    if (other && !_running.TryAdd(cloneTo, stop)) throw new AppException("O disco de destino está ocupado com outro trabalho. Espere terminar.");
+                    if (other) Hold(cloneTo, id, "Recebendo o clone", stop);
                     try
                     {
                         void Tick(Live l) => Send(new { type = "partLive", id, live = l, pct = l.Pct });
@@ -616,11 +657,16 @@ internal sealed class MainForm : Form
                         else
                         {
                             if (!await Work(() => Cloner.Disk(from, to, sureClone, Tick, stop.Token))) throw new AppException("Você parou o clone. O original está igual. O destino ficou sem partição: dá pra clonar de novo ou criar uma tabela.");
-                            foreach (var p in Partitions.Read(to).Parts.Where(p => p.Kind == "Dados").ToList()) try { await PartitionRunner.SettleAsync(to, p.Start, ""); if (swap) await PartitionRunner.SwapAsync(from, p.Start, to, p.Start); } catch (AppException) { } // formato que o Windows não abre fica sem letra
-                            Send(new { type = "parted", id, good = true, text = $"Clone pronto e conferido. O {to.Model} tem as mesmas partições, {(swap ? "e ficou com as letras do original" : "com letras próprias")}. Se sobrou espaço, dá pra aumentar a última." });
+                            var (closed, kept) = (0, 0);
+                            foreach (var p in Partitions.Read(to).Parts.Where(p => p.Kind == "Dados").ToList())
+                            {
+                                try { await PartitionRunner.SettleAsync(to, p.Start, ""); } catch (AppException) { closed++; continue; } // formato que o Windows não abre fica sem letra
+                                if (swap) try { await PartitionRunner.SwapAsync(from, p.Start, to, p.Start); } catch (AppException) { kept++; }
+                            }
+                            Send(new { type = "parted", id, good = true, text = $"Clone pronto e conferido. O {to.Model} tem as mesmas partições, {(!swap ? "com letras próprias" : kept == 0 ? "e ficou com as letras do original" : $"mas não consegui passar a letra de {kept}: troque na aba Partições")}.{(closed > 0 ? $" {closed} sem letra: o Windows não abriu." : "")} Se sobrou espaço, dá pra aumentar a última." });
                         }
                     }
-                    finally { if (other) _running.TryRemove(cloneTo, out _); await SendDisksAsync(); }
+                    finally { if (other) Free(cloneTo); await SendDisksAsync(); }
                 });
                 break;
             case "prepare" when id is not null:
@@ -674,7 +720,7 @@ internal sealed class MainForm : Form
                     before ??= new Report { Disk = disk, Verdict = new(Level.Desconhecido, null, "", "", null, null, []) };
                     var (flash, heat) = await WatchedAsync(id, disk, before, "writeProgress", (tick, _) => FlashTester.RunOnDisk(disk, wholeFlash, tick,
                         (index, state) => Send(new { type = "surface", id, index, total = FlashTester.Cells, state, keep = true }), ct), false);
-                    if (flash.Stopped) throw new AppException("Você parou. O que tinha nele já foi apagado, e ele ficou sem formato: clique em Consertar e formatar pra voltar a usar.");
+                    if (flash.Stopped) throw new AppException("Você parou. O que tinha nele já foi apagado, e ele ficou sem formato: clique em Formatar pendrive com problema pra voltar a usar.");
                     var notes = new List<string>(); Report report;
                     if (flash.Passed)
                     {
@@ -685,9 +731,9 @@ internal sealed class MainForm : Form
                             notes.Add(letter.Length > 0 ? $"Testado e formatado em {flashSystem}, letra {letter}:." : $"Testado e formatado em {flashSystem}. O Windows ainda não deu uma letra: tire e ligue de novo.");
                         }
                         catch (AppException e) { notes.Add("Passou no teste, mas não consegui formatar: " + e.Message); }
-                        report = await Analyzer.RunAsync(id, Send, ct);
+                        report = await AfterAsync(id, disk, before, ct);
                     }
-                    else report = new Report { Disk = DiskDetector.List().FirstOrDefault(d => d.Id == id) ?? disk, Smart = before.Smart, Verdict = before.Verdict, Notes = ["Ele ficou sem formato. " + (flash.Fake ? "Se quiser usar só a parte que funciona, clique em Consertar e formatar." : "Não formatei, porque ele não é confiável.")] };
+                    else report = new Report { Disk = DiskDetector.List().FirstOrDefault(d => d.Id == id) ?? disk, Smart = before.Smart, Verdict = before.Verdict, Notes = ["Ele ficou sem formato. " + (flash.Fake ? "Se quiser usar só a parte que funciona, clique em Formatar pendrive com problema." : "Não formatei, porque ele não é confiável.")] };
                     report.Flash = flash; report.WriteMbps = flash.WriteMbps > 0 ? flash.WriteMbps : null; report.Notes.InsertRange(0, notes);
                     Judge(report, heat); _reports[id] = report; _keys[id] = HistoryStore.KeyOf(report) ?? "";
                     SaveAndSend(id, report);
@@ -745,14 +791,14 @@ internal sealed class MainForm : Form
             case "open" when id is not null:
                 // Só abre letra que é mesmo desse disco
                 var wantedLetter = (doc.RootElement.GetProperty("letter").GetString() ?? "").TrimEnd(':');
-                if (DiskDetector.Require(id).Letters.Any(l => l[..1].Equals(wantedLetter, StringComparison.OrdinalIgnoreCase))) ShellOpen.Try($"{wantedLetter}:\\");
+                if ((await Task.Run(() => DiskDetector.Require(id))).Letters.Any(l => l[..1].Equals(wantedLetter, StringComparison.OrdinalIgnoreCase))) ShellOpen.Try($"{wantedLetter}:\\");
                 else Send(new { type = "error", id, message = $"Não achei mais a letra {wantedLetter}: nesse disco." });
                 break;
             case "explore" when id is not null:
-                if (DiskDetector.Require(id).Letters is [var root, ..]) ShellOpen.Try($"{root}:\\");
+                if ((await Task.Run(() => DiskDetector.Require(id))).Letters is [var root, ..]) ShellOpen.Try($"{root}:\\");
                 break;
             case "dropMine" when id is not null:
-                var dropped = DiskDetector.Require(id); _drops.Mine(dropped.Serial.Trim(), doc.RootElement.GetProperty("gone").GetDateTime());
+                var dropped = await Task.Run(() => DiskDetector.Require(id)); _drops.Mine(dropped.Serial.Trim(), doc.RootElement.GetProperty("gone").GetDateTime());
                 if (_reports.TryGetValue(id, out var forgiven) && !_running.ContainsKey(id)) { Judge(forgiven, null); SaveAndSend(id, forgiven); }
                 SendDrops([dropped]);
                 break;
@@ -803,9 +849,9 @@ internal sealed class MainForm : Form
                         throw new AppException(mode == EraseMode.Rapido ? "Você parou o modo rápido. A tabela de partições já foi apagada, e isso não volta."
                             : "Você parou no estágio 1. A tabela de partições já foi apagada, e isso não volta. O disco inteiro ainda não foi zerado: comece o completo de novo.");
                     if (erase.Stopped)
-                        throw new AppException($"Você parou. Já tinham sido zerados {100.0 * erase.Erased / erase.Size:0.#}% do disco e a tabela de partições. " + (canResume ? "Dá pra continuar daqui depois, em Zerar disco." : "O que foi apagado não volta."));
+                        throw new AppException($"Você parou. Já tinham sido zerados {100.0 * erase.Erased / erase.Size:0.#}% do disco e a tabela de partições. " + (canResume ? "Dá pra continuar daqui depois, em Apagar disco inteiro." : "O que foi apagado não volta."));
                     if (key is not null) _erases.Delete(key);
-                    var report = await Analyzer.RunAsync(id, Send, ct);
+                    var report = await AfterAsync(id, disk, before, ct);
                     report.Erase = erase;
                     Judge(report, heat);
                     if (erase.Quick) report.Notes.Insert(0, erase.ZeroPercent switch
@@ -814,7 +860,7 @@ internal sealed class MainForm : Form
                         >= 100 => "Modo rápido: as partições sumiram e todos os pontos sorteados voltaram zerados. É amostra: só o completo confere o disco inteiro.",
                         var p => $"Modo rápido: as partições sumiram, mas {100 - p:0.#}% dos pontos sorteados ainda têm dado antigo, que pode ser recuperado. Pra apagar de verdade, use o completo."
                     });
-                    else if (erase.Passed) report.Notes.Insert(0, $"Disco zerado em {erase.When:dd/MM/yyyy HH:mm}, com conferência {(erase.FullCheck ? "completa" : "por amostragem")} sem erro. Pra usar no PC, clique em Preparar disco.");
+                    else if (erase.Passed) report.Notes.Insert(0, $"Disco zerado em {erase.When:dd/MM/yyyy HH:mm}, com conferência {(erase.FullCheck ? "completa" : "por amostragem")} sem erro. Pra usar no PC, clique em Deixar pronto pro Windows.");
                     _reports[id] = report;
                     SaveAndSend(id, report);
                 });
@@ -847,7 +893,7 @@ internal sealed class MainForm : Form
                     catch (AppException e) { audit.SelfWhy = e.Message; }
                     Send(new { type = "cells", id });
                     var place = HistoryStore.KeyOf(report); var paused = place is null ? null : _erases.Load(place);
-                    if (paused is not null) _erases.Delete(place!); // mesma proteção do Diagnóstico rápido: se faltar luz no meio, não continua um zeramento antigo
+                    if (paused is not null) _erases.Delete(place!); // mesma proteção do Teste rápido: se faltar luz no meio, não continua um zeramento antigo
                     var ((quick, sweep, stable), heat) = await WatchedAsync(id, disk, report, "writeProgress", (tick, rest) => FullAudit.RunOnDisk(disk, tick,
                         (index, state) => Send(new { type = "surface", id, index, total = FullAudit.MapCells, state, keep = true }), () => Send(new { type = "cells", id }), ct, rest), true);
                     if (paused is not null && !quick.Dirty) _erases.Save(place!, paused);
@@ -889,14 +935,14 @@ internal sealed class MainForm : Form
                     if (test.Dirty) report.Notes.Insert(0, "O disco caiu enquanto eu testava a gravação. Pode ter ficado um pedaço com dado de teste: zere antes de usar.");
                     Judge(report, heat);
                     SaveAndSend(id, report);
-                    if (test.Disconnected) Send(new { type = "error", message = $"{report.Smart?.Model ?? disk.Model} sumiu do Windows no diagnóstico rápido. Desligue o PC, troque os cabos e a porta, e repita o Diagnóstico rápido." });
+                    if (test.Disconnected) Send(new { type = "error", message = $"{report.Smart?.Model ?? disk.Model} sumiu do Windows no diagnóstico rápido. Desligue o PC, troque os cabos e a porta, e repita o Teste rápido." });
                 });
                 break;
             case "stability" when id is not null:
                 var minutes = Math.Clamp(doc.RootElement.GetProperty("minutes").GetInt32(), 1, 60);
                 await RunAsync(id, async ct =>
                 {
-                    if (!_reports.TryGetValue(id, out var report)) throw new AppException("Analise o disco antes do teste de estabilidade.");
+                    if (!_reports.TryGetValue(id, out var report)) throw new AppException("Analise o disco antes do teste de cabo e conexão.");
                     var disk = DiskDetector.Require(id) with { Kind = report.Disk.Kind };
                     var before = report.Smart?.CrcErrors is null ? null : await SmartReader.ReadAsync(disk, ct);
                     var (test, heat) = await WatchedAsync(id, disk, report, "writeProgress", (tick, rest) => StabilityTester.RunOnDisk(disk, minutes * 60, tick,
@@ -909,7 +955,7 @@ internal sealed class MainForm : Form
                     Judge(report, heat);
                     SaveAndSend(id, report);
                     // O disco sai da lista quando desconecta, então o aviso vai no topo da tela pra não se perder.
-                    if (test.Disconnected) Send(new { type = "error", message = $"{report.Smart?.Model ?? disk.Model} desconectou aos {test.Ran / 60:0.#} min do teste de estabilidade. Troque o cabo, a porta ou o adaptador e repita a Estabilidade." });
+                    if (test.Disconnected) Send(new { type = "error", message = $"{report.Smart?.Model ?? disk.Model} desconectou aos {test.Ran / 60:0.#} min do teste de cabo e conexão. Troque o cabo, a porta ou o adaptador e repita o Testar cabo e conexão." });
                 });
                 break;
             case "selfTest" when id is not null:
@@ -942,7 +988,7 @@ internal sealed class MainForm : Form
                     if (again && state is null) throw new AppException("Não achei onde esse resgate parou. Comece de novo.");
                     Rescuer.Check(source, target, sure, state);
                     using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    if (!_running.TryAdd(targetId, stop)) throw new AppException("O disco de destino está ocupado com outro trabalho. Espere terminar.");
+                    Hold(targetId, id, "Recebendo a cópia", stop);
                     _found.TryRemove(targetId, out _);
                     try
                     {
@@ -957,7 +1003,7 @@ internal sealed class MainForm : Form
                         };
                         var (rescue, heat) = await WatchedAsync(id, source, report, "writeProgress", (tick, rest) => Rescuer.RunOnDisks(source, target, sure, state, tick,
                             (index, cell) => Send(new { type = "surface", id, index, total = Rescuer.Cells, state = cell, keep = true }), stop.Token, save, rest), true);
-                        if (rescue.Stopped) throw new AppException($"Você parou o resgate com {100.0 * rescue.Copied / rescue.Size:0.##}% salvo. " + (canResume ? "Dá pra continuar daqui depois, em Resgatar. Até lá, não use o disco de destino."
+                        if (rescue.Stopped) throw new AppException($"Você parou o resgate com {100.0 * rescue.Copied / rescue.Size:0.##}% salvo. " + (canResume ? "Dá pra continuar daqui depois, em Copiar pra outro disco. Até lá, não use o disco de destino."
                             : "Sem o serial do disco ruim, não dá pra continuar depois."));
                         if (key is not null) _rescues.Delete(key);
                         report.Rescue = rescue;
@@ -968,9 +1014,9 @@ internal sealed class MainForm : Form
                         SaveAndSend(id, report);
                     }
                     catch (RescueLostException e) { Send(new { type = "error", message = e.Message }); throw new AppException(e.Message); }
-                    finally { _running.TryRemove(targetId, out _); }
+                    finally { Free(targetId); }
                 });
-                Send(new { type = "rescueEnd", id, target = targetId });
+                if (!_running.ContainsKey(targetId)) Send(new { type = "free", id = targetId }); // recusou antes de começar
                 if (_reports.TryGetValue(id, out var rescued)) SendResume(id, rescued);
                 await SendDisksAsync();
                 break;
@@ -1156,7 +1202,7 @@ internal sealed class MainForm : Form
         ? _copies.Find(id[CopyStore.Prefix.Length..]) is { } c ? new() { Disk = AsDisk(c), Verdict = new(Level.Desconhecido, null, "Cópia de resgate", "", null, null, []) } : null
         : _reports.GetValueOrDefault(id);
 
-    /// <summary>Resgate pra arquivo. Não analisa nem pede o SMART antes: num disco morrendo, cada comando conta.</summary>
+    /// <summary>Salvar disco morrendo. Não analisa nem pede o SMART antes: num disco morrendo, cada comando conta.</summary>
     private async Task ImageAsync(string id)
     {
         string? copyId = null;
@@ -1322,7 +1368,7 @@ internal sealed class MainForm : Form
     }
 
     /// <summary>Refaz o veredito com tudo que já foi testado. Se teve mais de um trabalho, vale o mais quente.</summary>
-    /// <summary>O laudo da Auditoria Full. Sai sozinho no final dela, e dá pra gerar de novo pelo botão.</summary>
+    /// <summary>O laudo da Auditoria com laudo. Sai sozinho no final dela, e dá pra gerar de novo pelo botão.</summary>
     private async Task LaudoAsync(Report report)
     {
         try
@@ -1514,11 +1560,34 @@ internal sealed class MainForm : Form
         catch (Exception e) { _lastError = e.ToString(); Send(new { type = "pdf", error = "Não consegui gerar o PDF: " + e.Message }); }
     }
 
+    /// <summary>A análise do fim de um trabalho longo. Se ela falhar ou a pessoa parar, o que o trabalho provou não se perde.</summary>
+    private async Task<Report> AfterAsync(string id, DiskInfo disk, Report before, CancellationToken ct)
+    {
+        try { return await Analyzer.RunAsync(id, Send, ct); }
+        catch (Exception e) when (e is OperationCanceledException or AppException or IOException or Win32Exception)
+        {
+            return new Report { Disk = await Task.Run(() => DiskDetector.List().Find(d => d.Id == id)) ?? disk, Smart = before.Smart, Verdict = before.Verdict,
+                Notes = ["O trabalho terminou, mas a análise do final não rodou" + (e is OperationCanceledException ? ", porque você parou" : ": " + e.Message.TrimEnd('.')) + ". A saúde mostrada é a de antes: analise de novo."] };
+        }
+    }
+
+    /// <summary>Marca o disco que recebe o trabalho de outro, pra tela não oferecer nada nele.</summary>
+    private void Hold(string target, string by, string stage, CancellationTokenSource stop)
+    {
+        if (!_running.TryAdd(target, stop)) throw new AppException("O disco de destino está ocupado com outro trabalho. Espere terminar.");
+        Send(new { type = "hold", id = target, by, stage });
+    }
+    private void Free(string id) { _running.TryRemove(id, out _); Send(new { type = "free", id }); }
+
     /// <summary>Uma tarefa por disco; discos diferentes rodam juntos.</summary>
     private async Task RunAsync(string id, Func<CancellationToken, Task> work)
     {
         using var source = new CancellationTokenSource();
-        if (!_running.TryAdd(id, source)) return;
+        // O trabalho anterior pode estar só terminando de fechar o disco. Se não for isso, avisa em vez de sumir com o clique.
+        var mine = _running.TryAdd(id, source);
+        for (var i = 0; !mine && i < 40; i++) { await Task.Delay(100); mine = _running.TryAdd(id, source); }
+        if (!mine) { Send(new { type = "hold", id, stage = "Terminando outro trabalho", message = "Esse disco ainda está em outro trabalho. Espere terminar e tente de novo." }); return; }
+        if (_leaving) { Free(id); Send(new { type = "error", id, message = "O app está fechando." }); return; }
         try { _peek?.Cancel(); } catch (ObjectDisposedException) { } // solta o disco pro trabalho novo
         if (_updating)
         {
@@ -1535,18 +1604,20 @@ internal sealed class MainForm : Form
         {
             if (_heard.TryRemove(id, out var yes) && _reports.TryGetValue(id, out var told))
                 try { told.Heard = yes; Judge(told, null); SaveAndSend(id, told); if (yes) SendResume(id, told); } catch (Exception e) { _lastError = e.ToString(); }
-            _running.TryRemove(id, out _); if (_running.IsEmpty) _ = SetThreadExecutionState(0x80000000);
+            Free(id); if (_running.IsEmpty) _ = SetThreadExecutionState(0x80000000);
         }
     }
     private readonly ConcurrentDictionary<string, bool> _heard = new();
 
     private static readonly string AlienFolder = Path.Combine(DataFolder, "Exploracao");
     private IsoInfo? _iso;
-    private void Idle(string id) { if (_running.ContainsKey(id)) throw new AppException("Esse disco está trabalhando. Espere terminar."); }
+    /// <summary>Espera o trabalho que está só fechando o disco.</summary>
+    private async Task<bool> SettledAsync(string id) { for (var i = 0; i < 40 && _running.ContainsKey(id); i++) await Task.Delay(100); return !_running.ContainsKey(id); }
+    private async Task IdleAsync(string id) { if (!await SettledAsync(id)) throw new AppException("Esse disco está trabalhando. Espere terminar."); }
     private static (long Start, long Length, bool Inside, string Path) AlienAt(JsonDocument doc) => (doc.RootElement.GetProperty("start").GetInt64(), doc.RootElement.GetProperty("length").GetInt64(), doc.RootElement.GetProperty("inside").GetBoolean(), doc.RootElement.GetProperty("path").GetString() ?? "/");
     private static List<PartStep> Steps(JsonDocument doc) => doc.RootElement.GetProperty("steps").Deserialize<List<PartStep>>(AppJson.Options) ?? [];
     private static string FreeLetters() { var used = DriveInfo.GetDrives().Select(d => d.Name[0]).ToHashSet(); return string.Concat("DEFGHIJKLMNOPQRSTUVWXYZ".Where(c => !used.Contains(c))); }
-    private void Healthy(string id) { if (_reports.TryGetValue(id, out var r) && r.Verdict.Level == Level.Ruim) throw new AppException("Esse disco está em vermelho. Mexer nas partições pode terminar de matar ele. Salve os arquivos com o Resgate pra arquivo."); }
+    private void Healthy(string id) { if (_reports.TryGetValue(id, out var r) && r.Verdict.Level == Level.Ruim) throw new AppException("Esse disco está em vermelho. Mexer nas partições pode terminar de matar ele. Use Salvar disco morrendo."); }
 
     private void Unexpected(Exception e, string? id)
     {
@@ -1599,7 +1670,7 @@ internal sealed class MainForm : Form
         });
         foreach (var gone in _found.Keys.Except(disks.Select(d => d.Id)).ToList()) if (!_running.ContainsKey(gone)) _found.TryRemove(gone, out _);
         foreach (var gone in _keys.Keys.Except(disks.Select(d => d.Id)).ToList()) _keys.TryRemove(gone, out _); // no mesmo adaptador pode entrar outro disco
-        Send(new { type = "disks", disks, xbox = await Task.Run(() => disks.Where(d => d.Number >= 0 && Explorer.FromXbox(d)).Select(d => d.Id).ToList()), moving = disks.Where(d => d.Number >= 0 && _moves.Has(RescueState.TargetOf(d))).Select(d => d.Id) });
+        Send(new { type = "disks", disks, working = _running.Keys, xbox = await Task.Run(() => disks.Where(d => d.Number >= 0 && Explorer.FromXbox(d)).Select(d => d.Id).ToList()), moving = disks.Where(d => d.Number >= 0 && _moves.Has(RescueState.TargetOf(d))).Select(d => d.Id) });
         SendNicks(); RefreshDrops(disks.Where(d => d.Number >= 0).ToList());
         _ = Task.Run(() => IdentifyAsync(disks.Where(d => d.Number >= 0 && !_imaging.ContainsKey(d.Id)).ToList()));
     }

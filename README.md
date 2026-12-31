@@ -19,22 +19,22 @@ By **PoolTroniCs**
 - Testa a superfície por amostragem e a velocidade de leitura.
 - Tem um teste completo de leitura, opcional, que lê o disco inteiro sem apagar nada e mostra no mapa onde estão os defeitos.
 - Teste de estabilidade: lê pontos aleatórios por alguns minutos pra achar cabo, porta ou adaptador com mau contato.
-- Autoteste: manda o próprio disco se testar por dentro, no modo rápido ou completo, e acompanha até o resultado.
+- Teste interno do disco: manda o próprio disco se testar por dentro, no modo rápido ou completo, e acompanha até o resultado.
 - Resgate de disco ruim: copia tudo que der pra outro disco. Primeiro o que lê bem, pulando os defeitos, e depois volta insistindo neles. O disco ruim só é lido, o destino é apagado com confirmação, e dá pra parar e continuar depois.
-- **Resgate pra arquivo:** pra disco morrendo. Copia tudo pra um arquivo em outro disco, com a lista de arquivos e as pastas pessoais primeiro. Lê cada pedaço uma vez só, espera se o disco travar e continua depois de desligar. Os arquivos saem da cópia, sem o disco original.
+- **Salvar disco morrendo:** pra disco morrendo. Copia tudo pra um arquivo em outro disco, com a lista de arquivos e as pastas pessoais primeiro. Lê cada pedaço uma vez só, espera se o disco travar e continua depois de desligar. Os arquivos saem da cópia, sem o disco original.
 - **Guia de primeira vez:** ensina o básico em poucas telas e, em "Ajuda", mostra onde clicar pra cada objetivo. Nunca clica pela pessoa.
 - **Velocidade esperada ao vivo:** compara cada parte do disco com o que ele mesmo já fez, com outro igual ou com a ficha do fabricante, e avisa na hora se cair. Sabe que HD fica mais lento perto do final.
 - **Nota de velocidade:** de 0 a 100, comparando com discos do mesmo tipo e com o próprio disco no passado. Se o PC estava ocupado ou o limite pode ser o USB, não desconta.
 - **Disco lento ou PC congestionado:** nos testes longos, volta em cada engasgo. Se repetir no mesmo lugar é o disco; se não, foi passageiro.
 - **Leitura contra gravação:** em HD as duas são quase iguais. Se só uma cai, o app diz qual e em que parte do disco.
-- **Diagnóstico rápido:** em 5 ou 10 minutos, lê e grava em 100 regiões do disco e devolve tudo como estava. Diz se o problema fica no mesmo lugar ou vai e volta.
-- **PoolDisk Auditoria Full:** em até 1 hora, junta autoteste, leitura e gravação em ordem sorteada, varredura das 1.000 partes do disco, pontos aleatórios e SMART de antes e depois. Gera um laudo em PDF que diz também o que não foi provado.
+- **Teste rápido:** em 5 ou 10 minutos, lê e grava em 100 regiões do disco e devolve tudo como estava. Diz se o problema fica no mesmo lugar ou vai e volta.
+- **PoolDisk Auditoria:** em até 1 hora, junta autoteste, leitura e gravação em ordem sorteada, varredura das 1.000 partes do disco, pontos aleatórios e SMART de antes e depois. Gera um laudo em PDF que diz também o que não foi provado.
 - **Disco ou cabo?** Junta os testes do disco e dos outros ligados no mesmo lugar. Só confirma o culpado depois da troca de cabo, porta e energia.
 - **Disco sem responder:** avisa na hora quando o app está esperando o disco.
 - **Continuar o Teste completo:** guarda o ponto quando para, quando o disco cai ou quando falta luz.
 - **Mapa de trechos lentos:** compara cada parte do disco com as vizinhas, volta nela pra confirmar e deixa a sobrevida isolar.
 - **Possível batida de agulha:** em HD, junta os sinais mecânicos do SMART e as travadas longas, avisa na hora e pede pra pessoa escutar o disco.
-- **Dar sobrevida:** regrava os pontos ruins, isola os trechos com engasgos e cria as partições longe deles, pra usar um disco com defeito só com coisa sem importância. Não conserta peça gasta.
+- **Usar disco com defeito:** regrava os pontos ruins, isola os trechos com engasgos e cria as partições longe deles, pra usar um disco com defeito só com coisa sem importância. Não conserta peça gasta.
 - Recupera arquivos de disco em RAW, só lendo ele: diz o que aconteceu, abre NTFS, exFAT e FAT32 com nome e pasta, mostra a prévia das fotos e, se a lista sumiu, busca fotos, vídeos, músicas e documentos pelo conteúdo. Salva sempre em outro disco.
 - Na recuperação, mostra também o começo de PDF, texto e Office antes de salvar, continua a busca de onde parou e gera um relatório em PDF do que voltou e do que se perdeu.
 - Verifica restos: procura no disco o que um programa de recuperação ainda acharia, por amostra ou lendo tudo. Só lê.

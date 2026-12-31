@@ -38,7 +38,7 @@ public static partial class Knock
         }
         var hangs = (now.Erase?.Pace?.Hangs ?? 0) + (now.FullRead?.Pace?.Hangs ?? 0) + (now.Stability?.Hangs ?? 0);
         if (hangs >= 3) Add(hangs >= 10 ? 2 : 1, $"travou {hangs} vezes por mais de 2 segundos, sem outro programa disputando");
-        if (now.Stability?.Disconnected == true) Add(1, "desconectou no teste de estabilidade");
+        if (now.Stability?.Disconnected == true) Add(1, "desconectou no teste de cabo e conexão");
         if (new[] { now.Erase?.Pace, now.FullRead?.Pace }.Any(p => p is { Resets: > 0, Mates.Count: 0 })) Add(1, "o Windows precisou destravar ele, sozinho na controladora");
 
         var heard = now.Heard ?? past.LastOrDefault(r => r.Heard is not null && now.When - r.When < TimeSpan.FromDays(HeardDays))?.Heard;
@@ -49,13 +49,15 @@ public static partial class Knock
 
     private static long? Raw(SmartData s, int id, string name) =>
         s.Attributes.Find(a => a.Id == id && a.Name.Contains(name, StringComparison.OrdinalIgnoreCase)) is { } a && long.TryParse(Digits().Match(a.Raw).Value, out var v) ? v : null;
+    private const long TooMany = 1_000_000; // ninguém tem tanto erro assim: é a contagem de movimentos, de Seagate vendido com outra marca
 
     /// <summary>
     /// Erros de posicionamento. A Seagate junta dois números num só: os erros ficam na parte alta, e o resto é quantas vezes a
     /// cabeça andou. Nas outras marcas o número já é o de erros.
     /// </summary>
     internal static long? Seeks(SmartData s) => Raw(s, 7, "Seek") is not { } raw ? null
-        : s.Model is { } m && (Seagate().IsMatch(m) || m.Contains("Seagate", StringComparison.OrdinalIgnoreCase)) ? raw >> 32 : raw;
+        : s.Attributes.Find(a => a.Id == 7)!.Raw.Contains('/') ? raw // "erros/movimentos", já separado
+        : s.Model is { } m && (Seagate().IsMatch(m) || m.Contains("Seagate", StringComparison.OrdinalIgnoreCase)) || raw > TooMany ? raw >> 32 : raw;
 
     [GeneratedRegex(@"^\d+")] private static partial Regex Digits();
     [GeneratedRegex(@"^ST\d")] private static partial Regex Seagate();

@@ -20,6 +20,11 @@ internal static class Program
             MessageBox.Show("O PoolDisk Audit já está aberto.", "PoolDisk Audit", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
+        // Faltou luz no meio de uma atualização: devolve a versão antiga inteira e abre de novo com ela.
+        if (args is not ["--atualizado", ..] && Updater.Repair(AppContext.BaseDirectory))
+        {
+            ReleaseSingle(); System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, Updater.Exe), "--voltou")); return;
+        }
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();
         Application.Run(new MainForm(args is ["--atualizado", var signal, var pid] ? (signal, int.Parse(pid)) : null, args is ["--voltou"], args is ["--vigia"]));

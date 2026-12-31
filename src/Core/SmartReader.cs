@@ -14,16 +14,18 @@ public static partial class SmartReader
         // Primeiro deixa o smartctl reconhecer. Se for USB e falhar, tenta os protocolos mais comuns de adaptador.
         string?[] types = disk.Bus == "USB"
             ? [null, "sat", "sat,12", "sntasmedia", "sntrealtek", "sntjmicron"] : [null];
+        SmartData? bare = null; // só disse que vai falhar, sem os números: serve se nenhum outro jeito trouxer mais
         foreach (var type in types)
         {
             if (await RunAsync(disk.Number, type, ["-i", "-H", "-A"], ct) is not { } json) continue;
             if (Parse(json) is not { } data) continue;
+            if (data.Attributes.Count == 0) { data.Adapter = type; bare ??= data; continue; }
             // Os registros extras vêm separados: alguns adaptadores travam neles.
-            if (await RunAsync(disk.Number, type, ["-l", "selftest", "-l", "devstat"], ct) is { } logs) AddLogs(data, logs);
+            if (await RunAsync(disk.Number, type, data.Kind == DiskKind.Nvme ? ["-l", "selftest", "-c"] : ["-l", "selftest", "-l", "devstat"], ct) is { } logs) AddLogs(data, logs);
             data.Adapter = type;
             return data;
         }
-        return null;
+        return bare;
     }
 
     /// <summary>Descobre de quem é o disco sem analisar. Só aceita o serial do próprio disco: o do adaptador USB serviria pra vários.</summary>
@@ -94,7 +96,8 @@ public static partial class SmartReader
             var r = doc.RootElement;
             var nvme = Get(r, "nvme_smart_health_information_log");
             var table = Get(r, "ata_smart_attributes", "table");
-            if (nvme is null && (table is null || table.Value.GetArrayLength() == 0)) return null;
+            var empty = nvme is null && (table is null || table.Value.GetArrayLength() == 0);
+            if (empty && Get(r, "smart_status", "passed") is not { ValueKind: JsonValueKind.False }) return null; // sem números, só interessa se ele se reprovou
 
             var s = new SmartData
             {
@@ -107,7 +110,7 @@ public static partial class SmartReader
                 WearPercent = (int?)Num(r, "endurance_used", "current_percent"),
                 Kind = nvme is not null ? DiskKind.Nvme : Num(r, "rotation_rate") switch { null => DiskKind.Desconhecido, 0 => DiskKind.Ssd, _ => DiskKind.Hdd }
             };
-            if (nvme is { } n) ReadNvme(s, r, n); else ReadAta(s, table!.Value);
+            if (nvme is { } n) ReadNvme(s, r, n); else if (!empty) ReadAta(s, table!.Value);
             return s;
         }
     }
@@ -176,6 +179,7 @@ public static partial class SmartReader
                 s.SelfTestFailed = Get(t[0], "status", "passed") is { ValueKind: JsonValueKind.False };
             if (Get(r, "nvme_self_test_log", "table") is { ValueKind: JsonValueKind.Array } n && n.GetArrayLength() > 0)
                 s.SelfTestFailed = Num(n[0], "self_test_result", "value") is 5 or 6 or 7;
+            s.TemperatureLimit ??= (int?)Num(r, "nvme_composite_temperature_threshold", "warning");
             if (s.Kind != DiskKind.Hdd) s.WearPercent ??= (int?)Num(r, "endurance_used", "current_percent");
         }
         catch (JsonException) { }

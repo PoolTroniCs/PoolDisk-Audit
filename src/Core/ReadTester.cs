@@ -9,7 +9,7 @@ public static class ReadTester
     /// <param name="read">Lê (posição, tamanho) e devolve o erro do Windows, ou 0, e quanto demorou em ms.</param>
     /// <param name="cell">Avisa cada pedaço do mapa que terminou: ok, slow, bad ou skip (vazio, sem leitura de verdade).</param>
     public static ReadResult Run(long size, DiskKind kind, Func<long, int, (int Error, double Ms)> read, Action<Live> report, Action<int, string> cell,
-        CancellationToken ct, HeatPause? rest = null, Pace? pace = null, HalfRead? state = null, Action<HalfRead>? save = null)
+        CancellationToken ct, HeatPause? rest = null, Pace? pace = null, HalfRead? state = null, Action<HalfRead>? save = null, Func<int, bool>? blank = null)
     {
         var result = new ReadResult { Size = size };
         if (state?.Fits(size) != true) state = new() { Size = size, Trace = new(), Speeds = new() { Size = size }, Map = new string('-', Cells) };
@@ -22,13 +22,13 @@ public static class ReadTester
         var saved = System.Diagnostics.Stopwatch.GetTimestamp();
         void Save() { if (save is not null && state.Done > 0) { state.When = DateTime.Now; save(state); } saved = System.Diagnostics.Stopwatch.GetTimestamp(); }
         pace?.Use(state.Speeds); var usual = new Queue<double>(state.Usual);
-        var (current, cellMs, cellBytes, cellBad, cellSlow) = ((int)((double)first / size * Cells), 0d, 0L, false, false);
+        var (current, cellMs, cellBytes, cellBad, cellSlow) = ((int)((double)first / size * Cells), 0d, 0L, false, false); var cellBlank = blank is not null;
 
         void Close()
         {
             if (cellBytes == 0) return;
-            // Nenhum HD lê o prato a mais de 300 MB/s: a área está vazia e ele respondeu direto.
-            var skip = kind == DiskKind.Hdd && !cellBad && cellBytes / 1e6 / Math.Max(1e-6, cellMs / 1000) > 300;
+            // Rápido demais pra ter saído do prato: a área está vazia e ele respondeu direto.
+            var skip = kind == DiskKind.Hdd && !cellBad && cellBytes / 1e6 / Math.Max(1e-6, cellMs / 1000) > (cellBlank ? FullAudit.HollowBlank : FullAudit.HollowAny);
             if (skip) result.SkippedBytes += cellBytes;
             // Um pedaço inteiro com menos da metade da velocidade dos anteriores também é lento, mesmo sem nenhuma travada longa.
             var rate = cellBytes / Math.Max(1e-3, cellMs);
@@ -56,7 +56,7 @@ public static class ReadTester
             if (rest is not null) meter.Skip(rest.Wait(ct, Save));
             if (ct.IsCancellationRequested) { result.Stopped = true; break; }
             var index = (int)((double)at / size * Cells);
-            if (index != current) { Close(); Mark(at); (current, cellMs, cellBytes, cellBad, cellSlow) = (index, 0, 0, false, false); }
+            if (index != current) { Close(); Mark(at); (current, cellMs, cellBytes, cellBad, cellSlow) = (index, 0, 0, false, false); cellBlank = blank is not null; }
 
             var count = (int)Math.Min(Block, size - at);
             var (error, ms) = read(at, count);
@@ -82,7 +82,7 @@ public static class ReadTester
             }
             else if (ms > slowMs) { result.Slow++; cellSlow = true; }
             if (error == 0) pace?.See(at, count, ms);
-            cellMs += ms; cellBytes += count;
+            cellMs += ms; cellBytes += count; if (cellBlank && (error != 0 || !blank!(count))) cellBlank = false;
             result.Read = at + count;
             meter.Tick(at + count);
         }
@@ -113,7 +113,7 @@ public static class ReadTester
         using var load = new LoadWatch(disk);
         if (state?.Fits(disk.Size) != true) state = null;
         var pace = new Pace(load) { Spots = state?.Spots ?? [] };
-        var result = Run(disk.Size, disk.Kind, (at, count) => (io.Transfer(handle, at, count, out var ms), ms), l => report(pace.Tell(l)), cell, ct, rest, pace, state, save);
+        var result = Run(disk.Size, disk.Kind, (at, count) => (io.Transfer(handle, at, count, out var ms), ms), l => report(pace.Tell(l)), cell, ct, rest, pace, state, save, count => !io.Data[..count].ContainsAnyExcept((byte)0));
         if (result.Pace is { } p) (p.Resets, p.Mates) = (load.Resets(), load.Mates);
         return result;
     }

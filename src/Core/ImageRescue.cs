@@ -47,7 +47,7 @@ public sealed class CopyInfo
 public sealed record ImageResult(long Good, long Missing, int Files, int FilesHurt, int Falls, bool Stopped, bool Listed);
 
 /// <summary>
-/// Resgate pra arquivo. Funciona como uma memória do disco: cada pedaço lido vai pra cópia e nunca mais é pedido ao disco,
+/// Salvar disco morrendo. Funciona como uma memória do disco: cada pedaço lido vai pra cópia e nunca mais é pedido ao disco,
 /// nem depois de parar, cair ou desligar. Sem disco, abre só a cópia, e o que falta nela conta como não lido.
 /// </summary>
 public sealed class ImageRescue : RawSource, IDisposable
@@ -80,7 +80,15 @@ public sealed class ImageRescue : RawSource, IDisposable
             _mapFile = File.OpenHandle(info.Path + ".mapa", write ? FileMode.OpenOrCreate : FileMode.Open, write ? FileAccess.ReadWrite : FileAccess.Read, write ? FileShare.Read : FileShare.ReadWrite);
             var bytes = System.Runtime.InteropServices.MemoryMarshal.AsBytes(_map.AsSpan());
             for (var at = 0; at < bytes.Length && RandomAccess.Read(_mapFile, bytes[at..], at) is > 0 and var n;) at += n;
-            if (write && RandomAccess.GetLength(_image) != info.Size) { Native.Ioctl(_image, 0x900C4, [], 0); RandomAccess.SetLength(_image, info.Size); } // esparso: zeros não ocupam espaço
+            var real = RandomAccess.GetLength(_image);
+            if (write && real > info.Size) throw new AppException("O arquivo da cópia está maior que o disco. Ele pode ter sido trocado. Escolha outra pasta pra começar uma cópia nova.");
+            if (write && real < info.Size && Array.Exists(_map, m => m != 0))
+            {
+                // A cópia foi cortada por fora. O mapa ainda diz que o final está salvo: esquece isso, e grava antes de crescer o arquivo.
+                for (var c = (int)(real / Chunk); c < _map.Length; c++) _map[c] = 0;
+                RandomAccess.Write(_mapFile, bytes, 0); RandomAccess.FlushToDisk(_mapFile); info.Done = false;
+            }
+            if (write && real != info.Size) { Native.Ioctl(_image, 0x900C4, [], 0); RandomAccess.SetLength(_image, info.Size); } // esparso: zeros não ocupam espaço
             else if (!write && RandomAccess.GetLength(_image) != info.Size) throw new AppException("O arquivo da cópia está com o tamanho errado. Ele pode ter sido cortado ou trocado.");
         }
         catch { _image?.Dispose(); _mapFile?.Dispose(); throw; }

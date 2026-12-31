@@ -192,6 +192,7 @@ public static class PartitionRunner
 
     private static async Task<List<string>> Shell(DiskInfo disk, PartStep s, PartInfo? part)
     {
+        try { DiskDetector.Same(disk, false); } catch (Win32Exception) { throw new AppException("o disco não está mais conectado."); }
         Session? one = null; while (one is null && Idle.TryTake(out var x)) if (x.Alive) one = x; else x.Dispose();
         one ??= new(); var done = false;
         try

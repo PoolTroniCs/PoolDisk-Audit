@@ -1,3 +1,5 @@
+using Microsoft.Win32.SafeHandles;
+
 namespace PoolDiskAudit.Core;
 
 /// <param name="Inside">Fica dentro de arquivos num pendrive (Xbox 360 antigo), e não direto no disco.</param>
@@ -47,6 +49,9 @@ public static class Explorer
         }
     }
 
+    /// <summary>A pessoa disse que já verificou o disco no aparelho dele. Volta a poder gravar.</summary>
+    public static void Trust(DiskInfo disk, long start, bool inside, string logs) => File.Delete(LogOf(logs, disk, start, inside) + ".velho");
+
     public static T Use<T>(DiskInfo disk, long start, long length, bool inside, bool write, string logs, Func<AlienVolume, T> work)
     {
         if (write && disk.IsSystem) throw new AppException("No disco do Windows eu só leio.");
@@ -55,7 +60,8 @@ public static class Explorer
         {
             if (!inside && touch && Partitions.VolumeAt(disk.Number, start) is not null) held = LockedVolume.Take(disk, start);
             if (touch) Ledger.Finish(io, start, length, log);
-            return work(Any(new(io, start, length, touch ? log : null)) ?? throw new AppException("Não reconheço mais esse formato. Abra o Explorador de novo."));
+            var v = Any(new(io, start, length, touch ? log : null)) ?? throw new AppException("Não reconheço mais esse formato. Abra o Explorador de novo.");
+            if (File.Exists(log + ".velho")) v.Forbid(AlienVolume.Doubt); return work(v);
         }
         finally { held?.Dispose(); (io as IDisposable)?.Dispose(); }
     }
@@ -135,13 +141,13 @@ public static class Explorer
     /// <summary>No pendrive, o Xbox 360 guarda o disco dele em arquivos Data0000, Data0001... seguidos.</summary>
     private sealed class Joined : IBlocks, IDisposable
     {
-        private readonly List<(long At, FileStream File)> _files = []; private readonly byte[] _data = new byte[RawIo.Size]; public long Length { get; private set; } public Span<byte> Data => _data;
+        private readonly List<(long At, long Size, SafeFileHandle File)> _files = []; private readonly RawIo _io = new(CancellationToken.None, 60); public long Length { get; private set; } public Span<byte> Data => _io.Data;
         public static Joined? In(DiskInfo disk, bool write = false)
         {
             foreach (var l in disk.Letters)
             {
                 var folder = l[..1] + @":\Xbox360"; var j = new Joined();
-                try { if (!Directory.Exists(folder)) continue; foreach (var f in Directory.GetFiles(folder, "Data????").Order(StringComparer.OrdinalIgnoreCase)) { var s = new FileStream(f, FileMode.Open, write ? FileAccess.ReadWrite : FileAccess.Read, FileShare.Read, 1); j._files.Add((j.Length, s)); j.Length += s.Length; } if (j.Length > 0) return j; }
+                try { if (!Directory.Exists(folder)) continue; foreach (var f in Directory.GetFiles(folder, "Data????").Order(StringComparer.OrdinalIgnoreCase)) { var s = File.OpenHandle(f, FileMode.Open, write ? FileAccess.ReadWrite : FileAccess.Read, FileShare.Read, (FileOptions)0x20000000); var size = RandomAccess.GetLength(s); j._files.Add((j.Length, size, s)); j.Length += size; } if (j.Length > 0) return j; j.Dispose(); } // sem a memória do Windows no meio: a conferência tem que ler do pendrive
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { j.Dispose(); if (write) throw new AppException("Outro programa está usando esse pendrive. Feche ele e tente de novo."); }
             }
             return null;
@@ -149,10 +155,10 @@ public static class Explorer
         private int Do(long at, int count, bool write)
         {
             if (at < 0 || at + count > Length) return 38;
-            try { for (var done = 0; done < count;) { var (from, f) = _files.Last(x => x.At <= at + done); f.Position = at + done - from; var n = (int)Math.Min(count - done, f.Length - f.Position); if (n <= 0) return 38; if (write) f.Write(_data, done, n); else f.ReadExactly(_data, done, n); done += n; } return 0; } catch (IOException) { return 1; }
+            try { for (var done = 0; done < count;) { var (from, size, f) = _files.Last(x => x.At <= at + done); var o = at + done - from; var n = (int)Math.Min(count - done, size - o); if (n <= 0) return 38; var part = Data.Slice(done, n); if (write) RandomAccess.Write(f, part, o); else if (RandomAccess.Read(f, part, o) != n) return 38; done += n; } return 0; } catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return 1; }
         }
         public int Read(long at, int count) => Do(at, count, false); public int Write(long at, int count) => Do(at, count, true);
-        public int Flush() { try { foreach (var f in _files) f.File.Flush(true); return 0; } catch (IOException) { return 1; } }
-        public void Dispose() => _files.ForEach(f => f.File.Dispose());
+        public int Flush() { try { foreach (var f in _files) RandomAccess.FlushToDisk(f.File); return 0; } catch (IOException) { return 1; } }
+        public void Dispose() { _files.ForEach(f => f.File.Dispose()); _io.Dispose(); }
     }
 }

@@ -246,8 +246,10 @@ public sealed class ExtVolume : AlienVolume
             }
             rows = up; depth++;
         }
+        i.Flags |= 0x80000; // pasta antiga, do ext3, usava outro tipo de lista: sem a marca, o Linux leria a nova como se fosse a velha
         Head(root, rows.Count, 4, depth); for (var k = 0; k < rows.Count; k++) rows[k].CopyTo(root[(12 + 12 * k)..]);
-        var used = (data + spent) * (_bs / 512); if ((i.Flags & 0x40000) != 0) throw Broken(); P32(i.B, 0x1C, used); P16(i.B, 0x74, used >> 32);
+        var used = (data + spent + (U32(i.B, 0x68) != 0 || U16(i.B, 0x76) != 0 ? 1 : 0)) * (_bs / 512); // conta também o bloco de permissões, se tiver
+         if ((i.Flags & 0x40000) != 0) throw Broken(); P32(i.B, 0x1C, used); P16(i.B, 0x74, used >> 32);
     }
 
     private void SaveFolderBlock(Ino dir, long block, byte[] b)

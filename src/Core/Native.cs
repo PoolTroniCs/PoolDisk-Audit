@@ -62,6 +62,12 @@ internal static unsafe partial class Native
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool FlushFileBuffers(SafeFileHandle h);
 
+    [LibraryImport("kernel32.dll", EntryPoint = "MoveFileExW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool MoveFileEx(string from, string to, uint flags);
+    /// <summary>Troca o nome e só volta quando isso já está no disco. Um diário não vale nada se o nome dele sumir na queda de luz.</summary>
+    public static void MoveNow(string from, string to) { if (!MoveFileEx(from, to, 1 | 8)) throw new IOException("Não consegui guardar o diário: " + new Win32Exception(Marshal.GetLastPInvokeError()).Message); }
+
     [LibraryImport("kernel32.dll", EntryPoint = "FindFirstVolumeW", SetLastError = true)]
     private static partial nint FindFirstVolume(char* name, int length);
     [LibraryImport("kernel32.dll", EntryPoint = "FindNextVolumeW", SetLastError = true)]

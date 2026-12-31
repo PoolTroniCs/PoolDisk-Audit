@@ -17,7 +17,7 @@ public sealed class Recovery
 
 public sealed record SaveGroup(string Name, int Files, long Bytes);
 public sealed record SaveProblem(string Why, string Path);
-public sealed record SaveResult(int Saved, long Bytes, int Empty, int Damaged, int Failed, int Blocked, bool Stopped, string Folder, string Summary, List<SaveGroup> Groups, List<SaveProblem> Problems);
+public sealed record SaveResult(int Saved, long Bytes, int Empty, int Damaged, int Failed, int Blocked, bool Stopped, string Folder, string Summary, List<SaveGroup> Groups, List<SaveProblem> Problems, int Unsure = 0);
 
 /// <summary>Recupera arquivos de disco em RAW. O disco nunca é gravado: tudo vai pra uma pasta em outro disco.</summary>
 public static partial class Recoverer
@@ -42,7 +42,7 @@ public static partial class Recoverer
             if (s.Read((long)((i + .5) / points * Math.Max(0, s.Size - spot.Length)) / Align * Align, spot) > 0) failed++;
             else if (!spot.AsSpan().ContainsAnyExcept((byte)0)) empty++;
         }
-        if (failed > 0 || sick) Say(Level.Cuidado, failed > 0 ? $"{failed} de {points} pontos não leram" : "Esse disco está em vermelho", "Faça o Resgate pra outro disco primeiro, e recupere os arquivos da cópia. Insistir aqui pode acabar com ele.");
+        if (failed > 0 || sick) Say(Level.Cuidado, failed > 0 ? $"{failed} de {points} pontos não leram" : "Esse disco está em vermelho", "Use Copiar pra outro disco primeiro, e recupere os arquivos da cópia. Insistir aqui pode acabar com ele.");
 
         progress(10, "Procurando as partições");
         var parts = Partitions(s); var opened = 0;
@@ -88,7 +88,7 @@ public static partial class Recoverer
 
     private static (Level, (string Title, string Text)?) Describe(RawSource s, Part p)
     {
-        var d = new byte[4096]; if (s.Read(p.Start, d) > 0) return (Level.Ruim, ("o começo não lê", s.Careful ? "Faça a Busca por tipo." : "Faça o Resgate pra outro disco primeiro."));
+        var d = new byte[4096]; if (s.Read(p.Start, d) > 0) return (Level.Ruim, ("o começo não lê", s.Careful ? "Faça a Busca por tipo." : "Use Copiar pra outro disco primeiro."));
         if (d.AsSpan(3, 8).SequenceEqual("-FVE-FS-"u8)) return (Level.Cuidado, ("protegida com BitLocker", "Desbloqueie no Windows com a senha ou a chave de recuperação. Sem ela, ninguém lê os arquivos."));
         if (d.AsSpan(82, 5).SequenceEqual("FAT32"u8)) return (Level.Cuidado, ("FAT32 muito estragado", "Não consegui abrir a lista de arquivos. Faça a Busca por tipo."));
         if (U16(d, 1080) == 0xEF53) return (Level.Cuidado, ("Linux (ext4)", "Ainda não leio a lista de arquivos desse formato. A Busca por tipo funciona."));
@@ -200,6 +200,19 @@ public static partial class Recoverer
         return data.ToArray();
     }
 
+    internal const string Taken = "Salvo sem garantia: ele foi apagado, e outro arquivo já usou o lugar dele", Guess = "Salvo sem garantia: ele foi apagado, e o disco não guarda mais onde estava cada pedaço";
+    /// <summary>O começo combina com o tipo do nome? Nulo quando o app não conhece o tipo.</summary>
+    internal static bool? Looks(RawSource s, long at, string name)
+    {
+        var h = new byte[16]; if (at < 0 || !s.Get(at, h)) return false; bool Is(ReadOnlySpan<byte> x, int o = 0) => h.AsSpan(o).StartsWith(x);
+        return Path.GetExtension(name).ToLowerInvariant() switch
+        {
+            ".jpg" or ".jpeg" => Is([0xFF, 0xD8, 0xFF]), ".png" => Is([0x89, 0x50, 0x4E, 0x47]), ".gif" => Is("GIF8"u8), ".pdf" => Is("%PDF"u8), ".bmp" => Is("BM"u8), ".webp" or ".avi" or ".wav" => Is("RIFF"u8),
+            ".zip" or ".docx" or ".xlsx" or ".pptx" or ".apk" or ".odt" => Is([0x50, 0x4B]), ".doc" or ".xls" or ".ppt" => Is([0xD0, 0xCF, 0x11, 0xE0]), ".mp4" or ".mov" or ".m4a" or ".heic" => Is("ftyp"u8, 4),
+            ".mkv" or ".webm" => Is([0x1A, 0x45, 0xDF, 0xA3]), ".7z" => Is("7z"u8), ".rar" => Is("Rar!"u8), ".mp3" => Is("ID3"u8) || h[0] == 0xFF && (h[1] & 0xE0) == 0xE0, ".exe" or ".dll" => Is("MZ"u8), _ => null
+        };
+    }
+
     public static SaveResult Save(RawSource s, RecoverTree tree, List<Node> files, string folder, Action<Live> report, CancellationToken ct, HeatPause? rest = null)
     {
         Directory.CreateDirectory(folder);
@@ -208,7 +221,7 @@ public static partial class Recoverer
         if (total > free - (200L << 20)) throw new AppException($"Não cabe: preciso de {Size(total)} e só tem {Size(free)} livres. Escolha outro disco ou menos arquivos.");
         s.Patient = true;
         var meter = new Meter(report, "Salvando", Math.Max(1, total), 0, 100);
-        var log = new StringBuilder(); int saved = 0, empty = 0, damaged = 0, failed = 0, blocked = 0; long bytes = 0, passed = 0; var stopped = false;
+        var log = new StringBuilder(); int saved = 0, empty = 0, damaged = 0, failed = 0, blocked = 0, unsure = 0; long bytes = 0, passed = 0; var stopped = false;
         var groups = new Dictionary<string, (int Files, long Bytes)>(); var problems = new List<SaveProblem>();
         var folders = new Dictionary<int, string> { [0] = folder };
         string FolderOf(int id) => folders.TryGetValue(id, out var p) ? p : folders[id] = Path.Combine(FolderOf(tree[id].Parent), SafeName(tree[id].Name));
@@ -236,6 +249,7 @@ public static partial class Recoverer
                 if (zeros && f.Size > 0) { File.Delete(path); empty++; Note(f, "Só tinha zeros, o conteúdo já se foi"); continue; }
                 if (f.When is { } when) try { File.SetLastWriteTime(path, when); } catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException) { }
                 if (bad > 0) { damaged++; Note(f, $"Salvo com {bad:N0} bytes que não leram"); }
+                else if (f.Content.Doubt(s, f.Name) is { } why) { unsure++; Note(f, why); }
                 saved++; bytes += f.Size; var kind = RecoverTree.KindOf(f.Name); var g = groups.GetValueOrDefault(kind); groups[kind] = (g.Files + 1, g.Bytes + f.Size);
             }
             catch (OperationCanceledException) { if (path is not null) TryDelete(path); stopped = true; break; }
@@ -247,9 +261,9 @@ public static partial class Recoverer
             }
         }
         var summary = Path.Combine(folder, "Resumo da recuperação.txt");
-        File.WriteAllText(summary, $"PoolDisk Audit, recuperação de {DateTime.Now:dd/MM/yyyy HH:mm}\r\n\r\nSalvos: {saved:N0} ({Size(bytes)})\r\nSalvos com pedaço faltando: {damaged:N0}\r\nVazios, não salvos: {empty:N0}\r\nBloqueados: {blocked:N0}\r\nFalharam: {failed:N0}\r\n"
+        File.WriteAllText(summary, $"PoolDisk Audit, recuperação de {DateTime.Now:dd/MM/yyyy HH:mm}\r\n\r\nSalvos: {saved:N0} ({Size(bytes)})\r\nSalvos com pedaço faltando: {damaged:N0}\r\nSalvos sem garantia: {unsure:N0}\r\nVazios, não salvos: {empty:N0}\r\nBloqueados: {blocked:N0}\r\nFalharam: {failed:N0}\r\n"
             + (stopped ? "Você parou antes do fim.\r\n" : "") + "\r\nAbra alguns arquivos pra conferir: vir com o tamanho certo não garante que o conteúdo está inteiro.\r\n\r\n" + log, new UTF8Encoding(true));
-        return new(saved, bytes, empty, damaged, failed, blocked, stopped, folder, summary, groups.OrderByDescending(g => g.Value.Files).Select(g => new SaveGroup(g.Key, g.Value.Files, g.Value.Bytes)).ToList(), problems);
+        return new(saved, bytes, empty, damaged, failed, blocked, stopped, folder, summary, groups.OrderByDescending(g => g.Value.Files).Select(g => new SaveGroup(g.Key, g.Value.Files, g.Value.Bytes)).ToList(), problems, unsure);
         static void TryDelete(string p) { try { File.Delete(p); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
     }
 }

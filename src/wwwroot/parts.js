@@ -63,13 +63,13 @@ function drawParts(disk, s) {
   if (x.error) { $('partAbout').textContent = x.error; $('partMap').replaceChildren(); $('partPick').hidden = $('partPlan').hidden = true; return; }
   // Aplicando: o desenho anda junto com o disco, uma mudança por vez.
   const run = s.busy === 'parts' && x.run, d = !run ? x.plan : run.at < 0 ? x.real : run.frames[run.at], list = pieces(d), free = d.gaps.reduce((a, g) => a + g.length, 0);
-  $('partAbout').textContent = d.style === 'RAW' ? 'Esse disco não tem tabela de partições. Crie uma pra começar.' : `Tabela ${d.style} · ${d.parts.length} ${d.parts.length === 1 ? 'partição' : 'partições'} · ${free ? amount(free) + ' livres' : 'sem espaço livre fora delas'}`;
+  $('partAbout').textContent = d.style === 'RAW' ? 'Esse disco não tem tabela de partições.' + (blocked(disk, s) ? '' : ' Crie uma pra começar.') : `Tabela ${d.style} · ${d.parts.length} ${d.parts.length === 1 ? 'partição' : 'partições'} · ${free ? amount(free) + ' livres' : 'sem espaço livre fora delas'}`;
   $('partAbout').title = 'Os tamanhos aqui são os que o Windows mostra. Por isso um disco de 2 TB aparece com 1,82 TB.';
   const target = run && run.at >= 0 ? run.steps[run.at].start : null; let at = list.find(p => p.start === (target ?? x.pick) || p.was === (target ?? x.pick)); if (!at) at = [...list].sort((a, b) => b.length - a.length)[0]; x.pick = s.partPick = at.start;
   drawMap(disk, s, d, list, at, target);
   if (s.busy || x.half) { $('partPick').hidden = $('partPlan').hidden = $('partNote').hidden = true; return; }
   if (elastic(d, at) && !blocked(disk, s) && x.mins[at.start] == null && !x.stale) { x.mins[at.start] = 0; post({ cmd: 'partMin', id: disk.id, start: at.start }); }
-  const note = s.partNote ?? (s.report?.verdict.level === 'ruim' ? 'Esse disco está em vermelho. Aqui eu só mostro: mexer nas partições pode terminar de matar ele. Salve com o Resgate pra arquivo.' : !admin ? 'Abra o app como administrador pra mudar as partições.' : '');
+  const note = s.partNote ?? (s.report?.verdict.level === 'ruim' ? 'Esse disco está em vermelho. Aqui eu só mostro: mexer nas partições pode terminar de matar ele. Use Salvar disco morrendo.' : !admin ? 'Abra o app como administrador pra mudar as partições.' : '');
   $('partNote').hidden = !note; say($('partNote'), note);
   $('partPick').hidden = false; $('partName').textContent = at.raw ? 'Disco sem tabela' : at.gap ? 'Espaço livre' : partTitle(at);
   $('partInfo').textContent = [amount(at.length), at.system || (at.gap || at.raw ? '' : at.kind === 'Dados' ? 'formato que o Windows não abre' : at.kind), at.used != null && !at.fresh ? `${amount(at.used)} usados` : '', at.fresh ? 'vai ser criada' : ''].filter(Boolean).join(' · ');
@@ -158,12 +158,12 @@ function receiveClone(m) {
 /* O que vale pro disco inteiro fica embaixo do desenho */
 function drawTools(disk, s) {
   const x = s.part, d = x?.plan, id = disk.id, off = !!s.busy || !x?.real || x.half || blocked(disk, s) || disk.isSystem, line = off ? [] : [...d.parts].sort((a, b) => a.start - b.start), still = !x?.steps?.length;
-  const list = disk.isSystem && !s.busy && admin && x?.real ? [['Levar o Windows pra outro disco', () => openWin(id)]] : off ? [] : [['Formatar pra aparelho', () => openKit(id)],
+  const list = disk.isSystem && !s.busy && admin && x?.real ? [['Levar o Windows pra outro disco', () => openWin(id)]] : off ? [] : [
     d.style !== 'RAW' && line.some(p => movable(d, p) && p.start - reach(d, p)[0] >= 8 * MB) && ['Encostar tudo', () => add(id, { op: 'pack' })],
     line.some(p => p.kind === 'Dados') && still && ['Clonar disco', () => openClone(id, null)],
     line.length > 0 && still && (d.style === 'MBR' ? ['Converter pra GPT', () => add(id, { op: 'table', system: 'GPT' })] : disk.size <= 2 ** 41 && ['Converter pra MBR', () => add(id, { op: 'table', system: 'MBR' })]),
     still && (d.style === 'RAW' || d.gaps.length > 0) && ['Procurar partição perdida', () => lostScan(id, false)],
-    line.length > 0 && ['Apagar todas', () => add(id, { op: 'clear' }), 'bad']].filter(Boolean);
+    line.length > 0 && ['Apagar todas as partições', () => add(id, { op: 'clear' }), 'bad']].filter(Boolean);
   $('partTools').hidden = !list.length; $('partTools').replaceChildren(...list.map(([name, run, tone]) => { const b = el('button', name, 'ghost' + (tone ? ' danger' : '')); b.onclick = run; return b; }));
 }
 
@@ -190,7 +190,7 @@ $('kitYes').onclick = () => {
   const { id, pick, letter, done } = kitting; $('kitBox').close(); if (done) { post({ cmd: 'open', id, letter }); return; } const name = $('kitName').value;
   askSure(id, `Vai ficar pronto pra: ${pick.name}. Tudo que está nele some.`, () => { $('sureBox').close(); if (of(id).busy) return; begin(id, 'prepare', 'Limpando'); post({ cmd: 'kit', id, kit: pick.id, name, confirmed: true }); });
 };
-for (const b of ['kit', 'kitPen']) $(b).onclick = () => openKit(current);
+$('kit').onclick = () => openKit(current);
 
 /* Partição que sumiu da tabela */
 let losing = null;
@@ -294,7 +294,7 @@ $('partClear').onclick = () => plan(current, []);
 $('partApply').onclick = () => {
   const id = current, s = of(id), x = s.part, dead = x.steps.map((q, i) => ['delete', 'format', 'clear'].includes(q.op) ? x.says[i] : null).filter(Boolean), { steps, stamp } = x, joined = steps.some(q => q.op === 'merge'), moves = joined || steps.some(q => q.op === 'move');
   const go = () => { $('sureBox').close(); if (s.busy) return; s.message = ''; s.partLive = null; x.run = { at: -1, steps, says: x.says, frames: x.frames }; x.plan = x.real; begin(id, 'parts', 'Aplicando mudanças'); post({ cmd: 'partApply', id, stamp, steps, confirmed: true }); };
-  askSure(id, (steps.some(q => q.op === 'clear') ? 'Apagar todas é rápido, mas um programa de recuperação ainda acha os arquivos. Pra sumir de vez, use Zerar disco. ' : '') + (steps.some(q => q.op === 'ntfs') ? 'Converter em NTFS não tem volta sem formatar. ' : '') + (joined ? 'Ao juntar, os arquivos mudam de letra, e a lixeira da que some não vai junto. ' : '') + (moves ? 'Pode levar horas, e dá pra parar e continuar. ' : '') + (dead.length ? `O que está nelas não volta: ${dead.join('; ')}. ` : 'Nada vai ser apagado de propósito, mas tenha cópia do que é importante. ') + 'Não desligue o PC nem tire o disco no meio.', go, { title: dead.length ? 'Vai apagar arquivos. Tem certeza?' : 'Aplicar as mudanças?', yes: dead.length ? 'Sim, apagar e aplicar' : 'Sim, aplicar' });
+  askSure(id, (steps.some(q => q.op === 'clear') ? 'Apagar todas as partições é rápido, mas um programa de recuperação ainda acha os arquivos. Pra sumir de vez, use Apagar disco inteiro. ' : '') + (steps.some(q => q.op === 'ntfs') ? 'Converter em NTFS não tem volta sem formatar. ' : '') + (joined ? 'Ao juntar, os arquivos mudam de letra, e a lixeira da que some não vai junto. ' : '') + (moves ? 'Pode levar horas, e dá pra parar e continuar. ' : '') + (dead.length ? `O que está nelas não volta: ${dead.join('; ')}. ` : 'Nada vai ser apagado de propósito, mas tenha cópia do que é importante. ') + 'Não desligue o PC nem tire o disco no meio.', go, { title: dead.length ? 'Vai apagar arquivos. Tem certeza?' : 'Aplicar as mudanças?', yes: dead.length ? 'Sim, apagar e aplicar' : 'Sim, aplicar' });
 };
 
 post({ cmd: 'ready' }); // só com todas as telas carregadas

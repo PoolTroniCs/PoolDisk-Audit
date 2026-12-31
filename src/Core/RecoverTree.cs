@@ -8,6 +8,8 @@ public interface IContent
     /// <summary>Onde o arquivo começa no disco, ou -1 se não tem um lugar próprio.</summary>
     long Start { get; }
     long CopyTo(RawSource source, Sink write, CancellationToken ct);
+    /// <summary>Por que o conteúdo pode não ser o dele, mesmo lendo tudo. Nulo quando não tem motivo pra desconfiar.</summary>
+    string? Doubt(RawSource source, string name) => null;
 }
 
 public sealed class Node

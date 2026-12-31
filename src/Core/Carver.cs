@@ -9,6 +9,7 @@ namespace PoolDiskAudit.Core;
 public sealed record Found(string Group, string Ext, long At, long Size) : IContent
 {
     [JsonIgnore] public long Start => At;
+    public string? Doubt(RawSource s, string name) => Ext switch { "avi" or "wav" or "webp" => Carver.WholeRiff(s, At, Size), "7z" => Carver.WholeSeven(s, At), "mkv" or "webm" => false, _ => true } ? null : "Achei o começo certo, mas não deu pra conferir o resto: se o arquivo estava em pedaços, ele não abre inteiro";
     public long CopyTo(RawSource s, Sink write, CancellationToken ct)
     {
         var buffer = new byte[1 << 20]; long bad = 0;
@@ -257,6 +258,20 @@ public static class Carver
         Span<byte> h = stackalloc byte[16]; if (!s.Get(at, h)) return default;
         var size = U32(h, 4) + 8L; foreach (var c in h[12..]) if (c is < 32 or > 126) return default;
         return Encoding.ASCII.GetString(h.Slice(8, 4)) switch { "WEBP" => ("Fotos", "webp", size), "AVI " => ("Vídeos", "avi", size), "WAVE" => ("Músicas", "wav", size), _ => default };
+    }
+
+    /// <summary>Anda de bloco em bloco até o fim. Se estava em pedaços, no meio aparece lixo.</summary>
+    internal static bool WholeRiff(RawSource s, long at, long size)
+    {
+        Span<byte> h = stackalloc byte[8]; long p = 12; var n = 0;
+        for (; p + 8 <= size && n < 100_000; n++) { if (!s.Get(at + p, h)) return false; foreach (var c in h[..4]) if (c is < 32 or > 126) return false; long body = U32(h, 4); p += 8 + body + (body & 1); }
+        return n > 0 && p >= size - 8 && p <= size + 1;
+    }
+    /// <summary>O 7z guarda uma soma do índice, que fica no final.</summary>
+    internal static bool WholeSeven(RawSource s, long at)
+    {
+        Span<byte> h = stackalloc byte[32]; if (!s.Get(at, h) || I64(h, 20) is <= 0 or > 64 << 20) return false; var d = new byte[I64(h, 20)]; if (!s.Get(at + 32 + I64(h, 12), d)) return false;
+        var c = uint.MaxValue; foreach (var b in d) { c ^= b; for (var k = 0; k < 8; k++) c = (c & 1) != 0 ? c >> 1 ^ 0xEDB88320 : c >> 1; } return ~c == U32(h, 28);
     }
 
     private static (string, string, long) Mp4(RawSource s, long at)

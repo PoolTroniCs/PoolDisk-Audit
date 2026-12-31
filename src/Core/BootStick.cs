@@ -24,7 +24,7 @@ public static class BootStick
     }
 
     internal static Live Step(string text, double pct) => new(text, pct, 0, 0, 0, 0, -1);
-    public static string? WhyNot(IsoInfo iso, DiskInfo disk) => disk.IsSystem ? "Esse é o disco do Windows." : iso.Size + (iso.Kind == "arquivos" ? 256L << 20 : 0) > disk.Size ? "A imagem não cabe nesse pendrive." : disk.Letters.Contains(iso.Path[..1].ToUpperInvariant()) ? "A imagem está nesse mesmo disco, que vai ser apagado. Copie ela pra outro lugar." : null;
+    public static string? WhyNot(IsoInfo iso, DiskInfo disk) => disk.IsSystem ? "Esse é o disco do Windows." : iso.Kind == "arquivos" && disk.Size > 2L << 40 ? "Esse disco passa de 2 TB, e o formato que todo PC inicia não chega lá. Use um pendrive ou disco menor." : iso.Size + (iso.Kind == "arquivos" ? 256L << 20 : 0) > disk.Size ? "A imagem não cabe nesse pendrive." : disk.Letters.Contains(iso.Path[..1].ToUpperInvariant()) ? "A imagem está nesse mesmo disco, que vai ser apagado. Copie ela pra outro lugar." : null;
 
     /// <returns>A letra, ou vazio quando o Windows não abre.</returns>
     public static async Task<string> RunAsync(IsoInfo iso, DiskInfo disk, bool confirmed, Action<Live> report, CancellationToken ct, int splitMb = 3800)
@@ -50,7 +50,7 @@ public static class BootStick
     {
         using var alone = Eraser.Alone(); using (var old = new Eraser.PhysicalDisk(disk)) old.Prepare(disk);
         using var f = new FileStream(iso.Path, FileMode.Open, FileAccess.Read, FileShare.Read, 1, FileOptions.SequentialScan); using var io = new RawBlocks(disk, true); var meter = new Meter(report, "Gravando a imagem", iso.Size * 2, 0, 100); var sums = new List<(long At, int N, ulong Hash)>(); var first = new byte[RawIo.Size]; var moved = 0L;
-        const string dead = "O pendrive deu erro ao gravar. Teste ele com Testar pendrive."; const string half = "Você parou. O pendrive ficou pela metade: faça de novo ou use Consertar e formatar.";
+        const string dead = "O pendrive deu erro ao gravar. Teste ele com Testar pendrive."; const string half = "Você parou. O pendrive ficou pela metade: faça de novo ou use Formatar pendrive com problema.";
         io.Data[..(1 << 20)].Clear(); if (io.Write(disk.Size / 4096 * 4096 - (1 << 20), 1 << 20) != 0) throw new AppException(dead); // resto de tabela antiga
         for (long at = 0; at < iso.Size; at += RawIo.Size)
         {
@@ -66,7 +66,7 @@ public static class BootStick
     {
         if (new DriveInfo(to).AvailableFreeSpace < files.Sum(f => f.Length + 32768)) throw new AppException("A imagem não cabe nesse pendrive.");
         var small = files.Where(f => f != big).ToList(); var total = Math.Max(1, small.Sum(f => f.Length)); var share = (int)(90.0 * total / (total + (big?.Length ?? 0))); using var io = new RawIo(ct, 60); var meter = new Meter(report, "Copiando a instalação", total * 2, 5, share); var moved = 0L; var sums = new List<(string To, long Size, ulong Hash)>();
-        const string half = "Você parou. O pendrive ficou pela metade: faça de novo ou use Consertar e formatar.";
+        const string half = "Você parou. O pendrive ficou pela metade: faça de novo ou use Formatar pendrive com problema.";
         try
         {
             foreach (var f in small)

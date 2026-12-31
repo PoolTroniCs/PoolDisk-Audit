@@ -118,7 +118,7 @@ public static class QuickCheck
         {
             if (good < Blocks || hung || total <= 0) return;
             var mbps = visit / 1e3 / total; latest = mbps;
-            if (!isWrite && kind == DiskKind.Hdd && mbps > 300) { r.Hollow = true; return; }
+            if (!isWrite && FullAudit.IsHollow(kind, mbps, mbps > FullAudit.HollowBlank && !disk.Data[..Block].ContainsAnyExcept((byte)0))) { r.Hollow = true; return; }
             if (all.Count >= 5 && !(isWrite && kind != DiskKind.Hdd) && mbps < .25 * all.Order().ElementAt(all.Count / 2)) { Stall(at, total, false, isWrite); return; }
             all.Add(mbps);
         }
@@ -236,6 +236,7 @@ public static class QuickCheck
         {
             (Size, _load) = (disk.Size, load);
             _disk = write ? Native.Open($@"\\.\PhysicalDrive{disk.Number}", Native.GenericRead | Native.GenericWrite, flags: Native.NoBuffering) : DiskTester.OpenDisk(disk);
+            try { DiskDetector.Same(_disk, disk, write); } catch { _disk.Dispose(); _io.Dispose(); throw; }
         }
         public long Size { get; }
         public Span<byte> Data => _io.Data;

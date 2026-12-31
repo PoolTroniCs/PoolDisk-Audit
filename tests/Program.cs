@@ -418,7 +418,7 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
         Report Backed(DateTime? day) { var r = Audited(ghost, healthy, calm); FullAudit.Conclude(r, day); return r; }
         Check("Laudo: HD vazio sem prova anterior é inconclusivo", Backed(null).Audit!.Outcome == "inconclusivo");
         Check("Laudo: HD vazio com prova diz de quando ela é e não promete área atravessada", Backed(new(2026, 12, 29)).Audit is { Outcome: "aprovado" } a3 && a3.Text.Contains("29/12/2026") && a3.Steps.Any(x => x.Text.Contains("sem ler")) && !a3.Limits.Any(x => x.Contains("99%")));
-        Check("Laudo: etiqueta leva o resultado", LabelQr.Text(Audited(bigHd, healthy, calm), null).Contains("AUDITORIA FULL: Aprovado"));
+        Check("Laudo: etiqueta leva o resultado", LabelQr.Text(Audited(bigHd, healthy, calm), null).Contains("AUDITORIA: Aprovado"));
 
         // Batida de agulha
         SmartData Mech(string model, long seek, long spin = 0, long timeout = 24) => new() { Model = model, Passed = true, Kind = DiskKind.Hdd, Attributes = [new(7, "Seek_Error_Rate", 89, 60, 45, seek.ToString(), false), new(10, "Spin_Retry_Count", 100, 100, 97, spin.ToString(), false), new(188, "Command_Timeout", 100, 100, 0, timeout.ToString(), false)] };
@@ -1039,6 +1039,48 @@ Check("Soltar: porta SATA fixa não bloqueia", HotSwap.WhyNot(new("i", 60, "M", 
     Check($"Todo pedido tem botão ({asked} textos, {ways.Count} ações)", ways.Count >= 14 && asked >= 10 && missing.Count == 0);
 }
 
+// Revisão da 0.31.0: cada erro achado virou um teste
+{
+    var mine31 = new DiskInfo("x", 5, "WDC A", "S-1", 1000, "SATA", DiskKind.Hdd, false, []);
+    Check("Disco certo: só o mesmo modelo, serial e tamanho", DiskDetector.Matches(mine31, "WDC A", "S-1", 1000) && !DiskDetector.Matches(mine31, "WDC A", "S-2", 1000) && !DiskDetector.Matches(mine31, "WDC B", "S-1", 1000) && !DiskDetector.Matches(mine31, "WDC A", "S-1", 1001));
+    Check("Disco do Windows: sem saber qual é, bloqueia todos", DiskDetector.IsSystem([], 5) && DiskDetector.IsSystem([2], 2) && !DiskDetector.IsSystem([2], 5));
+    Check("Teste de pendrive: nunca em HD por adaptador USB", new[] { DiskKind.Hdd, DiskKind.Ssd, DiskKind.Desconhecido }.All(k => { try { FlashTester.Check(mine31 with { Bus = "USB", Kind = k, Size = 1L << 38 }, null, true); return false; } catch (AppException) { return true; } }));
+    Check("Serial de enfeite não vira histórico", new[] { "0000000000", "123456789", "AAAAAAAA", "", null }.All(x => HistoryStore.KeyOf("SSD", x) is null) && HistoryStore.KeyOf("SSD", "AA3301B7") is not null);
+    var mbr4k = FlashFormatter.Mbr(4L << 40, 7, 4096); Check("Tabela em disco de setor 4K", BitConverter.ToUInt32(mbr4k, 454) * 4096L == 1 << 20 && BitConverter.ToUInt32(mbr4k, 458) * 4096L == 4L << 40);
+
+    var dead0 = SmartReader.Parse("""{"model_name":"X","smart_status":{"passed":false}}"""); Check("Disco que só diz que vai falhar é vermelho", dead0 is not null && VerdictEngine.Evaluate(dead0, null, DiskKind.Hdd).Level == Level.Ruim && SmartReader.Parse("""{"model_name":"X","smart_status":{"passed":true}}""") is null);
+    Verdict Past(int id, string name) { var s = SmartReader.Parse(Ata(7200, true, (5, "Reallocated_Sector_Ct", 100, "0")))!; s.Attributes.Add(new(id, name, 40, 40, 45, "60", true)); return VerdictEngine.Evaluate(s, null, DiskKind.Hdd); }
+    Check("Calor agora não é defeito do disco", Past(190, "Airflow_Temperature_Cel").Level != Level.Ruim && Past(10, "Spin_Retry_Count").Level == Level.Ruim);
+    SmartData Seek7(string raw) => new() { Model = "TOSHIBA", Passed = true, Kind = DiskKind.Hdd, Attributes = [new(7, "Seek_Error_Rate", 90, 90, 45, raw, false)] };
+    Check("Agulha: erros/movimentos usa só os erros", Knock.Seeks(Seek7("3/812514227")) == 3 && Knock.Seeks(Seek7("812514227")) == 0);
+
+    Check("Área vazia: velocidade impossível, ou alta e tudo zero", FullAudit.IsHollow(DiskKind.Hdd, 401, false) && FullAudit.IsHollow(DiskKind.Hdd, 260, true) && !FullAudit.IsHollow(DiskKind.Hdd, 260, false) && !FullAudit.IsHollow(DiskKind.Hdd, 180, true) && !FullAudit.IsHollow(DiskKind.Ssd, 500, true));
+
+    // Arquivo achado pelo formato: em pedaços, o meio vira lixo
+    var wav31 = new byte[8192]; "RIFF"u8.CopyTo(wav31); BitConverter.TryWriteBytes(wav31.AsSpan(4), 8184); "WAVEfmt "u8.CopyTo(wav31.AsSpan(8)); BitConverter.TryWriteBytes(wav31.AsSpan(16), 16); "data"u8.CopyTo(wav31.AsSpan(36)); BitConverter.TryWriteBytes(wav31.AsSpan(40), 8192 - 44);
+    var wavBad31 = (byte[])wav31.Clone(); wavBad31[37] = 200; Check("RIFF: inteiro passa, com lixo no meio não", Carver.WholeRiff(new MemorySource(wav31), 0, 8192) && !Carver.WholeRiff(new MemorySource(wavBad31), 0, 8192));
+    uint Crc(byte[] b) { var c = uint.MaxValue; foreach (var x in b) { c ^= x; for (var k = 0; k < 8; k++) c = (c & 1) != 0 ? c >> 1 ^ 0xEDB88320 : c >> 1; } return ~c; }
+    var seven31 = new byte[4096]; var index731 = new byte[64]; new Random(3).NextBytes(index731); BitConverter.TryWriteBytes(seven31.AsSpan(12), 1000L); BitConverter.TryWriteBytes(seven31.AsSpan(20), 64L); BitConverter.TryWriteBytes(seven31.AsSpan(28), Crc(index731)); index731.CopyTo(seven31, 1032);
+    var sevenOk = Carver.WholeSeven(new MemorySource(seven31), 0); seven31[1040] ^= 1; Check("7z: confere a soma do índice", sevenOk && !Carver.WholeSeven(new MemorySource(seven31), 0));
+    var jpg31 = new byte[4096]; new byte[] { 0xFF, 0xD8, 0xFF, 0xE0 }.CopyTo(jpg31, 0); var src7 = new MemorySource(jpg31);
+    Check("Apagado: o começo tem que combinar com o nome", Recoverer.Looks(src7, 0, "a.JPG") == true && Recoverer.Looks(src7, 0, "a.pdf") == false && Recoverer.Looks(src7, 0, "a.txt") is null);
+
+    // Cópia cortada por fora não pode contar o final como salvo
+    var dir31 = Directory.CreateTempSubdirectory("pda31").FullName; var full31 = new byte[8 << 20]; new Random(4).NextBytes(full31);
+    var inf31 = new CopyInfo { Path = Path.Combine(dir31, "a.img"), Model = "T", Key = "k", Size = full31.Length };
+    ImageResult Pull(Dying d) { using var m = ImageRescue.Start(inf31, d, default); m.RestMs = 0; return m.Run((_, _) => { }, _ => { }); }
+    Pull(new Dying(full31)); using (var cutFile = File.OpenWrite(inf31.Path)) cutFile.SetLength(3 << 20); Pull(new Dying(full31));
+    Check("Salvar disco: cópia cortada é completada de novo", File.ReadAllBytes(inf31.Path).AsSpan().SequenceEqual(full31));
+    using (var longFile = File.OpenWrite(inf31.Path)) longFile.SetLength(9 << 20); var refused31 = false; try { Pull(new Dying(full31)); } catch (AppException) { refused31 = true; }
+    Check("Salvar disco: arquivo maior que o disco não é cortado", refused31 && new FileInfo(inf31.Path).Length == 9 << 20); Directory.Delete(dir31, true);
+
+    // Luz caiu no meio da troca de versão
+    var app31 = Directory.CreateTempSubdirectory("pda31u").FullName; var work31 = Path.Combine(app31, Updater.WorkFolder); Directory.CreateDirectory(Path.Combine(work31, "velho"));
+    File.WriteAllText(Path.Combine(app31, "a.dll"), "novo"); File.WriteAllText(Path.Combine(work31, "velho", "a.dll"), "velho"); File.WriteAllText(Path.Combine(work31, "velho", "b.dll"), "velho"); File.WriteAllText(Path.Combine(work31, "no-meio"), "");
+    Updater.Clean(app31); var safe31 = Directory.Exists(work31); var fixed31 = Updater.Repair(app31);
+    Check("Atualização: luz caiu no meio, volta a versão antiga inteira", safe31 && fixed31 && File.ReadAllText(Path.Combine(app31, "a.dll")) == "velho" && File.ReadAllText(Path.Combine(app31, "b.dll")) == "velho" && !Updater.Repair(app31)); Directory.Delete(app31, true);
+}
+
 // Copiar e conferir, com arquivos de verdade numa pasta temporária
 {
     var room = Path.Combine(Path.GetTempPath(), "pd-copia-" + Guid.NewGuid().ToString("N")); string orig = Path.Combine(room, "de"), into = Path.Combine(room, "pra"); Directory.CreateDirectory(Path.Combine(orig, "fotos", "ferias")); Directory.CreateDirectory(into);
@@ -1165,7 +1207,7 @@ Check("Soltar: porta SATA fixa não bloqueia", HotSwap.WhyNot(new("i", 60, "M", 
     Check("Partições: C: pode encolher, a de sistema não", Partitions.Plan(win, new("resize", GB, 200 * GB)).Parts[1].Length == 200 * GB && No(win, new("resize", MB, 100 * MB), "sistema"));
     var mbr = new DiskLayout("MBR", 100 * GB, false, false, [.. Enumerable.Range(0, 4).Select(i => Pt(MB + i * 10 * GB, 10 * GB, ""))]);
     Check("Partições: MBR para em 4", No(mbr, new("create", 50 * GB, GB, "NTFS"), "4 partições") && No(mbr with { Extended = true }, new("resize", MB, 5 * GB), "estendida"));
-    Check("Partições: não apaga partição que o Windows inventou", No(new("MBR", 32 * GB, false, false, [Pt(0, 32 * GB, "E", "")]), new("delete", 0), "Consertar e formatar"));
+    Check("Partições: não apaga partição que o Windows inventou", No(new("MBR", 32 * GB, false, false, [Pt(0, 32 * GB, "E", "")]), new("delete", 0), "Formatar pendrive com problema"));
     var tight = full with { Parts = [full.Parts[0] with { Start = MB + 5 * GB }, full.Parts[1] with { Start = 60 * GB }] };
     Check("Partições: anda só no espaço livre dos lados", Partitions.Span(tight, tight.Parts[0]) is (MB, 60 * GB) && No(tight, new("move", MB + 5 * GB, To: 70 * GB), "não cabe") && Partitions.Plan(tight, new("move", MB + 5 * GB, To: MB)).Parts[0] is { Start: MB, Was: MB + 5 * GB });
     Check("Partições: não move a do Windows nem a de sistema", win.Parts.All(p => No(win, new("move", p.Start, To: p.Start + 64 * MB), "")));
@@ -1328,7 +1370,7 @@ sealed class FakeQuick(long size) : IQuickDisk
     private double Cost(long at, int count, bool write) => count / 1e3 / (180 - 95.0 * at / size) + 2 + Delay(at, write, _n++);
     public int Read(long at, int count, out double ms)
     {
-        ms = Cost(at, count, false); _ms += ms; if (Writes >= DieAtWrite) return 1167; if (Fail(at) is > 0 and var no) return no; if (Light) return 0;
+        ms = Cost(at, count, false); _ms += ms; if (Writes >= DieAtWrite) return 1167; if (Fail(at) is > 0 and var no) return no; if (Light) { _data[0] = 1; return 0; }
         if (_changed.TryGetValue(at, out var x)) { x.CopyTo(_data, 0); if (Garble) _data[99] ^= 1; } else { Array.Clear(_data); _data[0] = Mark(at); }
         return 0;
     }

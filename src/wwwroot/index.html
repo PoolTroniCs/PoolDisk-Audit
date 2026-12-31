@@ -14,12 +14,11 @@
     <div><h1>PoolDisk Audit</h1><span id="version"></span><small>By PoolTroniCs</small></div>
   </header>
   <button id="update" class="link">Procurar versão nova</button>
-  <div class="rail-head"><h2>Discos</h2><button id="refresh" class="link">Procurar discos</button></div>
+  <div class="rail-head"><h2>Discos</h2><button id="refresh" class="link">Atualizar lista</button></div>
   <nav id="disks" aria-label="Discos conectados"></nav>
   <p id="ejected" role="status" hidden></p>
   <button id="all" class="ghost">Analisar todos</button>
-  <div class="rail-grid"><button id="history" class="ghost">Histórico</button><button id="compare" class="ghost">Comparar</button><button id="watch" class="ghost">Vigia desligado</button><button id="guide" class="ghost">Ajuda</button></div>
-  <div class="rail-foot"><button id="sound" class="link" aria-pressed="true">Som ligado</button><button id="report2" class="link">Relatar problema</button></div>
+  <div class="rail-grid"><button id="history" class="ghost">Todos os discos</button><button id="compare" class="ghost">Comparar</button><button id="settings" class="ghost">Ajustes</button><button id="guide" class="ghost">Ajuda</button></div>
   <p id="admin" class="warn" hidden>Sem permissão de administrador: só a leitura do SMART funciona.</p>
 </aside>
 
@@ -35,13 +34,13 @@
       <div class="who"><span id="kind"></span><div><h2 id="name"></h2><p id="meta"></p><button id="nick" class="link">Dar apelido</button></div></div>
       <div class="actions" id="headSlot">
         <button id="more" class="ghost" aria-haspopup="menu">Opções</button>
-        <button id="audit" class="ghost strong">Auditoria Full</button>
+        <button id="audit" class="ghost strong">Auditoria com laudo</button>
         <button id="go" class="primary">Analisar</button>
       </div>
     </header>
     <p id="message" class="warn" role="status" hidden><span id="messageText"></span> <button id="report1" class="link">Enviar erro</button></p>
     <nav id="tabs" role="tablist" aria-label="Partes da tela">
-      <button role="tab" data-tab="result">Resultado</button><button role="tab" data-tab="flash" id="penTab" hidden>Pendrive</button><button role="tab" data-tab="parts">Partições</button><button role="tab" data-tab="tests">Testes</button><button role="tab" data-tab="files">Salvar arquivos</button><button role="tab" data-tab="wipe">Apagar e preparar</button><button role="tab" data-tab="past">Histórico e SMART</button>
+      <button role="tab" data-tab="result">Resultado</button><button role="tab" data-tab="tests">Testes</button><button role="tab" data-tab="files">Salvar arquivos</button><button role="tab" data-tab="parts">Partições</button><button role="tab" data-tab="wipe">Apagar e formatar</button><button role="tab" data-tab="past">Histórico</button>
     </nav>
 
     <div id="need" hidden><span>Essas opções abrem depois da análise.</span><button id="needGo" class="primary now">Analisar agora</button></div>
@@ -82,32 +81,24 @@
       </div>
       <div class="docs"><span>Guardar</span><button id="laudo" class="ghost">Laudo da auditoria</button><button id="pdf" class="ghost">Relatório PDF</button><button id="label" class="ghost">Etiqueta</button><button id="certificate" class="ghost">Certificado</button><button id="wrong" class="link">Veredito errado?</button></div>
     </div>
-    <div data-panel="flash"><h4>Pendrive e cartão de memória</h4><div class="tiles">
-        <div class="tool danger"><button id="flash" class="ghost danger">Testar pendrive</button><p></p></div>
-        <div class="tool danger"><button id="fixFlash" class="ghost danger">Consertar e formatar</button><p></p></div>
-        <div class="tool danger"><button id="kitPen" class="ghost danger">Formatar pra aparelho</button><p></p></div>
-        <div class="tool danger"><button id="isoPen" class="ghost danger">Pendrive de instalação</button><p></p></div>
-        <div class="tool"><button id="copyPen" class="ghost">Copiar e conferir</button><p></p></div>
-        <div class="tool"><button id="eject" class="ghost">Remover com segurança</button><p></p></div>
-      </div>
-    </div>
     <div data-panel="tests" id="tools">
-      <h4>Descobrir se o disco presta</h4><div class="tiles">
-        <div class="tool"><button id="quick" class="ghost">Diagnóstico rápido</button><p></p></div>
-        <div class="tool"><button id="read" class="ghost">Teste completo</button><p></p></div>
-        <div class="tool"><button id="stable" class="ghost">Estabilidade</button><p></p></div>
-        <div class="tool"><button id="self" class="ghost">Autoteste</button><p></p></div>
-      </div><h4>Tirar uma dúvida</h4><div class="tiles">
-        <div class="tool"><button id="write" class="ghost">Testar gravação</button><p></p></div>
-        <div class="tool"><button id="capacity" class="ghost">É falso?</button><p></p></div>
-        <div class="tool"><button id="copyTry" class="ghost">Copiar e conferir</button><p></p></div>
+      <h4>Começar por aqui</h4><div class="tiles">
+        <div class="tool danger"><button id="flash" class="ghost danger">Testar pendrive</button><p></p></div>
+        <div class="tool"><button id="quick" class="ghost">Teste rápido</button><p></p></div>
+        <div class="tool"><button id="read" class="ghost">Teste completo (só leitura)</button><p></p></div>
+      </div><h4>Mais testes</h4><div class="tiles">
+        <div class="tool"><small>Ele cai ou desconecta</small><button id="stable" class="ghost">Testar cabo e conexão</button><p></p></div>
+        <div class="tool"><small>Quero a opinião do próprio disco</small><button id="self" class="ghost">Teste interno do disco</button><p></p></div>
+        <div class="tool"><small>Quero saber se grava rápido</small><button id="write" class="ghost">Medir gravação</button><p></p></div>
+        <div class="tool"><small>Desconfio que é falso</small><button id="capacity" class="ghost">Conferir tamanho real</button><p></p></div>
+        <div class="tool"><small>Meus arquivos chegam inteiros?</small><button id="copyTry" class="ghost">Copiar e conferir</button><p></p></div>
       </div>
     </div>
-    <div data-panel="files"><h4>Tirar os arquivos daqui</h4><div class="tiles">
-        <div class="tool"><button id="recover" class="ghost">Recuperar arquivos</button><p></p></div>
-        <div class="tool"><button id="rescue" class="ghost">Resgatar</button><p></p></div>
-        <div class="tool"><button id="alien" class="ghost">Abrir Linux ou Xbox 360</button><p></p></div>
-        <div class="tool" id="imageSlot"><button id="image" class="ghost">Resgate pra arquivo</button><p></p></div>
+    <div data-panel="files"><h4>O que aconteceu com ele?</h4><div class="tiles">
+        <div class="tool"><small>Sumiu arquivo, ou o Windows pede pra formatar</small><button id="recover" class="ghost">Recuperar arquivos</button><p></p></div>
+        <div class="tool" id="imageSlot"><small>Trava, estala ou some da lista</small><button id="image" class="ghost">Salvar disco morrendo</button><p></p></div>
+        <div class="tool danger"><small>Está falhando, e tenho outro disco vazio</small><button id="rescue" class="ghost danger">Copiar pra outro disco</button><p></p></div>
+        <div class="tool"><small>O Windows não mostra as pastas</small><button id="alien" class="ghost">Abrir disco de Linux ou Xbox 360</button><p></p></div>
       </div>
     </div>
     <div data-panel="parts" id="partPanel">
@@ -122,13 +113,14 @@
         <div class="actions"><button id="partClear" class="ghost">Limpar</button><button id="partUndo" class="ghost">Desfazer a última</button><button id="partApply" class="primary now">Aplicar</button></div></section>
     </div>
     <div data-panel="wipe"><h4>Apagar</h4><div class="tiles">
-        <div class="tool danger"><button id="erase" class="ghost danger">Zerar disco</button><p></p></div>
-        <div class="tool"><button id="left" class="ghost">Ver restos</button><p></p></div>
+        <div class="tool danger"><small>Vou vender, doar ou começar do zero</small><button id="erase" class="ghost danger">Apagar disco inteiro</button><p></p></div>
+        <div class="tool"><small>Já apaguei e quero ter certeza</small><button id="left" class="ghost">Conferir se apagou mesmo</button><p></p></div>
       </div><h4>Deixar pronto pra usar</h4><div class="tiles">
-        <div class="tool danger"><button id="kit" class="ghost danger">Formatar pra aparelho</button><p></p></div>
-        <div class="tool danger"><button id="iso" class="ghost danger">Pendrive de instalação</button><p></p></div>
-        <div class="tool"><button id="prepare" class="ghost">Preparar disco</button><p></p></div>
-        <div class="tool"><button id="revive" class="ghost">Dar sobrevida</button><p></p></div>
+        <div class="tool"><small>Está vazio e não aparece no Explorador</small><button id="prepare" class="ghost">Deixar pronto pro Windows</button><p></p></div>
+        <div class="tool danger"><small>Vai pra PlayStation, Xbox, TV, carro ou Linux</small><button id="kit" class="ghost danger">Formatar pra aparelho</button><p></p></div>
+        <div class="tool danger"><small>Vou instalar Windows ou Linux</small><button id="iso" class="ghost danger">Pendrive de instalação</button><p></p></div>
+        <div class="tool danger"><small>O Windows não abre ou não formata</small><button id="fixFlash" class="ghost danger">Formatar pendrive com problema</button><p></p></div>
+        <div class="tool danger"><small>Só pra coisa que posso perder</small><button id="revive" class="ghost danger">Usar disco com defeito</button><p></p></div>
       </div>
     </div>
     <div data-panel="past">
@@ -142,7 +134,7 @@
   </div>
 </main>
 <dialog id="auditBox" aria-labelledby="auditBoxTitle">
-  <h3 id="auditBoxTitle">PoolDisk Auditoria Full</h3>
+  <h3 id="auditBoxTitle">PoolDisk Auditoria</h3>
   <p id="auditDisk"></p>
   <ol class="plain"><li>O disco se testa por dentro.</li><li>Leio e gravo em 100 regiões, em ordem sorteada.</li><li>Passo por todas as 1.000 partes do disco. Se der tempo, leio tudo.</li><li>Insisto em pontos aleatórios e comparo o SMART de antes e depois.</li></ol>
   <p id="auditWrite"></p>
@@ -206,7 +198,7 @@
   <div class="actions"><button id="labelNo" class="ghost">Cancelar</button><button id="labelYes" class="primary">Salvar PDF</button></div>
 </dialog>
 <dialog id="quickBox" aria-labelledby="quickTitle">
-  <h3 id="quickTitle">Diagnóstico rápido</h3>
+  <h3 id="quickTitle">Teste rápido</h3>
   <p id="quickDisk"></p>
   <p>Passa por 100 regiões do disco pra ver se ele trava, erra ou cai. Se o problema ficar claro, termina antes.</p>
   <fieldset class="options"><legend>Duração</legend>
@@ -233,7 +225,7 @@
   <div class="actions"><button id="stableNo" class="ghost">Cancelar</button><button id="stableYes" class="primary">Começar</button></div>
 </dialog>
 <dialog id="selfBox" aria-labelledby="selfTitle">
-  <h3 id="selfTitle">Autoteste do disco</h3>
+  <h3 id="selfTitle">Teste interno do disco</h3>
   <p id="selfDisk"></p>
   <p>O disco se testa por dentro, sem depender do cabo nem do Windows. <b>Não apaga nada.</b></p>
   <fieldset class="options"><legend>Qual teste</legend>
@@ -244,16 +236,16 @@
   <div class="actions"><button id="selfNo" class="ghost">Cancelar</button><button id="selfYes" class="primary">Começar</button></div>
 </dialog>
 <dialog id="rescueBox" aria-labelledby="rescueTitle">
-  <h3 id="rescueTitle">Resgatar este disco</h3>
+  <h3 id="rescueTitle">Copiar pra outro disco</h3>
   <p id="rescueDisk"></p>
   <p>Copio tudo que der pra outro disco. Primeiro o que lê bem, pulando os defeitos, e depois volto insistindo neles. <b>No disco ruim eu só leio.</b></p>
   <fieldset class="options"><legend>Pra onde copiar</legend><div id="rescueList"></div></fieldset>
   <p id="rescueWarn" class="warn">O disco de destino vai ser apagado por inteiro.</p>
   <ul class="plain"><li id="rescueNoResume">Sem o serial desse disco, não dá pra continuar depois se parar no meio.</li><li>Dá pra parar e continuar depois. Num disco muito ruim, pode levar dias.</li><li>Se ele faz barulho de estalo e tem algo insubstituível, desligue e procure uma empresa de recuperação: insistir pode piorar.</li></ul>
-  <div class="actions"><button id="rescueNo" class="ghost">Cancelar</button><button id="rescueYes" class="primary">Resgatar</button></div>
+  <div class="actions"><button id="rescueNo" class="ghost">Cancelar</button><button id="rescueYes" class="primary">Copiar pra outro disco</button></div>
 </dialog>
 <dialog id="imageBox" aria-labelledby="imageTitle">
-  <h3 id="imageTitle">Resgate pra arquivo</h3>
+  <h3 id="imageTitle">Salvar disco morrendo</h3>
   <p id="imageDisk"></p>
   <p>Pra disco morrendo. Copio tudo pra um arquivo em outro disco, e os seus arquivos saem da cópia, sem forçar mais o original. <b>No disco ruim eu só leio.</b></p>
   <ul class="plain"><li>Primeiro vem a lista de arquivos, depois fotos, documentos e o resto das pastas pessoais. O Windows e os programas ficam por último.</li><li>Cada pedaço é lido uma vez só. Se travar, espero o disco voltar e pulo aquele ponto.</li><li>Dá pra parar e continuar, até depois de desligar o PC.</li><li>Não analise nem teste esse disco antes: cada leitura pode ser uma das últimas.</li></ul>
@@ -312,6 +304,13 @@
     <table><thead><tr><th></th><th id="compareNameA"></th><th id="compareNameB"></th></tr></thead><tbody id="compareRows"></tbody></table></div>
   <div class="actions"><button id="compareNo" class="primary">Fechar</button></div>
 </dialog>
+<dialog id="settingsBox" aria-labelledby="settingsTitle">
+  <h3 id="settingsTitle">Ajustes</h3>
+  <div class="setting"><div><b>Vigia</b><small>Avisa quando a saúde de um disco piora.</small></div><button id="watch" class="ghost">Vigia desligado</button></div>
+  <div class="setting"><div><b>Som</b><small>Toca quando um trabalho termina.</small></div><button id="sound" class="ghost" aria-pressed="true">Som ligado</button></div>
+  <div class="setting"><div><b>Achou um erro?</b><small>Você vê o texto antes de mandar.</small></div><button id="report2" class="ghost">Relatar problema</button></div>
+  <div class="actions"><button id="settingsNo" class="primary">Fechar</button></div>
+</dialog>
 <dialog id="watchBox" aria-labelledby="watchTitle">
   <h3 id="watchTitle">Vigia</h3>
   <p>Olha a saúde dos discos deste PC a cada 30 minutos e avisa perto do relógio quando algum piora. Só lê, e não acorda HD que está dormindo.</p>
@@ -333,12 +332,12 @@
   <div class="actions"><button id="readNo" class="ghost">Cancelar</button><button id="readAgain" class="ghost" hidden>Começar do zero</button><button id="readYes" class="primary">Começar</button></div>
 </dialog>
 <dialog id="reviveBox" aria-labelledby="reviveTitle">
-  <h3 id="reviveTitle">Dar sobrevida</h3>
+  <h3 id="reviveTitle">Usar disco com defeito</h3>
   <p id="reviveDisk"></p>
   <p>Pra usar um disco com defeito por mais um tempo, <b>só com coisa que você pode perder</b>. Não conserta peça gasta, e ele pode parar sem avisar.</p>
   <ul class="plain"><li>Preciso antes de um zeramento completo e de uma leitura do disco inteiro, pra saber onde estão os problemas.</li><li>Regravo cada ponto ruim 3 vezes, pro disco trocar os setores pela reserva dele, e leio de volta.</li><li>Em HD, isolo o que continuou ruim e os trechos lentos. Se sobrar espaço bom dos dois lados, crio mais de uma partição. Em SSD, deixo 10% livre pra controladora.</li><li>Isolar evita a parte ruim, mas não para o desgaste. O nome no Explorador fica SOBREVIDA, e o veredito nunca volta pra verde.</li></ul>
   <p id="reviveInfo"></p>
-  <div class="actions"><button id="reviveNo" class="ghost">Cancelar</button><button id="reviveYes" class="primary">Dar sobrevida</button></div>
+  <div class="actions"><button id="reviveNo" class="ghost">Cancelar</button><button id="reviveYes" class="primary">Usar disco com defeito</button></div>
 </dialog>
 <div id="menu" role="menu" hidden></div>
 <dialog id="outBox" aria-labelledby="outTitle">
@@ -382,7 +381,7 @@
   <div class="actions"><button id="kitNo" class="ghost">Cancelar</button><button id="kitYes" class="primary">Formatar</button></div>
 </dialog>
 <dialog id="alienBox" aria-labelledby="alienTitle">
-  <h3 id="alienTitle">Abrir Linux ou Xbox 360</h3>
+  <h3 id="alienTitle">Abrir disco de Linux ou Xbox 360</h3>
   <p id="alienDisk"></p>
   <div id="alienSpots" role="group" aria-label="Partições"></div>
   <div id="alienOpen" hidden>
@@ -442,7 +441,7 @@
   <div class="actions"><button id="partNo" class="ghost">Cancelar</button><button id="partYes" class="primary">Colocar no plano</button></div>
 </dialog>
 <dialog id="prepareBox" aria-labelledby="prepareTitle">
-  <h3 id="prepareTitle">Preparar disco pra uso</h3>
+  <h3 id="prepareTitle">Deixar pronto pro Windows</h3>
   <p id="prepareDisk"></p>
   <p id="prepareResume" class="warn">Tem um zeramento parado nesse disco. Se preparar agora, não dá mais pra continuar, e o que não foi zerado pode ser recuperado.</p>
   <fieldset class="options"><legend>Formato</legend>
