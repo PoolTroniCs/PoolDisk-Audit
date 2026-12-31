@@ -21,6 +21,7 @@ public static class PartitionRunner
         var now = Partitions.Read(disk);
         if (now.Stamp != stamp) throw new AppException("As partições mudaram depois que você montou o plano. Não mexi em nada: confira o desenho de novo.");
         Partitions.PlanAll(now, steps); // tudo tem que caber antes de começar a primeira
+        if (Taken(now, steps, DriveInfo.GetDrives().Select(d => d.Name[0])) is { } used) throw new AppException($"Não mexi em nada: a letra {used}: já está em uso em outro disco. Escolha outra letra.");
         if (steps[0].Op == "init") await Task.Run(() => Preparer.RequireEmpty(disk), ct);
         // O Windows só sabe o mínimo olhando o disco. Pergunta antes, pra não apagar a primeira e travar na segunda.
         foreach (var s in steps) if (s.Op == "resize" && now.Parts.Find(p => p.Start == s.Start) is { System: "NTFS" } p && s.Length < p.Length && await SmallestAsync(disk, p) is var min && s.Length < min)
@@ -50,6 +51,14 @@ public static class PartitionRunner
         }
         return steps.Count;
         static string Done(int n) => n == 1 ? "A primeira mudança ficou pronta" : $"As {n} primeiras mudanças ficaram prontas";
+    }
+
+    /// <summary>A primeira letra pedida que já é de outro disco. As deste disco não contam, porque o próprio plano pode liberar.</summary>
+    public static char? Taken(DiskLayout now, IReadOnlyList<PartStep> steps, IEnumerable<char> inUse)
+    {
+        var others = inUse.Select(char.ToUpperInvariant).Except(now.Parts.Where(p => p.Letter.Length > 0).Select(p => char.ToUpperInvariant(p.Letter[0]))).ToHashSet();
+        foreach (var s in steps) if (s.Letter is { Length: > 0 } l && others.Contains(char.ToUpperInvariant(l[0]))) return char.ToUpperInvariant(l[0]);
+        return null;
     }
 
     private static async Task MoveAsync(DiskInfo disk, PartInfo part, long to, List<PartStep> then, MoveStore? moves, Action<Live> live, CancellationToken ct)

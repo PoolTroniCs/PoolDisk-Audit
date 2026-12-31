@@ -1148,6 +1148,8 @@ Check("Soltar: porta SATA fixa não bloqueia", HotSwap.WhyNot(new("i", 60, "M", 
     const long M = 1 << 20; string Nope(Action a) { try { a(); return ""; } catch (AppException e) { return e.Message; } }
     PartInfo Pt(long at, long mb, string sys, string letter, string kind = "Dados", string? guard = null) => new(at * M, mb * M, kind, sys, "", letter, 10 * M, guard);
     var old = new DiskLayout("GPT", 10_000 * M, false, false, [Pt(1, 100, "", "", "Inicialização", "Essa partição é do sistema."), Pt(200, 1000, "NTFS", "E"), Pt(3000, 500, "exFAT", "F"), Pt(5000, 400, "", "", "Linux")]);
+    PartStep Give(string op, string l) => new(op, 6000 * M, 100 * M, "NTFS", "X", l);
+    Check("letra usada por outro disco é recusada antes de começar", PartitionRunner.Taken(old, [Give("create", "G"), Give("create", "d")], "CDEF") == 'D' && PartitionRunner.Taken(old, [Give("create", "G")], "CDEF") is null && PartitionRunner.Taken(old, [Give("letter", "E")], "CDEF") is null && PartitionRunner.Taken(old, [Give("create", "")], "CDEF") is null);
     Check("Apagar todas: leva também as de inicialização", Partitions.Plan(old, new("clear")).Parts.Count == 0);
     Check("Apagar todas: nunca no disco do Windows", Nope(() => Partitions.Plan(old with { Windows = true }, new("clear"))).Contains("Windows"));
     Check("Apagar todas: respeita partição em uso", Nope(() => Partitions.Plan(old with { Parts = [Pt(1, 100, "NTFS", "E", guard: "Seus Documentos estão nela.")] }, new("clear"))).Contains("Documentos"));
