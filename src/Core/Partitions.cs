@@ -69,7 +69,8 @@ public static partial class Partitions
         switch (s.Op)
         {
             case "delete":
-                Loose(d, part); parts.RemoveAt(i); break;
+                Loose(d, part); if (part.Start < 512) throw new AppException("Esse disco não tem tabela de verdade: a partição é ele inteiro. Use Consertar e formatar ou Zerar disco."); // o Windows inventa uma
+                parts.RemoveAt(i); break;
             case "format":
                 Loose(d, part); Format(s.System, part.Length);
                 parts[i] = part with { System = s.System!, Label = Preparer.Label(s.Name, s.System == "FAT32" ? "exFAT" : s.System!), Used = 0 }; break;

@@ -32,6 +32,7 @@ function acts(disk, s, p) {
   if (p.raw) return disk.flash ? [[$('fixFlash').textContent, () => doAsk('fixFlash')]] : [['Criar tabela GPT', () => add(id, { op: 'init', system: 'GPT' })], disk.size <= 2 ** 41 && ['Criar tabela MBR', () => add(id, { op: 'init', system: 'MBR' })]].filter(Boolean);
   if (p.gap) return d.extended || (d.style === 'MBR' && d.parts.length >= 4) ? [] : [['Criar partição', open('create')]];
   if (p.fresh) return [];
+  if (disk.flash && !p.system && p.kind === 'Dados' && !p.guard) return [[$('fixFlash').textContent, () => doAsk('fixFlash'), 'now']]; // pendrive que o Windows não abre: refaz tudo de uma vez
   const free = !p.guard && !d.windows, el = elastic(d, p), still = !s.part.steps.length;
   return [el && ['Mudar tamanho', open('resize')], el && !(d.style === 'MBR' && d.parts.length >= 4) && ['Dividir', open('split')],
     p.letter && ['NTFS', 'exFAT', 'FAT32'].includes(p.system) && ['Trocar nome', open('label')], !p.guard && p.system && [p.letter ? 'Trocar letra' : 'Dar uma letra', open('letter')],
@@ -63,7 +64,9 @@ function drawParts(disk, s) {
   $('partActs').replaceChildren(...a.map(([name, run, tone], i) => { const b = el('button', name, tone === 'now' ? 'primary now' : (at.gap || at.raw) && !i ? 'primary now' : 'ghost' + (tone ? ' danger' : '')); b.onclick = run; return b; }));
   $('partWhy').textContent = at.fresh ? 'Ela ainda só existe no desenho. Pra mudar de ideia, use Desfazer.' : at.guard && !at.gap ? `${at.guard} Por isso não apago nem formato.` : d.windows && !at.gap && !at.raw ? 'No disco do Windows eu não apago nem formato nada.'
     : at.raw ? (disk.flash ? '' : 'GPT serve pra quase tudo. MBR é só pra aparelho ou PC antigo.') : at.gap ? (a.length || blocked(disk, s) ? '' : d.extended ? 'Esse disco usa partição estendida, um jeito antigo. Ainda não crio nada nele.' : 'MBR só aceita 4 partições. Apague uma pra criar outra.')
+    : disk.flash && !at.system && at.kind === 'Dados' ? 'O Windows não consegue abrir. Se tem arquivo importante, use Recuperar arquivos antes: consertar apaga tudo.'
     : !elastic(d, at) && at.system ? 'Só NTFS muda de tamanho sem perder arquivos.' : elastic(d, at) && room(d, at) === at.length ? 'Pra aumentar, precisa ter espaço livre logo depois dela.' : elastic(d, at) ? 'Dá pra arrastar a borda dela no desenho.' : '';
+  say($('partWhy'), $('partWhy').textContent); // nome de ferramenta vira botão
   $('partWhy').hidden = !$('partWhy').textContent;
   $('partPlan').hidden = !x.steps.length; $('partSteps').replaceChildren(...x.says.map((t, i) => el('li', t, ['delete', 'format'].includes(x.steps[i].op) ? 'bad' : null)));
 }
@@ -168,7 +171,7 @@ $('partYes').onclick = () => {
   else if (mode === 'split') add(id, { op: 'resize', start: p.start, length: p.length - at }, { op: 'create', start: p.start + p.length - at, length: at, system, name, letter });
   else add(id, { op: mode, start: p.start, length: mode === 'resize' ? at : 0, system: mode === 'format' ? system : null, name, letter });
 };
-$('partUndo').onclick = () => { const x = of(current).part, cut = x.steps.at(-1).op === 'create' && x.steps.at(-2)?.op === 'resize' && x.steps.at(-2).start + x.steps.at(-2).length === x.steps.at(-1).start ? -2 : -1; plan(current, x.steps.slice(0, cut)); };
+$('partUndo').onclick = () => { const x = of(current).part; if (!x?.steps.length) return; const cut = x.steps.at(-1).op === 'create' && x.steps.at(-2)?.op === 'resize' && x.steps.at(-2).start + x.steps.at(-2).length === x.steps.at(-1).start ? -2 : -1; plan(current, x.steps.slice(0, cut)); };
 $('partClear').onclick = () => plan(current, []);
 $('partApply').onclick = () => {
   const id = current, s = of(id), x = s.part, dead = x.steps.map((q, i) => ['delete', 'format'].includes(q.op) ? x.says[i] : null).filter(Boolean), { steps, stamp } = x;
