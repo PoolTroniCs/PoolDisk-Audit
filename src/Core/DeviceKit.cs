@@ -1,6 +1,6 @@
 namespace PoolDiskAudit.Core;
 
-/// <param name="System">FAT32, exFAT, NTFS, ext4, VAZIO (sem partição) ou AUTO (FAT32 até 32 GB, exFAT acima).</param>
+/// <param name="System">FAT32, exFAT, NTFS, ext4, VAZIO (sem partição) AUTO (FAT32 até 32 GB, exFAT acima) ou FAT32+ (FAT32 até 2 TB, exFAT acima).</param>
 public sealed record Kit(string Id, string Group, string Name, string About, string System, string[] Folders, string[] Steps, int Min = 0, int Max = 0, string Limit = "");
 
 /// <summary>Deixa o disco do jeito que cada aparelho espera.</summary>
@@ -9,17 +9,11 @@ public static class DeviceKit
     private const string Later = "Quando ligar, o próprio aparelho vai pedir pra formatar. Pode aceitar: ele usa um formato só dele, que o Windows não abre.";
     public static readonly Kit[] All =
     [
-        new("ps5up", "PlayStation", "PS5: atualizar ou reinstalar", "Pendrive com as pastas que o PS5 procura.", "AUTO", [@"PS5\UPDATE"], ["Baixe o arquivo do PS5 no site oficial da PlayStation.", @"Ponha ele em PS5\UPDATE, com o nome PS5UPDATE.PUP.", "Ligue o PS5 no modo de segurança: com ele desligado, segure o botão até o segundo bipe.", "Escolha atualizar pelo USB. A opção de reinstalar apaga tudo do console."], 2),
-        new("ps4up", "PlayStation", "PS4: atualizar ou reinstalar", "Pendrive com as pastas que o PS4 procura.", "AUTO", [@"PS4\UPDATE"], ["Baixe o arquivo do PS4 no site oficial da PlayStation. Pra disco novo, é o de reinstalação, que é maior.", @"Ponha ele em PS4\UPDATE, com o nome PS4UPDATE.PUP.", "Ligue o PS4 no modo de segurança: com ele desligado, segure o botão até o segundo bipe.", "Escolha atualizar pelo USB. A opção de reinstalar apaga tudo do console."], 2),
-        new("ps3up", "PlayStation", "PS3: atualizar", "O PS3 só lê FAT32.", "FAT32", [@"PS3\UPDATE"], ["Baixe o arquivo do PS3 no site oficial da PlayStation.", @"Ponha ele em PS3\UPDATE, com o nome PS3UPDAT.PUP.", "No PS3, abra Configurações, Atualização do sistema e escolha a mídia de armazenamento."], 1),
-        new("psplay", "PlayStation", "PS4 e PS5: guardar jogos por USB", "De 250 GB a 8 TB, ligado direto no console, sem hub.", "exFAT", [], ["Ligue numa porta USB rápida do console.", Later, "Jogo de PS4 roda direto dele. Jogo de PS5 só fica guardado: pra jogar, precisa voltar pro PS5."], 250, 8000, "O PlayStation só aceita de 250 GB a 8 TB."),
-        new("ps4in", "PlayStation", "PS4: trocar o disco de dentro", "Deixa o disco sem nenhuma partição, como novo.", "VAZIO", [], ["Se ele já foi de um PS4, use Zerar disco antes: o console pode trazer de volta as partições antigas.", "Monte o disco no PS4.", "Use um pendrive feito aqui em \"PS4: atualizar ou reinstalar\", com o arquivo de reinstalação."], 160),
+        new("ps", "PlayStation", "PLAYSTATIONS", "PS3, PS4 e PS5: atualizar, reinstalar ou guardar jogos.", "FAT32+", [@"PS3\UPDATE", @"PS4\UPDATE", @"PS5\UPDATE"], ["Pra atualizar ou reinstalar: baixe o arquivo no site oficial da PlayStation e ponha na pasta do seu console, que eu já criei.", @"O nome tem que ser PS3UPDAT.PUP em PS3\UPDATE, PS4UPDATE.PUP em PS4\UPDATE ou PS5UPDATE.PUP em PS5\UPDATE.", "No PS4 e no PS5, com ele desligado, segure o botão até o segundo bipe e escolha atualizar pelo USB. No PS3, abra a Atualização do sistema. Reinstalar apaga tudo do console.", "Pra guardar jogos no PS4 ou PS5: use de 250 GB a 8 TB, ligado direto no console, e aceite quando ele pedir pra formatar.", "Pra trocar o disco de dentro do PS4: se esse disco já foi de um PS4, use Zerar disco antes."], 2),
         new("xoneup", "Xbox", "Xbox One e Series: atualizar", "Aqui o Xbox exige NTFS.", "NTFS", [], ["Baixe a atualização offline (OSU1) no site oficial do Xbox.", "Abra o .zip e copie a pasta $SystemUpdate pra raiz do pendrive, fora de outra pasta.", "Ligue o Xbox na solução de problemas de inicialização e escolha a atualização offline."], 6, 0, "Precisa de pelo menos 6 GB."),
         new("xoneplay", "Xbox", "Xbox One e Series: guardar jogos", "A partir de 128 GB e USB 3.0.", "NTFS", [], ["Ligue numa porta USB do console.", Later, "Jogo de Xbox One roda direto dele. Os feitos pro Series só ficam guardados."], 120, 0, "O Xbox só aceita a partir de 128 GB."),
-        new("x360up", "Xbox", "Xbox 360: atualizar", "O 360 só lê FAT32.", "FAT32", [], ["Baixe a atualização do Xbox 360 no site oficial do Xbox.", "Abra o .zip e copie a pasta $SystemUpdate pra raiz do pendrive.", "Com o 360 desligado, ponha o pendrive e ligue."], 1),
-        new("x360play", "Xbox", "Xbox 360: guardar jogos", "Até 2 TB.", "FAT32", [], ["No 360, abra Configurações, Sistema, Armazenamento.", "Escolha o dispositivo USB e mande configurar. Ele cria as pastas dele e reserva o espaço dos jogos.", "Depois disso, ligue de volta no PC e use Abrir Linux ou Xbox 360 pra ver e copiar o que tem dentro."], 1, 2000, "O Xbox 360 aceita até 2 TB."),
-        new("switch", "Nintendo", "Switch: cartão microSD", "FAT32 funciona em qualquer versão do console.", "FAT32", [], ["Ponha o cartão com o Switch desligado.", "O Switch 2 só guarda jogos em microSD Express."], 0, 2000, "O cartão pode ter até 2 TB."),
-        new("wiiu", "Nintendo", "Wii U: guardar jogos", "Até 2 TB. Depois ele só serve naquele Wii U.", "FAT32", [], ["Ligue na porta USB do Wii U.", Later], 0, 2000, "O Wii U aceita até 2 TB."),
+        new("x360up", "Xbox", "Xbox 360: atualizar", "Pendrive comum em FAT32, com os arquivos à vista.", "FAT32", [], ["Baixe a atualização do Xbox 360 no site oficial do Xbox.", "Abra o .zip e copie a pasta $SystemUpdate pra raiz do pendrive.", "Com o 360 desligado, ponha o pendrive e ligue."], 1),
+        new("x360play", "Xbox", "Xbox 360: saves e jogos", "Área escondida do Xbox. Eu preparo, o console termina e eu abro os arquivos.", "FAT32", [], ["No 360, abra Configurações, Sistema, Armazenamento, escolha o dispositivo USB e mande configurar. É rápido e só se faz uma vez.", "Essa parte tem que ser no console: ele assina a área escondida com uma chave que só ele tem.", "Ligue de volta no PC: eu reconheço sozinho e mostro o botão pra abrir os saves e jogos."], 1, 2000, "O Xbox 360 aceita até 2 TB."),
         new("linux", "Computador", "Linux: guardar arquivos", "Formato ext4, o do próprio Linux. O Windows não abre.", "ext4", [], ["Ligue no Linux: ele aparece como disco comum.", "No Windows ele fica sem letra. Se pedir pra formatar, clique em Cancelar."], 1),
         new("linuxin", "Computador", "Linux: instalar nesse disco", "Deixa sem nenhuma partição. O instalador cria as dele.", "VAZIO", [], ["Abra o instalador do Linux e escolha usar o disco inteiro.", "Confira o tamanho do disco lá, pra não apagar outro."], 16),
         new("mac", "Computador", "Windows, Mac e Linux juntos", "exFAT, que os três leem e gravam.", "exFAT", [], ["Sempre ejete antes de tirar: o exFAT sofre mais se for arrancado."]),
@@ -29,11 +23,11 @@ public static class DeviceKit
     ];
 
     public static Kit Find(string id) => Array.Find(All, k => k.Id == id) ?? throw new AppException("Não conheço esse aparelho.");
-    public static string SystemFor(Kit k, long size) => k.System == "AUTO" ? size <= 33L << 30 ? "FAT32" : "exFAT" : k.System;
+    public static string SystemFor(Kit k, long size) => k.System == "FAT32+" ? size <= 2L << 40 ? "FAT32" : "exFAT" : k.System == "AUTO" ? size <= 33L << 30 ? "FAT32" : "exFAT" : k.System;
     public static string? WhyNot(Kit k, DiskInfo d)
     {
         var gb = d.Size / 1e9;
-        return gb < k.Min * .93 || k.Max > 0 && gb > k.Max * 1.03 ? k.Limit.Length > 0 ? k.Limit : $"Precisa de pelo menos {k.Min} GB." : k.Id == "ps4in" && d.Flash ? "Isso é pra HD ou SSD, não pra pendrive." : null;
+        return gb < k.Min * .93 || k.Max > 0 && gb > k.Max * 1.03 ? k.Limit.Length > 0 ? k.Limit : $"Precisa de pelo menos {k.Min} GB." : null;
     }
 
     /// <returns>A letra, ou vazio quando o Windows não abre.</returns>

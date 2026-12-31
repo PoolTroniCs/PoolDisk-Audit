@@ -1599,7 +1599,7 @@ internal sealed class MainForm : Form
         });
         foreach (var gone in _found.Keys.Except(disks.Select(d => d.Id)).ToList()) if (!_running.ContainsKey(gone)) _found.TryRemove(gone, out _);
         foreach (var gone in _keys.Keys.Except(disks.Select(d => d.Id)).ToList()) _keys.TryRemove(gone, out _); // no mesmo adaptador pode entrar outro disco
-        Send(new { type = "disks", disks, moving = disks.Where(d => d.Number >= 0 && _moves.Has(RescueState.TargetOf(d))).Select(d => d.Id) });
+        Send(new { type = "disks", disks, xbox = await Task.Run(() => disks.Where(d => d.Number >= 0 && Explorer.FromXbox(d)).Select(d => d.Id).ToList()), moving = disks.Where(d => d.Number >= 0 && _moves.Has(RescueState.TargetOf(d))).Select(d => d.Id) });
         SendNicks(); RefreshDrops(disks.Where(d => d.Number >= 0).ToList());
         _ = Task.Run(() => IdentifyAsync(disks.Where(d => d.Number >= 0 && !_imaging.ContainsKey(d.Id)).ToList()));
     }

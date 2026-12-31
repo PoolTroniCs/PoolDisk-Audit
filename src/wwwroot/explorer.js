@@ -22,7 +22,7 @@ function receiveSpots(m) {
 function alienNone(m) {
   const plain = m.plain ?? [], fat = plain.find(p => p.system === 'FAT32' && /xbox/i.test(p.label)) ?? plain.find(p => p.system === 'FAT32'), ready = fat && /xbox/i.test(fat.label), out = [];
   const again = el('button', 'Procurar de novo', 'ghost'); again.onclick = () => openAgain(m.id);
-  if (ready) out.push(el('p', `Esse disco está pronto pro Xbox 360 (${fat.letter}:, FAT32), mas ainda está sem as pastas do console. Quem cria elas é o próprio 360:`));
+  if (ready) out.push(el('p', `Esse disco está pronto pro Xbox 360 (${fat.letter}:, FAT32), mas ainda está sem as pastas do console. Quem cria elas é o próprio 360, porque ele assina a área escondida com uma chave que só ele tem:`));
   else if (plain.length) out.push(el('p', 'Aqui não tem Linux nem Xbox 360. Esse disco o próprio Windows já abre.'));
   else out.push(el('p', 'Não achei pasta de Linux nem de Xbox 360 nesse disco. HD interno de PlayStation é criptografado, então nenhum programa de PC abre.'));
   if (ready) { const how = el('ol', null, 'steps'); how.append(...['Ligue ele no Xbox 360 e abra Configurações, Sistema, Armazenamento.', 'Escolha o dispositivo USB e mande configurar.', 'Traga de volta pro PC e clique em Procurar de novo. Aí as pastas aparecem aqui.'].map(t => el('li', t))); out.push(how, again); }

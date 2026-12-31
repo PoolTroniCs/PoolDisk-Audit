@@ -1120,10 +1120,10 @@ Check("Soltar: porta SATA fixa não bloqueia", HotSwap.WhyNot(new("i", 60, "M", 
     Check("Linux: o tipo passa de uma tabela pra outra", DiskTable.Twin(fromGpt, false, "", M)[32] == 0x83 && DiskTable.Twin(fromMbr, true, "", M).AsSpan(32, 16).SequenceEqual(tux));
 
     DiskInfo Dk(double gb, DiskKind k = DiskKind.Hdd) => new("k", 60, "M", "S", (long)(gb * 1e9), "USB", k, false, []);
-    Check("Aparelho: PS5 com pendrive de 32 usa FAT32 e grande usa exFAT", DeviceKit.SystemFor(DeviceKit.Find("ps5up"), 31457280000) == "FAT32" && DeviceKit.SystemFor(DeviceKit.Find("ps5up"), 64_000_000_000) == "exFAT");
-    Check("Aparelho: PlayStation só de 250 GB a 8 TB", DeviceKit.WhyNot(DeviceKit.Find("psplay"), Dk(120)) is not null && DeviceKit.WhyNot(DeviceKit.Find("psplay"), Dk(240)) is null && DeviceKit.WhyNot(DeviceKit.Find("psplay"), Dk(8001)) is null && DeviceKit.WhyNot(DeviceKit.Find("psplay"), Dk(10000)) is not null);
+    Check("Aparelho: PlayStation é uma opção só, com as 3 pastas, em FAT32 até 2 TB", DeviceKit.All.Where(k => k.Group == "PlayStation").ToList() is [{ Name: "PLAYSTATIONS", Folders.Length: 3 } ps] && DeviceKit.SystemFor(ps, 31457280000) == "FAT32" && DeviceKit.SystemFor(ps, 2_000_398_934_016) == "FAT32" && DeviceKit.SystemFor(ps, 4_000_787_030_016) == "exFAT" && DeviceKit.WhyNot(ps, Dk(4000)) is null);
+    Check("Aparelho: Nintendo saiu, e o Xbox 360 tem 2 modos", !DeviceKit.All.Any(k => k.Group == "Nintendo") && DeviceKit.All.Count(k => k.Name.StartsWith("Xbox 360")) == 2);
     Check("Aparelho: Xbox de 128 GB pra cima, 360 até 2 TB", DeviceKit.WhyNot(DeviceKit.Find("xoneplay"), Dk(64)) is not null && DeviceKit.WhyNot(DeviceKit.Find("xoneplay"), Dk(128)) is null && DeviceKit.WhyNot(DeviceKit.Find("x360play"), Dk(4000)) is not null);
-    Check("Aparelho: nenhum repetido, e FAT32 nunca passa de 2 TB", DeviceKit.All.Select(k => k.Id).Distinct().Count() == DeviceKit.All.Length && DeviceKit.All.Where(k => k.System == "FAT32").All(k => DeviceKit.WhyNot(k, Dk(3000)) is not null || k.Max == 0 && k.Id is "ps3up" or "x360up"));
+    Check("Aparelho: nenhum repetido, e FAT32 nunca passa de 2 TB", DeviceKit.All.Select(k => k.Id).Distinct().Count() == DeviceKit.All.Length && DeviceKit.All.Where(k => k.System == "FAT32").All(k => DeviceKit.WhyNot(k, Dk(3000)) is not null || k.Max == 0 && k.Id is "x360up"));
 
     // Partição perdida: uma FAT32 e uma NTFS de mentira, e um resto que só tem o primeiro setor
     var drum = new byte[600 * M]; void Fat(long at, long len, bool list) { var p = FlashFormatter.PlanFat32(len, "ACHEI"); foreach (var (o, data) in p.Parts) if (list || o == 0) data.CopyTo(drum, at + o); }
@@ -1191,6 +1191,21 @@ Check("Soltar: porta SATA fixa não bloqueia", HotSwap.WhyNot(new("i", 60, "M", 
     Check("Xbox 360: apaga a pasta inteira", Explorer.Delete(Open360(), "/", ["Jogos (2)"], default) == 2 && Open360().List("/").Count == 1); var lost360 = 0;
     for (var c = 1; c <= 60; c++) { ram360.Fuse = c % 9; try { Open360().CopyIn("/", "n" + c, new MemoryStream(new byte[c * 900]), c * 900, DateTime.Now, _ => { }, default); } catch (AppException) { } ram360.Fuse = -1; if (Open360().List("/Jogos") is not [{ Name: "a.bin", Size: 50000 }]) lost360++; }
     Check("Xbox 360: 60 cortes de luz sem perder nada", lost360 == 0); Directory.Delete(home360, true);
+
+    // Disco montado aqui na mão, pela conta que Velocity, xbox-winfsp, reversefs e QEMU-360 usam: (blocos + 1) x entrada, arredondado pra 4 KB
+    foreach (var mb in new[] { 24, 32, 64, 100, 128, 1024, 1500 })
+    {
+        long size = (long)mb << 20; const int block = 16384; var entries = size / block + 1; var wide = entries >= 0xFFF0 ? 4 : 2; var data = 4096 + (entries * wide + 4095) / 4096 * 4096; var raw360 = new byte[size]; var root = raw360.AsSpan((int)data, block); root.Fill(0xFF);
+        "XTAF"u8.CopyTo(raw360); raw360[10] = 0; raw360[11] = 32; raw360[15] = 1; void Fat(int c, uint v) { if (wide == 4) System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(raw360.AsSpan(4096 + c * 4), v); else System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(raw360.AsSpan(4096 + c * 2), (ushort)v); }
+        Fat(0, 0xFFFFFFF8); Fat(1, 0xFFFFFFFF); Fat(2, 0xFFFFFFFF); root[0] = 4; root[1] = 0; "save"u8.CopyTo(root[2..]); root[44] = root[45] = root[46] = 0; root[47] = 2; root[48] = root[49] = root[50] = 0; root[51] = 5; "HELLO"u8.CopyTo(raw360.AsSpan((int)data + block));
+        var real360 = Fatx.Open(new Ledger(new Fused(raw360), 0, size, null)); var text360 = new MemoryStream(); var names360 = real360?.List("/").Select(x => x.Name).ToList() ?? []; if (names360.Count == 1) real360!.CopyOut("/save", text360, _ => { }, default);
+        Check($"Xbox 360: lê disco de {mb} MB feito pela conta dos outros programas", names360 is ["save"] && System.Text.Encoding.ASCII.GetString(text360.ToArray()) == "HELLO");
+    }
+    {
+        // Espaço ocupado que não é de ninguém: não grava
+        var odd360 = new Fused(new byte[32 << 20]); Fatx.Format(new Ledger(odd360, 0, 32 << 20, null), 16384); odd360.Bytes.AsSpan(4096 + 4, 400).Fill(0xFF); var refused = ""; var logOdd = Path.GetTempFileName(); try { Fatx.Open(new Ledger(odd360, 0, 32 << 20, logOdd))!.MakeFolder("/", "x"); } catch (AppException e) { refused = e.Message; } File.Delete(logOdd);
+        Check("Xbox 360: não grava quando a conta não fecha", refused.Contains("só dá pra ler"));
+    }
 
     var box = Partitions.Flat([(1, 100, "Dados"), (200, 500, "Estendida"), (210, 100, "Dados"), (320, 50, "Linux")]); Check("Estendida: some do desenho quando tem partição dentro", box.Count == 3 && box.All(r => r.Kind != "Estendida"));
     Check("Estendida: vazia aparece", Partitions.Flat([(1, 100, "Dados"), (200, 500, "Estendida")]).Count == 2);
@@ -1378,7 +1393,7 @@ sealed class CutDisk(long size, Random rnd) : IBlocks
 /// <summary>Memória que falta luz depois de algumas gravações, com a última pela metade.</summary>
 sealed class Fused(byte[] d) : IBlocks
 {
-    public int Fuse = -1; private readonly byte[] _io = new byte[RawIo.Size]; public Span<byte> Data => _io; public int Flush() => Fuse == 0 ? 1 : 0;
+    public int Fuse = -1; public byte[] Bytes => d; private readonly byte[] _io = new byte[RawIo.Size]; public Span<byte> Data => _io; public int Flush() => Fuse == 0 ? 1 : 0;
     public int Read(long at, int n) { if (at < 0 || at + n > d.Length) return 38; d.AsSpan((int)at, n).CopyTo(_io); return 0; }
     public int Write(long at, int n) { if (Fuse == 0) return 1; if (at < 0 || at + n > d.Length) return 38; if (Fuse > 0 && --Fuse == 0) { _io.AsSpan(0, n / 1024 * 512).CopyTo(d.AsSpan((int)at)); return 1; } _io.AsSpan(0, n).CopyTo(d.AsSpan((int)at)); return 0; }
 }

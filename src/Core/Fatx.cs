@@ -13,7 +13,8 @@ public sealed class Fatx : AlienVolume
     private static uint U32(ReadOnlySpan<byte> b, int o) => BinaryPrimitives.ReadUInt32BigEndian(b[o..]);
     private Fatx(Ledger l, int cluster, uint root) : base(l)
     {
-        _cluster = cluster; _root = root; var count = l.Length / cluster; _wide = count >= 0xFFF0 ? 4 : 2; _data = 4096 + (count * _wide + 4095) / 4096 * 4096; _last = (uint)((l.Length - _data) / cluster);
+        // A tabela tem um lugar a mais que os blocos: o zero, reservado. Sem ele, em alguns tamanhos tudo sairia 4 KB fora do lugar.
+        _cluster = cluster; _root = root; var count = l.Length / cluster + 1; _wide = count >= 0xFFF0 ? 4 : 2; _data = 4096 + (count * _wide + 4095) / 4096 * 4096; _last = (uint)((l.Length - _data) / cluster);
     }
     public static Fatx? Open(Ledger l)
     {
@@ -70,7 +71,9 @@ public sealed class Fatx : AlienVolume
     private void Trust()
     {
         if (_checked) return; var seen = new HashSet<uint>(); void Own(uint first, long size, bool folder) { if (first == 0 && size == 0 && !folder) return; var c = Chain(first); if (!folder && c.Count != (size + _cluster - 1) / _cluster && !(size == 0 && c.Count == 1)) throw Broken(); foreach (var x in c) if (!seen.Add(x)) throw Broken(); }
-        try { Own(_root, 0, true); var todo = new Stack<uint>([_root]); while (todo.TryPop(out var f)) foreach (var r in Rows(f)) { Own(r.First, r.Size, r.Folder); if (r.Folder) todo.Push(r.First); } }
+        try { Own(_root, 0, true); var todo = new Stack<uint>([_root]); while (todo.TryPop(out var f)) foreach (var r in Rows(f)) { Own(r.First, r.Size, r.Folder); if (r.Folder) todo.Push(r.First); }
+            // Muito espaço ocupado que não é de arquivo nenhum: sinal de que não estou vendo os arquivos
+            long lost = 0; for (uint c = 1; c <= _last;) { var b = L.Read(4096 + (long)c * _wide, (int)Math.Min(4096, (_last - c + 1L) * _wide)); for (var o = 0; o < b.Length; o += _wide, c++) if (b.AsSpan(o, _wide).IndexOfAnyExcept((byte)0) >= 0 && !seen.Contains(c)) lost++; if (lost > seen.Count) throw Broken(); } }
         catch (AppException) { ReadOnly = "A lista de arquivos desse Xbox não fecha com o que está gravado. Pra não estragar, aqui só dá pra ler."; throw new AppException(ReadOnly); }
         _checked = true;
     }

@@ -9,7 +9,7 @@ public sealed record CarryResult(int Files, int Folders, long Bytes, List<string
 public static class Explorer
 {
     // Onde o Xbox 360 guarda cada parte do HD dele, e os pontos usados dentro de um pendrive.
-    private static readonly (long At, long Length)[] Xbox = [(0x130EB0000, 0), (0x80080000, 0xA0E30000), (0x120EB0000, 0x10000000), (0x80000, 0x80000000), (0x10C080000, 0xCE30000), (0x118EB0000, 0x8000000), (0x20000000, 0), (0x8000400, 0x4800000), (0, 0)];
+    private static readonly (long At, long Length)[] Xbox = [(0x130EB0000, 0), (0x80080000, 0xA0E30000), (0x120EB0000, 0x10000000), (0x80000, 0x80000000), (0x10C080000, 0xCE30000), (0x118EB0000, 0x8000000), (0x20000000, 0), (0x8000400, 0x47FF000), (0x8115200, 0x8000000), (0x12000400, 0xDFFFC00), (0, 0)];
 
     private static string LogOf(string folder, DiskInfo disk, long start, bool inside) => Path.Combine(Directory.CreateDirectory(folder).FullName, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{RescueState.TargetOf(disk)}|{start}|{inside}")))[..24] + ".mudanca");
 
@@ -17,6 +17,9 @@ public static class Explorer
 
     /// <summary>As partições que o próprio Windows abre. Servem pra explicar quando aqui não tem nada pra mostrar.</summary>
     public static List<PartInfo> Plain(DiskLayout d) => [.. d.Parts.Where(p => p.Letter.Length > 0 && p.System is not ("" or "RAW"))];
+
+    /// <summary>Pendrive que um Xbox 360 já configurou: tem a pasta escondida dele.</summary>
+    public static bool FromXbox(DiskInfo d) => d.Bus == "USB" && d.Letters.Any(l => { try { return File.Exists(l[..1] + @":\Xbox360\Data0000"); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; } });
 
     public static List<Spot> Find(DiskInfo disk, string logs)
     {

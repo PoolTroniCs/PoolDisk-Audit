@@ -14,7 +14,7 @@ function receive(m) {
   if (m.type === 'hello') { $('version').textContent = 'versão ' + m.version; admin = m.admin; $('admin').hidden = admin; setSound(m.sound); version = m.version.split(' ')[0]; seen = m.seen ?? ''; if (m.first) openGuide(0); else if (unseen().length) openGuide(-1); return; }
   if (m.type === 'update') { onUpdate(m); return; }
   if (m.type === 'disks') {
-    disks = m.disks; const stuck = m.moving?.find(id => !of(id).stuck && !of(id).busy); if (stuck) { of(stuck).stuck = true; current = stuck; tab = 'parts'; } // parou no meio: já abre onde continua
+    disks = m.disks; fromXbox = m.xbox ?? []; const stuck = m.moving?.find(id => !of(id).stuck && !of(id).busy); if (stuck) { of(stuck).stuck = true; current = stuck; tab = 'parts'; } // parou no meio: já abre onde continua
     for (const x of state.values()) if (!x.part?.steps.length) forget(x);
     for (const id of state.keys()) if (!disks.some(d => d.id === id)) state.delete(id);
     if (!disks.some(d => d.id === current)) current = disks[0]?.id ?? null;
@@ -184,10 +184,12 @@ function say(node, text) {
   node.append(rest);
 }
 // O próximo passo: o que o app está pedindo agora, já com o botão. Nunca pisca pra apagar disco que está bom.
+let fromXbox = []; // pendrives com a pasta escondida do Xbox 360
 function nextFor(d, s, r) {
   if (s.busy || isCopy(d)) return [];
   const use = (id, name) => canAsk(id) && [name ?? $(id).textContent, () => doAsk(id)], look = name => d.letters.length && !d.isSystem && [name, () => post({ cmd: 'explore', id: d.id })];
-  if (!r) return [use('go', 'Analisar agora')].filter(Boolean);
+  const xbox = fromXbox.includes(d.id) && use('alien', 'Abrir arquivos do Xbox 360');
+  if (!r) return [xbox, use('go', 'Analisar agora')].filter(Boolean);
   const v = r.verdict, pen = isPen(d, r), wiped = pen ? !!r.flash : !d.letters.length; let list = [];
   if (v.level === 'ruim') list = [r.flash?.fake && use('fixFlash', 'Usar só a parte que funciona'), !wiped && (pen ? look('Abrir e salvar arquivos') : !d.isSystem && use('image')), use('label', 'Etiqueta NÃO USAR')];
   else if (pen && v.level === 'desconhecido') list = [r.protected ? null : use('flash'), look('Salvar arquivos antes')];
@@ -196,7 +198,7 @@ function nextFor(d, s, r) {
     const id = said.map(firstAsk).find(x => x && !(x === 'erase' && v.level === 'bom'));
     list = [r.culprit?.ask && use('swap', 'Já fiz a troca'), id && use(id), !id && v.level === 'desconhecido' && use('quick'), v.level === 'cuidado' && look('Abrir e salvar arquivos')];
   }
-  return list.filter(Boolean).slice(0, 2);
+  return [xbox, ...list].filter(Boolean).slice(0, 2);
 }
 function drawNext(d, s, r) {
   const list = nextFor(d, s, r); $('next').hidden = !list.length; s.todo = !!r && list.length > 0 && r.verdict.level === 'desconhecido';
@@ -373,7 +375,7 @@ function drawView() {
   $('more').hidden = !!s.busy; $('audit').hidden = copy || !!s.busy; $('audit').disabled = !admin; $('audit').title = !admin ? 'Abra o app como administrador' : 'O teste mais confiável em até 1 hora, com laudo';
   const pen = isPen(d, r);
   $('flash').disabled = $('fixFlash').disabled = !!s.busy || !admin || d.isSystem; $('flash').title = !admin ? 'Abra o app como administrador' : 'Vê se é falso, se grava bem e qual a velocidade. Apaga tudo e já deixa formatado';
-  $('kit').disabled = $('kitPen').disabled = !!s.busy || !admin || d.isSystem || s.report?.verdict.level === 'ruim'; $('kit').title = $('kitPen').title = !admin ? 'Abra o app como administrador' : 'Pra PlayStation, Xbox, Switch, TV, carro ou Linux. Apaga tudo';
+  $('kit').disabled = $('kitPen').disabled = !!s.busy || !admin || d.isSystem || s.report?.verdict.level === 'ruim'; $('kit').title = $('kitPen').title = !admin ? 'Abra o app como administrador' : 'Pra PlayStation, Xbox, TV, carro ou Linux. Apaga tudo';
   $('fixFlash').title = !admin ? $('flash').title : 'Pra pendrive que o Windows não abre ou não formata. Apaga tudo'; $('eject').disabled = !!s.busy || !d.flash; $('eject').title = d.flash ? 'Fecha tudo antes, pra não estragar arquivo' : 'Só pra pendrive e cartão'; 
   for (const x of ['self', 'revive', 'prepare']) $(x).parentNode.hidden = pen;
   if (pen) { $('audit').hidden = true; if (d.flash && r && !d.isSystem && d.letters.length) { $('capacity').disabled = !!s.busy; $('capacity').title = 'Enche o espaço livre e confere, sem apagar o que tem. Precisa estar quase vazio'; } }
@@ -1181,7 +1183,7 @@ const goals = [
 ];
 // Novidades de cada versão, em português simples. Toda versão nova entra aqui: os testes conferem.
 const news = [
-  ['0.29.1', ['Abrir Linux ou Xbox 360: quando não tem o que mostrar, explico por quê e já deixo o botão do que fazer.', 'Abrir a pasta, depois de formatar pra um aparelho, agora abre mesmo.', 'Disco formatado pro Xbox 360 mostra o passo que falta fazer no console.']],
+  ['0.30.0', ['Correção importante no Xbox 360: em alguns tamanhos de disco eu procurava os arquivos no lugar errado. Agora o cálculo é o mesmo dos outros programas.', 'Xbox 360 com 2 modos em Formatar pra aparelho: atualizar (FAT32 comum) e saves e jogos (área escondida).', 'Pendrive que o Xbox 360 configurou é reconhecido sozinho, com o botão pra abrir os arquivos.', 'PlayStation virou uma opção só: PLAYSTATIONS. Nintendo saiu da lista.', 'Abrir Linux ou Xbox 360 explica quando não tem o que mostrar, e Abrir a pasta, depois de formatar, agora abre mesmo.']],
   ['0.29.0', ['Abrir Linux ou Xbox 360: veja as pastas que o Windows não mostra, copie pro PC, traga arquivos, crie pasta, troque nome e apague.', 'Pendrive de instalação: escolha a imagem do Windows ou do Linux, e eu gravo e confiro.', 'Levar o Windows pra outro disco: copio com programas e arquivos, e o disco novo passa a ligar o PC.', 'Disco antigo com partição estendida agora aparece certo e pode ser convertido pra GPT sem perder arquivos.']],
   ['0.28.0', ['Formatar pra aparelho: deixa o disco pronto pra PS3, PS4, PS5, Xbox, Switch, Wii U, TV, carro, câmera ou Linux, e mostra o que fazer depois.', 'Partições: Apagar todas, Encostar tudo, Converter entre GPT e MBR e FAT32 em NTFS, sem perder arquivos.', 'Procurar partição perdida traz de volta a que sumiu da tabela.', 'Ao clonar, dá pra passar a letra do disco antigo pro novo.']],
   ['0.27.0', ['Partições: agora dá pra mover, juntar com a vizinha e clonar uma partição ou o disco inteiro.', 'No desenho, arraste a partição inteira pelo espaço livre.', 'Se faltar luz enquanto movo, o app guarda o ponto: dá pra continuar ou voltar como estava.']],
