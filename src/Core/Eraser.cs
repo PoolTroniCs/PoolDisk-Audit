@@ -338,10 +338,11 @@ public static class Eraser
                 if (disks.Length > 1) throw new AppException("Uma partição desse disco também usa outro disco. Não vou apagar.");
                 var volume = Native.Open(path, Native.GenericRead | Native.GenericWrite);
                 _volumes.Add(volume);
+                if (disk.Flash) Native.FlushFileBuffers(volume); // pendrive lento demora pra gravar o que ficou na memória do Windows
                 var tries = 0;
                 while (Native.Ioctl(volume, Lock, [], 0) is null)
                 {
-                    if (++tries == 15) throw new AppException("Tem algum programa usando esse disco. Feche as janelas e arquivos dele e tente de novo.");
+                    if (++tries == (disk.Flash ? 75 : 15)) throw new AppException("Tem algum programa usando esse disco. Feche as janelas e arquivos dele e tente de novo.");
                     Thread.Sleep(200);
                 }
             }

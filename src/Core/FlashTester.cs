@@ -3,6 +3,9 @@ using System.Runtime.InteropServices;
 namespace PoolDiskAudit.Core;
 
 /// <summary>Resultado do teste de pendrive ou cartão. O teste apaga tudo que tem nele.</summary>
+/// <summary>Um ponto que voltou diferente: onde, quantos setores de 512 bytes mudaram, e se falhou de novo ao gravar outra vez.</summary>
+public sealed record FlashFault(long At, int Sectors, bool Reread, bool Again);
+
 public sealed class FlashResult
 {
     public DateTime When { get; set; } = DateTime.Now;
@@ -16,6 +19,8 @@ public sealed class FlashResult
     public long? Real { get; set; }
     /// <summary>Pontos que voltaram diferentes do que foi gravado.</summary>
     public int Wrong { get; set; }
+    /// <summary>Os primeiros pontos trocados, repetidos no final.</summary>
+    public List<FlashFault> Faults { get; set; } = [];
     public int WriteErrors { get; set; }
     public int ReadErrors { get; set; }
     public double WriteMbps { get; set; }
@@ -70,9 +75,23 @@ public static class FlashTester
             var error = disk.Read(i * block, block, out ms); if (ct.IsCancellationRequested) return i; Alive(error);
             if (error != 0) { if (count) { r.ReadErrors++; Paint(i, false); } return null; }
             Stamp(i); if (disk.Data[..block].SequenceEqual(pattern)) { if (count) Paint(i, true); return i; }
-            if (count) { r.Wrong++; Paint(i, false); }
+            if (count)
+            {
+                r.Wrong++; Paint(i, false);
+                if (r.Faults.Count < 16) { var off = 0; for (var at = 0; at < block; at += 512) if (!disk.Data.Slice(at, 512).SequenceEqual(pattern.AsSpan(at, 512))) off++; r.Faults.Add(new(i * block, off, false, false)); }
+            }
             var from = MemoryMarshal.Read<long>(disk.Data) ^ seed;
             return from >= 0 && from % block == 0 && from / block < total && from / block != i ? from / block : null;
+        }
+        // Volta em cada ponto que falhou: lê de novo e depois grava e lê outra vez, pra separar tropeço de memória ruim.
+        void Repeat()
+        {
+            for (var k = 0; k < r.Faults.Count && !ct.IsCancellationRequested; k++)
+            {
+                var i = r.Faults[k].At / block; var reread = Read(i, out _, false) != i; var errors = r.WriteErrors;
+                var again = !Write(i, out _); r.WriteErrors = errors; flush(); again = again || Read(i, out _, false) != i;
+                if (!ct.IsCancellationRequested) r.Faults[k] = r.Faults[k] with { Reread = reread, Again = again };
+            }
         }
         FlashResult End() { r.Stopped = ct.IsCancellationRequested; r.Map = new string(map); return r; }
 
@@ -132,7 +151,7 @@ public static class FlashTester
             var clock = disk.Clock; flush(); wrote += (disk.Clock - clock) * 1000; if (ct.IsCancellationRequested) return End();
             for (long i = 0; i < n; i++) { if (Read(from + i, out var ms) == from + i) good++; if (ct.IsCancellationRequested) return End(); read += ms; speed.Tick((count + i) * block); }
             r.Tested += n * block; r.WriteMbps = n * block / 1e3 / Math.Max(wrote, .001); r.ReadMbps = good * block / 1e3 / Math.Max(read, .001);
-            return End();
+            Repeat(); return End();
         }
 
         // 2. Enche tudo e confere tudo.
@@ -160,6 +179,7 @@ public static class FlashTester
         r.Tested = seen * block; r.ReadMbps = seen * block / 1e3 / Math.Max(read, .001);
         if (shift > 0) (r.Fake, r.Real) = (true, shift * block);
         else if (firstBad is { } f && written - f >= total / 100 && wrongAfter >= .9 * (seen - f) && seen == written) (r.Fake, r.Real) = (true, f * block);
+        if (!r.Fake) Repeat();
         return End();
     }
 
@@ -187,6 +207,13 @@ public static class FlashTester
 
 public static class FlashVerdict
 {
+    private static string Repeated(FlashResult f)
+    {
+        if (f.Faults.Count == 0) return "";
+        var again = f.Faults.Count(x => x.Again || x.Reread);
+        return again > 0 ? $" Voltei em {f.Faults.Count} deles, e {again} continuaram errados." : $" Voltei em {f.Faults.Count} deles, e dessa vez foram bem: ele falha de vez em quando, e isso estraga arquivo sem avisar.";
+    }
+
     public static Verdict Of(Report r)
     {
         var why = new List<Reason>(); var score = 100;
@@ -198,7 +225,7 @@ public static class FlashVerdict
             Add(Level.Ruim, 95, f.Real is > 0 and var real ? $"Diz que tem {Gb(said)}, mas só guarda uns {Gb(real)}" : $"Não guarda os {Gb(said)} que promete",
                 "O que passar disso some sem avisar. É falso, ou a memória morreu dali pra frente. Se comprou agora, peça o dinheiro de volta.");
         else if (f is not null && f.Wrong + f.WriteErrors + f.ReadErrors > 0)
-            Add(Level.Ruim, 85, "A memória está falhando", $"{f.Wrong} pontos voltaram trocados, {f.WriteErrors} não gravaram e {f.ReadErrors} não leram. Pendrive não tem conserto pra isso.");
+            Add(Level.Ruim, 85, "A memória está falhando", $"{f.Wrong} pontos voltaram trocados, {f.WriteErrors} não gravaram e {f.ReadErrors} não leram.{Repeated(f)} Pendrive não tem conserto pra isso.");
         else if (f is { Passed: true, Full: true }) Add(Level.Bom, 0, "Guarda tudo que promete", $"Gravei e conferi os {Gb(f.Tested)}, sem nenhum erro." + old);
         else if (f is { Passed: true }) Add(Level.Bom, 10, "Passou no teste rápido", $"Gravei e conferi {Gb(f.Tested)} em pontos espalhados. É amostra{(f.Fewer ? ", e menor que o normal, porque ele grava devagar demais" : "")}: pra ter certeza, faça o completo." + old);
         if (f is { Passed: true, WriteMbps: > 0 })

@@ -957,7 +957,9 @@ if (args.Contains("--real"))
     Check($"Pendrive muito lento testa menos pontos ({crawl.Writes})", crawled is { Passed: true, Fewer: true } && crawl.Writes <= 45);
     foreach (var (kind, real) in new[] { (1, 512L), (1, 1024L), (2, 512L), (2, 700L), (3, 512L), (3, 700L) })
     { var lazy = Stick(new FakeStick(4096, real, kind) { Ms = 5000 }, false); Check($"Falso e lento tipo {kind}, {real}: {lazy.Real / 4096}", lazy is { Passed: false, Fake: true, Real: > 0 } && lazy.Real / 4096 >= real * .4 && lazy.Real / 4096 <= real * 1.02); }
-    var worn = Stick(new FakeStick(4096, 4096, 0) { Bad = i => i == 2001 }, true); Check("Um ponto ruim no completo não vira falso", worn is { Passed: false, Fake: false, Wrong: 1 } && worn.Map.Count(c => c == 'x') == 1);
+    var worn = Stick(new FakeStick(4096, 4096, 0) { Bad = i => i == 2001 }, true); Check("Um ponto ruim no completo não vira falso", worn is { Passed: false, Fake: false, Wrong: 1, Faults: [{ Sectors: 1, Reread: true, Again: true }] } && worn.Map.Count(c => c == 'x') == 1);
+    var hits = 0; var flaky = Stick(new FakeStick(4096, 4096, 0) { Bad = i => i == 2001 && hits++ == 0 }, true);
+    Check("Ponto que falhou uma vez só ainda reprova, mas o app conta", flaky is { Passed: false, Wrong: 1, Faults: [{ Reread: true, Again: false }] });
     var vanish = false; try { Stick(new FakeStick(4096, 4096, 0) { GoneAfter = 900 }, true); } catch (AppException e) { vanish = e.Message.Contains("sumiu"); } Check("Pendrive que some avisa", vanish);
     var lockd = false; try { Stick(new FakeStick(4096, 4096, 0) { WriteError = 19 }, false); } catch (AppException e) { lockd = e.Message == FlashFormatter.Locked; } Check("Pendrive travado avisa", lockd);
     using (var halt = new CancellationTokenSource()) { var halting = new FakeStick(4096, 4096, 0) { Every = n => { if (n == 700) halt.Cancel(); } }; Check("Parar o teste de pendrive", FlashTester.Run(halting, true, () => { }, _ => { }, (_, _) => { }, halt.Token, 4096) is { Stopped: true, Passed: false }); }

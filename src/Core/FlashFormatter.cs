@@ -199,7 +199,7 @@ public static class FlashFormatter
                 try { v = Native.Open(path, Native.GenericRead | Native.GenericWrite); } catch (Win32Exception) { v = Native.Open(path, Native.GenericRead); } // travado contra gravação
                 open.Add(v);
                 Native.FlushFileBuffers(v); var tries = 0;
-                while (Native.Ioctl(v, 0x90018, [], 0) is null) { if (++tries == 15) throw new AppException("Tem algum programa usando ele. Feche as janelas e os arquivos dele e tente de novo."); Thread.Sleep(200); }
+                while (Native.Ioctl(v, 0x90018, [], 0) is null) { if (++tries == 75) throw new AppException("Tem algum programa usando ele. Feche as janelas e os arquivos dele e tente de novo."); Thread.Sleep(200); }
             }
             foreach (var v in open) Native.Ioctl(v, 0x90020, [], 0);
             foreach (var v in open) Native.Ioctl(v, 0x2D4808, [], 0);
