@@ -1,6 +1,8 @@
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 
 namespace PoolDiskAudit.Core;
 
@@ -83,34 +85,72 @@ public static class PartitionRunner
         return lines.LastOrDefault(l => l.StartsWith("SAUDE="))?[6..] is { } s ? s is "NoErrorsFound" or "ErrorsFixed" : throw new AppException("O Windows não terminou a verificação.");
     }
 
-    private static async Task<string[]> Shell(DiskInfo disk, PartStep s, PartInfo? part)
+    /// <summary>
+    /// Abrir o PowerShell custa uns 3 segundos. Por isso ele fica aberto, esperando o próximo pedido, e só é fechado com o app.
+    /// Cada pedido usa um inteiro: um disco travado não segura os outros.
+    /// </summary>
+    private sealed class Session : IDisposable
     {
-        var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
-            "-NoProfile -NonInteractive -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(Script)))
-        { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
-        info.Environment.Remove("PSModulePath");
-        // O que a pessoa digitou vai por variável de ambiente, nunca dentro do comando.
-        foreach (var (k, v) in new[] { ("PD_N", $"{disk.Number}"), ("PD_SIZE", $"{disk.Size}"), ("PD_OP", s.Op), ("PD_AT", $"{s.Start}"), ("PD_LEN", $"{s.Length}"), ("PD_WAS", $"{part?.Length ?? 0}"),
-            ("PD_FS", s.System ?? ""), ("PD_LABEL", s.Op is "create" or "format" or "label" ? Preparer.Label(s.Name, (s.System ?? part?.System) == "NTFS" ? "NTFS" : "exFAT") : ""), ("PD_LETTER", s.Letter ?? "") }) info.Environment[k] = v;
-        using var p = Process.Start(info) ?? throw new AppException("não consegui abrir o PowerShell do Windows.");
-        var errors = p.StandardError.ReadToEndAsync(); var output = await p.StandardOutput.ReadToEndAsync(); await errors; await p.WaitForExitAsync();
-        var lines = output.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        if (lines.LastOrDefault() != "PRONTO") throw new AppException(lines.LastOrDefault(l => l.StartsWith("ERRO="))?[5..] ?? "o Windows não respondeu.");
-        return lines;
+        private readonly Process _p;
+        public Session()
+        {
+            var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
+                "-NoProfile -NonInteractive -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(Script)))
+            { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8 };
+            info.Environment.Remove("PSModulePath");
+            _p = Process.Start(info) ?? throw new AppException("não consegui abrir o PowerShell do Windows.");
+            _p.ErrorDataReceived += (_, _) => { }; _p.BeginErrorReadLine();
+        }
+        public bool Alive => !_p.HasExited;
+        public async Task<List<string>> Ask(object question)
+        {
+            // Vai em base64: o que a pessoa digitou nunca vira comando.
+            await _p.StandardInput.WriteLineAsync(Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(question))); await _p.StandardInput.FlushAsync();
+            var lines = new List<string>();
+            while (await _p.StandardOutput.ReadLineAsync() is { } line) { if ((line = line.Trim()).Length == 0) continue; lines.Add(line); if (line == "PRONTO" || line.StartsWith("ERRO=")) return lines; }
+            throw new AppException("o Windows não respondeu.");
+        }
+        public void Dispose() { try { _p.Kill(); } catch (Exception e) when (e is InvalidOperationException or Win32Exception) { } _p.Dispose(); }
+    }
+    private static readonly ConcurrentBag<Session> Idle = [];
+
+    /// <summary>Deixa uma pronta enquanto a pessoa ainda está olhando o desenho.</summary>
+    public static async Task WarmAsync()
+    {
+        if (!Idle.IsEmpty) return;
+        var s = new Session(); try { await s.Ask(new { OP = "warm" }); Idle.Add(s); } catch (Exception e) when (e is AppException or IOException) { s.Dispose(); }
+    }
+
+    private static async Task<List<string>> Shell(DiskInfo disk, PartStep s, PartInfo? part)
+    {
+        Session? one = null; while (one is null && Idle.TryTake(out var x)) if (x.Alive) one = x; else x.Dispose();
+        one ??= new(); var done = false;
+        try
+        {
+            var work = one.Ask(new { OP = s.Op, N = disk.Number, SIZE = disk.Size, AT = s.Start, LEN = s.Length, WAS = part?.Length ?? 0, FS = s.System ?? "", LETTER = s.Letter ?? "",
+                LABEL = s.Op is "create" or "format" or "label" ? Preparer.Label(s.Name, (s.System ?? part?.System) == "NTFS" ? "NTFS" : "exFAT") : "" });
+            // Só pergunta: se o disco não responde, desiste. Mudança nunca é cortada no meio.
+            if (s.Op == "limits" && await Task.WhenAny(work, Task.Delay(60_000)) != work) throw new AppException("o disco demorou demais pra responder.");
+            var lines = await work; done = true;
+            return lines[^1] == "PRONTO" ? lines : throw new AppException(lines[^1][5..]);
+        }
+        catch (IOException) { throw new AppException("o Windows não respondeu."); }
+        finally { if (done) Idle.Add(one); else one.Dispose(); }
     }
 
     private const string Script = """
-        $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
+        $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; $WarningPreference = 'SilentlyContinue'
         [Console]::OutputEncoding = [Text.Encoding]::UTF8
-        try {
-          $n = [uint32]$env:PD_N; $op = $env:PD_OP; $at = [uint64]$env:PD_AT; $len = [uint64]$env:PD_LEN; $fs = $env:PD_FS
+        function Run($q) {
+          if ($q.OP -eq 'warm') { $null = Get-Command Get-Partition, Get-Volume; $null = Get-Disk; return }
+          $n = [uint32]$q.N; $op = $q.OP; $at = [uint64]$q.AT; $len = [uint64]$q.LEN; $fs = $q.FS
           Update-Disk -Number $n
           $d = Get-Disk -Number $n
-          if ([math]::Abs([decimal]$d.Size - [decimal]$env:PD_SIZE) -gt 16MB) { throw 'o disco mudou de lugar. Não mexi.' }
+          if ([math]::Abs([decimal]$d.Size - [decimal]$q.SIZE) -gt 16MB) { throw 'o disco mudou de lugar. Não mexi.' }
           function Find { @(Get-Partition -DiskNumber $n | Where-Object Offset -eq $at)[0] }
           if ($op -notin 'init', 'create') {
             $p = Find
-            if (-not $p -or [uint64]$p.Size -ne [uint64]$env:PD_WAS) { throw 'a partição mudou. Não mexi nela.' }
+            if (-not $p -or [uint64]$p.Size -ne [uint64]$q.WAS) { throw 'a partição mudou. Não mexi nela.' }
           }
           if ($op -in 'delete', 'format' -and ($d.IsBoot -or $d.IsSystem -or $p.IsBoot -or $p.IsSystem -or $p.Type -in 'System', 'Reserved', 'Recovery')) { throw 'essa partição é do Windows. Não apago.' }
           if ($op -notin 'limits', 'check') {
@@ -119,7 +159,7 @@ public static class PartitionRunner
           }
           function Letter {
             # A letra só vem depois de formatar, senão o Explorador abre a janela pedindo pra formatar.
-            if ($env:PD_LETTER) { Set-Partition -DiskNumber $n -PartitionNumber (Find).PartitionNumber -NewDriveLetter $env:PD_LETTER }
+            if ($q.LETTER) { Set-Partition -DiskNumber $n -PartitionNumber (Find).PartitionNumber -NewDriveLetter $q.LETTER }
             else { Add-PartitionAccessPath -DiskNumber $n -PartitionNumber (Find).PartitionNumber -AssignDriveLetter }
           }
           switch ($op) {
@@ -130,21 +170,21 @@ public static class PartitionRunner
             'create' {
               $p = New-Partition -DiskNumber $n -Offset $at -Size $len
               if ([uint64]$p.Offset -ne $at) { $got = $p.Offset; Remove-Partition -DiskNumber $n -PartitionNumber $p.PartitionNumber -Confirm:$false; throw "o Windows criou em outro lugar ($got), então desfiz." }
-              $f = @{ Partition = $p; FileSystem = $fs; Confirm = $false }; if ($env:PD_LABEL) { $f.NewFileSystemLabel = $env:PD_LABEL }
+              $f = @{ Partition = $p; FileSystem = $fs; Confirm = $false }; if ($q.LABEL) { $f.NewFileSystemLabel = $q.LABEL }
               $null = Format-Volume @f; Letter
             }
             'delete' { Remove-Partition -DiskNumber $n -PartitionNumber $p.PartitionNumber -Confirm:$false }
             'format' {
-              $f = @{ Partition = $p; FileSystem = $fs; Confirm = $false; Force = $true }; if ($env:PD_LABEL) { $f.NewFileSystemLabel = $env:PD_LABEL }
+              $f = @{ Partition = $p; FileSystem = $fs; Confirm = $false; Force = $true }; if ($q.LABEL) { $f.NewFileSystemLabel = $q.LABEL }
               $null = Format-Volume @f
               if (-not "$((Find).DriveLetter)".Trim([char]0, ' ')) { Letter }
             }
             'letter' {
               $old = "$($p.DriveLetter)".Trim([char]0, ' ')
-              if ($env:PD_LETTER) { Set-Partition -DiskNumber $n -PartitionNumber (Find).PartitionNumber -NewDriveLetter $env:PD_LETTER }
+              if ($q.LETTER) { Set-Partition -DiskNumber $n -PartitionNumber (Find).PartitionNumber -NewDriveLetter $q.LETTER }
               elseif ($old) { Remove-PartitionAccessPath -DiskNumber $n -PartitionNumber $p.PartitionNumber -AccessPath "${old}:\" }
             }
-            'label' { Set-Volume -InputObject (Get-Volume -Partition $p) -NewFileSystemLabel "$env:PD_LABEL" }
+            'label' { Set-Volume -InputObject (Get-Volume -Partition $p) -NewFileSystemLabel "$($q.LABEL)" }
             'resize' {
               if ((Get-Volume -Partition $p).FileSystemType -ne 'NTFS') { throw 'só NTFS muda de tamanho sem perder arquivos.' }
               $r = Get-PartitionSupportedSize -DiskNumber $n -PartitionNumber $p.PartitionNumber
@@ -159,7 +199,13 @@ public static class PartitionRunner
             }
             'fix' { "SAUDE=$(Repair-Volume -InputObject (Get-Volume -Partition $p) -OfflineScanAndFix)" }
           }
-          'PRONTO'
-        } catch { 'ERRO=' + ("$_" -replace '\s+', ' ') }
+        }
+        while ($null -ne ($line = [Console]::In.ReadLine())) {
+          try {
+            $q = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line)) | ConvertFrom-Json
+            Run $q | ForEach-Object { [Console]::Out.WriteLine("$_") }
+            [Console]::Out.WriteLine('PRONTO')
+          } catch { [Console]::Out.WriteLine('ERRO=' + ("$_" -replace '\s+', ' ')) }
+        }
         """;
 }

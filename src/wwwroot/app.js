@@ -12,7 +12,7 @@ function receive(m) {
   if (m.type === 'hello') { $('version').textContent = 'versão ' + m.version; admin = m.admin; $('admin').hidden = admin; setSound(m.sound); version = m.version.split(' ')[0]; seen = m.seen ?? ''; if (m.first) openGuide(0); else if (unseen().length) openGuide(-1); return; }
   if (m.type === 'update') { onUpdate(m); return; }
   if (m.type === 'disks') {
-    disks = m.disks; for (const x of state.values()) if (!x.part?.steps.length) x.part = null;
+    disks = m.disks; for (const x of state.values()) if (!x.part?.steps.length) forget(x);
     for (const id of state.keys()) if (!disks.some(d => d.id === id)) state.delete(id);
     if (!disks.some(d => d.id === current)) current = disks[0]?.id ?? null;
     if (target && !disks.some(d => d.id === target)) { target = null; closeErase(); }
@@ -46,7 +46,7 @@ function receive(m) {
   if (s.busy === 'audit' && m.type === 'progress' && m.stage.startsWith('Auditoria')) s.auditing = true;
   if (m.pct != null) s.pct = s.busy === 'audit' && !s.auditing ? m.pct / 100 : m.pct; // a análise do começo é 1% da auditoria
   switch (m.type) {
-    case 'progress': s.stage = m.stage; s.live = null; if (m.id === current) drawView(); break;
+    case 'progress': s.stage = m.stage; s.live = null; if (m.step != null && s.part?.run) s.part.run.at = m.step; if (m.id === current) drawView(); break;
     case 'surface': if (m.index === 0 && !m.keep) s.cells = []; s.total = m.total; s.cells[m.index] = { state: m.state, at: performance.now() }; break;
     case 'speed': s.stage = `Lendo a ${nf(m.mbps)} MB/s`; break;
     case 'writeProgress': track(s, m.live); if (s.busy === 'rescue' && state.has(s.goal)) { of(s.goal).pct = m.pct; updateItem(s.goal); if (s.goal === current) drawView(); } break;
@@ -95,9 +95,9 @@ function receive(m) {
     case 'said': s.message = m.text; s.good = m.good; s.failed = false; break;
     case 'ejected': s.busy = null; chime('bom'); break;
     case 'prepared': s.busy = null; s.resume = null; s.good = true; s.failed = false; s.message = m.letter ? `Pronto pra usar: letra ${m.letter}:, em ${m.system}.${m.use ? ` Usei só os ${size(m.use)} que ele guarda mesmo.` : ''}` : `Formatado em ${m.system}, mas o Windows ainda não deu uma letra. Tire e ligue de novo.`; chime('bom'); break;
-    case 'parted': s.busy = null; s.good = m.good; s.failed = false; s.message = m.text; s.part = null; if (m.broken) s.partBroken = m.start; else s.partBroken = null; chime(m.good ? 'bom' : 'cuidado'); break;
+    case 'parted': s.busy = null; s.good = m.good; s.failed = false; s.message = m.text; forget(s); if (m.broken) s.partBroken = m.start; else s.partBroken = null; chime(m.good ? 'bom' : 'cuidado'); break;
     case 'canceled': s.busy = null; s.failed = s.good = false; s.message = 'Você parou o teste.'; break;
-    case 'error': s.busy = null; s.part = null; s.good = false; s.message = m.message; s.failed = !!m.unexpected; break;
+    case 'error': s.busy = null; forget(s); s.good = false; s.message = m.message; s.failed = !!m.unexpected; break;
   }
   if (!s.busy || m.type === 'progress') s.pause = null;
   updateItem(m.id);
@@ -317,7 +317,7 @@ function drawView() {
   $('nick').title = !$('nick').disabled ? '' : r ? 'Não consegui ler o serial desse disco, então não dá pra lembrar o apelido' : 'Analise o disco primeiro, pra eu ler o serial dele';
   $('meta').textContent = [s.nick && (r?.smart?.model ?? d.model), size(d.size), d.bus, 'serial ' + (r?.smart?.serial ?? (d.serial || 'não informado'))].filter(Boolean).join(' · ');
   $('go').textContent = s.busy ? 'Parar' : r ? 'Analisar de novo' : 'Analisar';
-  $('go').classList.toggle('stop', !!s.busy); $('go').disabled = s.busy === 'prepare';
+  $('go').classList.toggle('stop', !!s.busy); $('go').disabled = s.busy === 'prepare' || (s.busy === 'parts' && !(s.part?.run?.steps.length > 1)); if (s.busy === 'parts') $('go').textContent = $('go').disabled ? 'Trabalhando' : 'Parar depois desta';
   const copy = isCopy(d), part = d.copy && !d.copy.done;
   if (copy && !s.busy) $('go').textContent = 'Recuperar arquivos';
   if (copy) $('meta').textContent = [size(d.size), d.copy.path].join(' · ');
@@ -391,9 +391,9 @@ let tab = 'result';
 // Pendrive, cartão ou um USB que esconde a saúde
 const isPen = (d, r) => d.flash || (['USB', 'SD'].includes(d.bus) && !!r && !r.smart);
 function drawTabs(d, s, copy) {
-  const off = copy || !!s.busy, pen = isPen(d, s.report); $('penTab').hidden = !pen; const now = off || (tab === 'flash' && !pen) ? 'result' : tab;
+  const mine = s.busy === 'parts', off = copy || (!!s.busy && !mine), pen = isPen(d, s.report); $('penTab').hidden = !pen; const now = mine ? 'parts' : off || (tab === 'flash' && !pen) ? 'result' : tab;
   $('tabs').hidden = off; $('stage').hidden = now !== 'result';
-  for (const b of $('tabs').children) { const on = b.dataset.tab === now; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; }
+  for (const b of $('tabs').children) { const on = b.dataset.tab === now; b.setAttribute('aria-selected', on); b.disabled = mine && !on; b.tabIndex = on ? 0 : -1; }
   for (const x of document.querySelectorAll('[data-panel]')) x.hidden = off || x.dataset.panel !== now || (now === 'result' && !s.report);
   for (const b of document.querySelectorAll('.tool > button')) { say(b.nextElementSibling, b.title); b.parentNode.classList.toggle('off', b.disabled); }
   $('smartBox').hidden = !s.report?.smart; $('pastNone').hidden = !!s.report; if (!s.report) $('historyBox').hidden = true;
@@ -523,7 +523,7 @@ function savePdf(what, cmd = 'pdf') {
 const canvas = $('map'), g = canvas.getContext('2d'), still = matchMedia('(prefers-reduced-motion: reduce)');
 function frame(now) {
   requestAnimationFrame(frame);
-  const d = disks.find(x => x.id === current); if (!d || viewing || document.hidden) return;
+  const d = disks.find(x => x.id === current); if (!d || viewing || document.hidden || $('stage').hidden) return;
   const s = of(d.id), t = still.matches ? 0 : now / 1000, hdd = (s.report?.disk.kind ?? d.kind) === 'hdd';
   const v = s.report && !s.busy ? s.report.verdict.level : null;
   const tone = { bom: '#2bff9e', cuidado: '#ffc02e', ruim: '#ff4766', desconhecido: '#93a1c4' }[s.busy && s.pause ? 'cuidado' : v] ?? '#19e3ff';
@@ -1157,6 +1157,7 @@ const goals = [
 ];
 // Novidades de cada versão, em português simples. Toda versão nova entra aqui: os testes conferem.
 const news = [
+  ['0.26.2', ['Ao aplicar as mudanças nas partições, o próprio desenho mostra cada uma acontecendo.', 'Bem mais rápido: a ferramenta do Windows fica pronta entre uma mudança e outra.', 'Clique duplo na partição abre a mudança mais comum, as setas andam pelo desenho e Ctrl+Z desfaz a última.']],
   ['0.26.1', ['Criar a tabela GPT e a partição de uma vez só agora já conta com os 16 MB que o Windows guarda pra ele.']],
   ['0.26.0', ['Nova aba Partições: veja o disco desenhado e crie, apague, formate, divida, mude o tamanho, o nome e a letra.', 'Dá pra arrastar a borda da partição no desenho, ou usar o botão direito nela.', 'Você monta o plano primeiro. Nada muda no disco até clicar em Aplicar.']],
   ['0.25.2', ['Sempre que eu pedir alguma coisa, o botão dela aparece piscando ali mesmo. Dentro dos textos, o nome da ferramenta também é clicável.', 'Tirar do PC agora funciona em qualquer disco SATA que não seja o do Windows. Eu aviso o que não dá pra garantir.', 'Disco que ainda falta testar aparece como "testar" na lista.']],

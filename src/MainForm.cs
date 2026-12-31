@@ -331,17 +331,17 @@ internal sealed class MainForm : Form
                 });
                 break;
             case "partLoad" when id is not null:
-                try { var table = await Task.Run(() => Partitions.Read(DiskDetector.Require(id))); Send(new { type = "parts", id, layout = table, free = FreeLetters() }); }
+                try { var table = await Task.Run(() => Partitions.Read(DiskDetector.Require(id))); Send(new { type = "parts", id, layout = table, free = FreeLetters() }); _ = Task.Run(PartitionRunner.WarmAsync); }
                 catch (AppException e) { Send(new { type = "parts", id, error = e.Message }); }
                 break;
             case "partPlan" when id is not null:
                 try
                 {
                     var asked = Steps(doc); var stamp = doc.RootElement.GetProperty("stamp").GetString();
-                    var drawn = await Task.Run(() => Partitions.Read(DiskDetector.Require(id)));
+                    var frames = new List<DiskLayout>(); var drawn = await Task.Run(() => Partitions.Read(DiskDetector.Require(id)));
                     if (drawn.Stamp != stamp) { Send(new { type = "partPlan", id, changed = true, error = "As partições desse disco mudaram. Li de novo e limpei o plano." }); break; }
-                    var lines = new List<string>(); foreach (var step in asked) { lines.Add(PartitionRunner.Say(step, drawn)); drawn = Partitions.Plan(drawn, step); }
-                    Send(new { type = "partPlan", id, layout = drawn, steps = asked, says = lines });
+                    var lines = new List<string>(); foreach (var step in asked) { lines.Add(PartitionRunner.Say(step, drawn)); drawn = Partitions.Plan(drawn, step); frames.Add(drawn); }
+                    Send(new { type = "partPlan", id, layout = drawn, steps = asked, says = lines, frames });
                 }
                 catch (AppException e) { Send(new { type = "partPlan", id, error = e.Message }); }
                 break;
@@ -377,7 +377,7 @@ internal sealed class MainForm : Form
                         {
                             // O disco vai mudar: zeramento, teste ou resgate parado não pode mais continuar em cima dele.
                             if (i == 0) { _rescues.DeleteTo(RescueState.TargetOf(d)); if (_reports.TryGetValue(id, out var r) && HistoryStore.KeyOf(r) is { } key) { _erases.Delete(key); _scans.Delete(key); } }
-                            Send(new { type = "progress", id, stage = text, pct = 100.0 * i / todo.Count });
+                            Send(new { type = "progress", id, stage = text, step = i, pct = 100.0 * i / todo.Count });
                         }, ct);
                         Send(new { type = "parted", id, good = true, text = n == 1 ? "Mudança pronta." : $"As {n} mudanças ficaram prontas." });
                     }
