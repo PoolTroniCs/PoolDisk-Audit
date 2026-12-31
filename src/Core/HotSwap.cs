@@ -84,16 +84,23 @@ public static partial class HotSwap
         throw new AppException("O Windows aceitou soltar, mas o disco continua na lista. Não tire ainda: desligue o PC pra trocar.");
     }
 
-    private static readonly HashSet<string> Released = [];
     /// <summary>Porta fixa: o Windows não "ejeta", mas aceita desligar o disco. Fica desligado até alguém procurar discos.</summary>
     private static unsafe (int, int) Remove(uint node)
     {
-        var id = stackalloc char[400]; if (CM_Get_Device_IDW(node, id, 400, 0) == 0) lock (Released) Released.Add(new string(id));
         var name = stackalloc char[260]; var r = CM_Query_And_Remove_SubTreeW(node, out var veto, name, 260, 1 | 2 /* sem janela, sem religar sozinho */);
-        if (r != 0) lock (Released) Released.Remove(new string(id));
         return (r, veto);
     }
     private static unsafe (int, int) Eject(uint node) { var name = stackalloc char[260]; var r = CM_Request_Device_EjectW(node, out var veto, name, 260, 0); return (r, veto); }
+
+    /// <summary>Religa disco interno que foi solto e continua ligado, mesmo que o app tenha sido fechado no meio. Não mexe no que alguém desativou no Windows.</summary>
+    private static unsafe void Restart()
+    {
+        const string disks = "{4d36e967-e325-11ce-bfc1-08002be10318}"; const uint present = 0x300; // discos presentes
+        if (CM_Get_Device_ID_List_SizeW(out var length, disks, present) != 0 || length < 2) return;
+        var names = new char[length]; fixed (char* p = names) if (CM_Get_Device_ID_ListW(disks, p, length, present) != 0) return;
+        foreach (var id in new string(names).Split('\0', StringSplitOptions.RemoveEmptyEntries).Where(x => x.StartsWith("SCSI\\", StringComparison.OrdinalIgnoreCase)))
+            if (CM_Locate_DevNodeW(out var node, id, 0) == 0 && CM_Get_DevNode_Status(out var status, out var problem, node, 0) == 0 && (status & 8) == 0 && problem != 22) CM_Setup_DevNode(node, 0);
+    }
 
     /// <summary>Manda o Windows procurar disco novo em todas as portas. Devolve os que apareceram.</summary>
     public static async Task<List<DiskInfo>> SearchAsync()
@@ -104,7 +111,7 @@ public static partial class HotSwap
             for (var n = 0; n < 32; n++)
                 try { using var port = Native.Open($@"\\.\Scsi{n}:", Native.GenericRead | Native.GenericWrite); Native.Ioctl(port, Rescan, [], 0); } catch (Win32Exception) { }
             if (CM_Locate_DevNodeW(out var root, null, 0) == 0) CM_Reenumerate_DevNode(root, 1);
-            lock (Released) { foreach (var id in Released) if (CM_Locate_DevNodeW(out var back, id, 0) == 0) CM_Setup_DevNode(back, 0); Released.Clear(); } // o mesmo disco ligado de volta
+            Restart();
         }).WaitAsync(TimeSpan.FromSeconds(60));
         for (var i = 0; i < 16; i++)
         {
@@ -123,7 +130,9 @@ public static partial class HotSwap
     [LibraryImport("cfgmgr32.dll")] private static unsafe partial int CM_Get_DevNode_Registry_PropertyW(uint node, uint property, out uint type, void* buffer, ref uint size, uint flags);
     [LibraryImport("cfgmgr32.dll")] private static unsafe partial int CM_Request_Device_EjectW(uint node, out int veto, char* name, uint length, uint flags);
     [LibraryImport("cfgmgr32.dll")] private static unsafe partial int CM_Query_And_Remove_SubTreeW(uint node, out int veto, char* name, uint length, uint flags);
-    [LibraryImport("cfgmgr32.dll")] private static unsafe partial int CM_Get_Device_IDW(uint node, char* id, uint length, uint flags);
+    [LibraryImport("cfgmgr32.dll", StringMarshalling = StringMarshalling.Utf16)] private static partial int CM_Get_Device_ID_List_SizeW(out uint length, string filter, uint flags);
+    [LibraryImport("cfgmgr32.dll", StringMarshalling = StringMarshalling.Utf16)] private static unsafe partial int CM_Get_Device_ID_ListW(string filter, char* buffer, uint length, uint flags);
+    [LibraryImport("cfgmgr32.dll")] private static partial int CM_Get_DevNode_Status(out uint status, out uint problem, uint node, uint flags);
     [LibraryImport("cfgmgr32.dll")] private static partial int CM_Setup_DevNode(uint node, uint flags);
     [LibraryImport("cfgmgr32.dll")] private static unsafe partial int CM_Reenumerate_DevNode(uint node, uint flags);
 }
