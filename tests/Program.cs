@@ -960,6 +960,7 @@ if (args.Contains("--real"))
     var worn = Stick(new FakeStick(4096, 4096, 0) { Bad = i => i == 2001 }, true); Check("Um ponto ruim no completo não vira falso", worn is { Passed: false, Fake: false, Wrong: 1, Faults: [{ Sectors: 1, Reread: true, Again: true }] } && worn.Map.Count(c => c == 'x') == 1);
     var hits = 0; var flaky = Stick(new FakeStick(4096, 4096, 0) { Bad = i => i == 2001 && hits++ == 0 }, true);
     Check("Ponto que falhou uma vez só ainda reprova, mas o app conta", flaky is { Passed: false, Wrong: 1, Faults: [{ Reread: true, Again: false }] });
+    Check("Pendrive com falha explica a repetição", FlashVerdict.Of(new Report { Disk = new("p", 9, "Pen", "", 4096 * 4096, "USB", DiskKind.Flash, false, ["F"]), Verdict = null!, Flash = flaky }) is { Level: Level.Ruim } told && told.Reasons[0].Text.Contains("perdeu o dado"));
     var vanish = false; try { Stick(new FakeStick(4096, 4096, 0) { GoneAfter = 900 }, true); } catch (AppException e) { vanish = e.Message.Contains("sumiu"); } Check("Pendrive que some avisa", vanish);
     var lockd = false; try { Stick(new FakeStick(4096, 4096, 0) { WriteError = 19 }, false); } catch (AppException e) { lockd = e.Message == FlashFormatter.Locked; } Check("Pendrive travado avisa", lockd);
     using (var halt = new CancellationTokenSource()) { var halting = new FakeStick(4096, 4096, 0) { Every = n => { if (n == 700) halt.Cancel(); } }; Check("Parar o teste de pendrive", FlashTester.Run(halting, true, () => { }, _ => { }, (_, _) => { }, halt.Token, 4096) is { Stopped: true, Passed: false }); }

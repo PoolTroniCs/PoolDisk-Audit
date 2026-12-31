@@ -210,8 +210,12 @@ public static class FlashVerdict
     private static string Repeated(FlashResult f)
     {
         if (f.Faults.Count == 0) return "";
-        var again = f.Faults.Count(x => x.Again || x.Reread);
-        return again > 0 ? $" Voltei em {f.Faults.Count} deles, e {again} continuaram errados." : $" Voltei em {f.Faults.Count} deles, e dessa vez foram bem: ele falha de vez em quando, e isso estraga arquivo sem avisar.";
+        int again = f.Faults.Count(x => x.Again), lost = f.Faults.Count(x => x.Reread && !x.Again), came = f.Faults.Count - again - lost;
+        var said = new List<string>();
+        if (again > 0) said.Add($"{again} não guardou nem gravando outra vez");
+        if (lost > 0) said.Add($"{lost} perdeu o dado, mas aceitou quando gravei de novo");
+        if (came > 0) said.Add($"{came} leu certo na segunda vez");
+        return $" Repetindo os trocados: {string.Join("; ", said)}.{(again == 0 ? " Ele falha de vez em quando, e isso estraga arquivo sem avisar." : "")}";
     }
 
     public static Verdict Of(Report r)
@@ -225,7 +229,7 @@ public static class FlashVerdict
             Add(Level.Ruim, 95, f.Real is > 0 and var real ? $"Diz que tem {Gb(said)}, mas só guarda uns {Gb(real)}" : $"Não guarda os {Gb(said)} que promete",
                 "O que passar disso some sem avisar. É falso, ou a memória morreu dali pra frente. Se comprou agora, peça o dinheiro de volta.");
         else if (f is not null && f.Wrong + f.WriteErrors + f.ReadErrors > 0)
-            Add(Level.Ruim, 85, "A memória está falhando", $"{f.Wrong} pontos voltaram trocados, {f.WriteErrors} não gravaram e {f.ReadErrors} não leram.{Repeated(f)} Pendrive não tem conserto pra isso.");
+            Add(Level.Ruim, 85, "A memória está falhando", $"Pontos trocados: {f.Wrong}. Erros ao gravar: {f.WriteErrors}. Erros ao ler: {f.ReadErrors}.{Repeated(f)} Pendrive não tem conserto pra isso.");
         else if (f is { Passed: true, Full: true }) Add(Level.Bom, 0, "Guarda tudo que promete", $"Gravei e conferi os {Gb(f.Tested)}, sem nenhum erro." + old);
         else if (f is { Passed: true }) Add(Level.Bom, 10, "Passou no teste rápido", $"Gravei e conferi {Gb(f.Tested)} em pontos espalhados. É amostra{(f.Fewer ? ", e menor que o normal, porque ele grava devagar demais" : "")}: pra ter certeza, faça o completo." + old);
         if (f is { Passed: true, WriteMbps: > 0 })
