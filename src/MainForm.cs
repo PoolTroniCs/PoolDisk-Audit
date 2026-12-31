@@ -222,7 +222,7 @@ internal sealed class MainForm : Form
         var command = doc.RootElement.GetProperty("cmd").GetString();
         var id = doc.RootElement.TryGetProperty("id", out var v) ? v.GetString() : null;
         // Com uma partição no meio do caminho, o disco parece vazio ali. Nada pode gravar nele até terminar.
-        if (command is "prepare" or "revive" or "flash" or "fixFlash" or "capacity" or "erase" or "audit" or "quick" or "rescue" or "clone" or "kit" or "lostBack")
+        if (command is "prepare" or "revive" or "flash" or "fixFlash" or "capacity" or "erase" or "audit" or "quick" or "rescue" or "clone" or "kit" or "lostBack" or "iso" or "winMove" or "alienIn" or "alienChange")
             foreach (var one in new[] { command == "rescue" ? null : id, doc.RootElement.TryGetProperty("target", out var aim) ? aim.GetString() : null })
                 if (one is not null && DiskDetector.List().Find(d => d.Id == one) is { } half && _moves.Has(RescueState.TargetOf(half)) && await Task.Run(() => _moves.Pending(half, Partitions.Read(half))) is not null)
                 { Send(new { type = "error", id, message = $"O {half.Model} tem uma partição no meio da mudança. Termine na aba Partições antes." }); return; }
@@ -409,6 +409,120 @@ internal sealed class MainForm : Form
                         Send(new { type = "kitDone", id, kit.Name, kit.Steps, letter });
                     }
                     finally { await SendDisksAsync(); }
+                });
+                break;
+            case "alienFind" when id is not null:
+                try { Idle(id); Send(new { type = "alienSpots", id, spots = await Task.Run(() => Explorer.Find(DiskDetector.Require(id), AlienFolder)) }); }
+                catch (AppException e) { Send(new { type = "alienSpots", id, error = e.Message }); }
+                catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception) { Send(new { type = "alienSpots", id, error = "Não consegui ler o disco: " + e.Message }); }
+                break;
+            case "alienList" when id is not null:
+                var peekAt = AlienAt(doc);
+                try
+                {
+                    Idle(id); var seen = await Task.Run(() => Explorer.Use(DiskDetector.Require(id), peekAt.Start, peekAt.Length, peekAt.Inside, false, AlienFolder, v => (Items: v.List(peekAt.Path), v.ReadOnly)));
+                    Send(new { type = "alienList", id, start = peekAt.Start, path = peekAt.Path, items = seen.Items, readOnly = DiskDetector.Require(id).IsSystem ? "fica no disco do Windows." : seen.ReadOnly });
+                }
+                catch (AppException e) { Send(new { type = "alienList", id, error = e.Message }); }
+                catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception) { Send(new { type = "alienList", id, error = "Não consegui ler o disco: " + e.Message }); }
+                break;
+            case "alienChange" when id is not null:
+                var fixAt = AlienAt(doc); var (alienOp, alienName, alienNames, alienSure) = (doc.RootElement.GetProperty("op").GetString()!, doc.RootElement.GetProperty("name").GetString() ?? "", doc.RootElement.GetProperty("names").Deserialize<List<string>>() ?? [], doc.RootElement.GetProperty("confirmed").GetBoolean());
+                await RunAsync(id, async ct =>
+                {
+                    try
+                    {
+                        Healthy(id); if (!alienSure) throw new AppException("Faltou confirmar.");
+                        var text = await Task.Run(() => Explorer.Use(DiskDetector.Require(id), fixAt.Start, fixAt.Length, fixAt.Inside, true, AlienFolder, v =>
+                        {
+                            if (v.ReadOnly is { } only) throw new AppException(only);
+                            switch (alienOp)
+                            {
+                                case "mkdir": v.MakeFolder(fixAt.Path, alienName); return "Pasta criada.";
+                                case "rename": v.Rename(AlienVolume.Join(fixAt.Path, alienNames.Single()), alienName); return "Nome trocado.";
+                                case "delete": var n = Explorer.Delete(v, fixAt.Path, alienNames, ct); return n == 1 ? "Apagado." : $"{n} itens apagados.";
+                                default: throw new AppException("Não conheço essa mudança.");
+                            }
+                        }));
+                        Send(new { type = "alienChanged", id, text });
+                    }
+                    catch (AppException e) { Send(new { type = "alienChanged", id, error = e.Message }); }
+                });
+                break;
+            case "alienOut" when id is not null:
+                var outAt = AlienAt(doc); var outNames = doc.RootElement.GetProperty("names").Deserialize<List<string>>() ?? []; string? outTo = null;
+#if DEBUG
+                outTo = Environment.GetEnvironmentVariable("POOLDISK_SALVAR");
+#endif
+                if (outTo is null) { using var dialog = new FolderBrowserDialog { Description = "Onde guardar os arquivos", UseDescriptionForTitle = true, ShowNewFolderButton = true }; if (dialog.ShowDialog(this) != DialogResult.OK) break; outTo = dialog.SelectedPath; }
+                Send(new { type = "alienCarry", id, @out = true });
+                await RunAsync(id, async ct =>
+                {
+                    var d = DiskDetector.Require(id); Recoverer.CheckFolder(d, outTo);
+                    var r = await Task.Factory.StartNew(() => Explorer.Use(d, outAt.Start, outAt.Length, outAt.Inside, false, AlienFolder, v => Explorer.Out(v, outAt.Path, outNames, outTo, l => Send(new { type = "partLive", id, live = l, pct = l.Pct }), ct)), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                    Send(new { type = "alienDone", id, r.Problems, text = $"{(r.Stopped ? "Você parou. " : "")}{(r.Files == 1 ? "1 arquivo copiado" : $"{r.Files} arquivos copiados")} pra {r.Folder}." });
+                });
+                break;
+            case "alienIn" when id is not null:
+                var inAt = AlienAt(doc); var inPaths = Array.Empty<string>();
+                if (doc.RootElement.GetProperty("folder").GetBoolean()) { using var dialog = new FolderBrowserDialog { Description = "Qual pasta trazer", UseDescriptionForTitle = true, Multiselect = true }; if (dialog.ShowDialog(this) == DialogResult.OK) inPaths = dialog.SelectedPaths; }
+                else { using var dialog = new OpenFileDialog { Title = "Quais arquivos trazer", Multiselect = true, CheckFileExists = true }; if (dialog.ShowDialog(this) == DialogResult.OK) inPaths = dialog.FileNames; }
+                if (inPaths.Length == 0) break;
+                Send(new { type = "alienCarry", id, @out = false });
+                await RunAsync(id, async ct =>
+                {
+                    Healthy(id); var d = DiskDetector.Require(id);
+                    var r = await Task.Factory.StartNew(() => Explorer.Use(d, inAt.Start, inAt.Length, inAt.Inside, true, AlienFolder, v => Explorer.In(v, inAt.Path, inPaths, l => Send(new { type = "partLive", id, live = l, pct = l.Pct }), ct)), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                    Send(new { type = "alienDone", id, r.Problems, text = $"{(r.Stopped ? "Você parou. " : "")}{(r.Files == 1 ? "1 arquivo entrou" : $"{r.Files} arquivos entraram")} no disco." });
+                });
+                break;
+            case "isoPick" when id is not null:
+                using (var dialog = new OpenFileDialog { Title = "Imagem do Windows ou do Linux", Filter = "Imagem de instalação|*.iso;*.img|Todos os arquivos|*.*", CheckFileExists = true })
+                    if (dialog.ShowDialog(this) == DialogResult.OK)
+                        try { var info = BootStick.Probe(dialog.FileName); if (BootStick.WhyNot(info, DiskDetector.Require(id)) is { } bad) throw new AppException(bad); _iso = info; Send(new { type = "iso", id, iso = new { info.Name, info.Size, info.Kind } }); }
+                        catch (AppException e) { _iso = null; Send(new { type = "iso", id, error = e.Message }); }
+                break;
+            case "iso" when id is not null:
+                var isoSure = doc.RootElement.GetProperty("confirmed").GetBoolean(); var isoFile = _iso;
+                await RunAsync(id, async ct =>
+                {
+                    Healthy(id); var d = DiskDetector.Require(id); if (isoFile is null) throw new AppException("Escolha a imagem de novo."); _reports.TryGetValue(id, out var r);
+                    if (r?.Flash is { Fake: true }) throw new AppException("Esse pendrive é falso: ele perde arquivo, e a instalação ia falhar.");
+                    Eraser.Check(d, isoSure); _found.TryRemove(id, out Recovery? _); _rescues.DeleteTo(RescueState.TargetOf(d)); if (r is not null && HistoryStore.KeyOf(r) is { } key) { _erases.Delete(key); _scans.Delete(key); }
+                    try
+                    {
+                        var letter = await BootStick.RunAsync(isoFile, d, isoSure, l => Send(new { type = "partLive", id, live = l, pct = l.Pct }), ct);
+                        Send(new { type = "kitDone", id, name = "Instalar " + isoFile.Name, letter, steps = new[] { "Deixe ele espetado no PC que vai receber a instalação e reinicie.", "Aperte F12, F11, F8 ou Esc assim que ligar, até abrir a lista de onde iniciar. A tecla muda de marca pra marca.", "Escolha o pendrive. Se aparecer duas vezes, prefira a que tem UEFI no nome.", "Na instalação, confira bem em qual disco vai instalar: ele pode ser apagado." } });
+                    }
+                    finally { await SendDisksAsync(); }
+                });
+                break;
+            case "winSetup" when id is not null:
+                try
+                {
+                    Send(await Task.Run(() =>
+                    {
+                        var d = DiskDetector.Require(id); var look = WindowsMover.See(d); if (look.Why is { } not) throw new AppException(not);
+                        string? Bad(DiskInfo x) => _reports.TryGetValue(x.Id, out var r) && r.Verdict.Level == Level.Ruim ? "Está em vermelho" : _running.ContainsKey(x.Id) ? "Ocupado agora" : WindowsMover.WhyNot(d, look, x);
+                        return (object)new { type = "winSetup", id, needs = look.Needs, spots = DiskDetector.List().Where(x => x.Number >= 0 && x.Id != id).Select(x => new { disk = x.Id, why = Bad(x) }).ToList() };
+                    }));
+                }
+                catch (AppException e) { Send(new { type = "winSetup", id, error = e.Message }); }
+                break;
+            case "winMove" when id is not null:
+                var (winTo, winSure) = (doc.RootElement.GetProperty("target").GetString()!, doc.RootElement.GetProperty("confirmed").GetBoolean());
+                await RunAsync(id, async ct =>
+                {
+                    Healthy(id); if (_reports.TryGetValue(winTo, out var there) && there.Verdict.Level == Level.Ruim) throw new AppException("O destino está em vermelho. Não vou pôr o seu Windows num disco que pode falhar.");
+                    var (from, to) = (DiskDetector.Require(id), DiskDetector.Require(winTo)); using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    if (!_running.TryAdd(winTo, stop)) throw new AppException("O disco de destino está ocupado com outro trabalho. Espere terminar.");
+                    try
+                    {
+                        Eraser.Check(to, winSure); _found.TryRemove(winTo, out Recovery? _); _rescues.DeleteTo(RescueState.TargetOf(to)); if (there is not null && HistoryStore.KeyOf(there) is { } key) { _erases.Delete(key); _scans.Delete(key); _reads.Delete(key); }
+                        await WindowsMover.RunAsync(from, to, winSure, l => Send(new { type = "partLive", id, live = l, pct = l.Pct }), stop.Token);
+                        Send(new { type = "kitDone", id, name = $"O Windows também está no {to.Model}", letter = "", steps = new[] { "Desligue o PC e tire o disco antigo. Com os dois ligados, o Windows pode confundir um com o outro.", "Ligue só com o disco novo. Se não iniciar sozinho, escolha ele na lista de início (F12, F11, F8 ou Esc).", "Confira seus programas e arquivos. Guarde o disco antigo sem mexer por uns dias, até ter certeza.", "A partição de recuperação do Windows não vai junto. Se precisar dela, use um pendrive de instalação." } });
+                    }
+                    finally { _running.TryRemove(winTo, out _); await SendDisksAsync(); }
                 });
                 break;
             case "lostScan" when id is not null:
@@ -1420,6 +1534,10 @@ internal sealed class MainForm : Form
     }
     private readonly ConcurrentDictionary<string, bool> _heard = new();
 
+    private static readonly string AlienFolder = Path.Combine(DataFolder, "Exploracao");
+    private IsoInfo? _iso;
+    private void Idle(string id) { if (_running.ContainsKey(id)) throw new AppException("Esse disco está trabalhando. Espere terminar."); }
+    private static (long Start, long Length, bool Inside, string Path) AlienAt(JsonDocument doc) => (doc.RootElement.GetProperty("start").GetInt64(), doc.RootElement.GetProperty("length").GetInt64(), doc.RootElement.GetProperty("inside").GetBoolean(), doc.RootElement.GetProperty("path").GetString() ?? "/");
     private static List<PartStep> Steps(JsonDocument doc) => doc.RootElement.GetProperty("steps").Deserialize<List<PartStep>>(AppJson.Options) ?? [];
     private static string FreeLetters() { var used = DriveInfo.GetDrives().Select(d => d.Name[0]).ToHashSet(); return string.Concat("DEFGHIJKLMNOPQRSTUVWXYZ".Where(c => !used.Contains(c))); }
     private void Healthy(string id) { if (_reports.TryGetValue(id, out var r) && r.Verdict.Level == Level.Ruim) throw new AppException("Esse disco está em vermelho. Mexer nas partições pode terminar de matar ele. Salve os arquivos com o Resgate pra arquivo."); }

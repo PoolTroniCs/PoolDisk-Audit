@@ -50,6 +50,9 @@ By **PoolTroniCs**
 - Partições com o disco desenhado: cria, apaga, formata, divide, move, junta com a vizinha, clona, muda tamanho, nome e letra, e procura erros. Ao mover, um diário guarda o ponto: se faltar luz, dá pra continuar ou voltar como estava. Tudo entra num plano, e nada muda no disco até clicar em Aplicar. O disco do Windows não deixa apagar nem formatar nada.
 - Ferramentas do disco inteiro: apagar todas as partições, encostar tudo pra juntar o espaço livre, converter entre GPT e MBR e de FAT32 pra NTFS sem perder arquivos, e trazer de volta partição que sumiu da tabela.
 - Formatar pra aparelho: PlayStation 3, 4 e 5, Xbox 360, One e Series, Switch, Wii U, TV, som de carro, câmera e Linux (ext4). Cria as pastas que o aparelho procura e mostra o que fazer depois. Não baixa nem inclui arquivo de sistema de nenhum console.
+- Abre pastas que o Windows não mostra: Linux (ext2, ext3 e ext4) e Xbox 360 (FATX), no HD ou no pendrive. Copia pro PC, traz do PC, cria pasta, troca nome e apaga. Só grava em ext4 desligado direito e em FATX, com um diário pra terminar se faltar luz. Ext2, ext3 e o disco do Windows são só leitura. HD interno de PlayStation é criptografado e não abre.
+- Faz pendrive de instalação do Windows ou do Linux a partir de uma imagem .iso ou .img, e confere tudo.
+- Leva o Windows pra outro disco (GPT com UEFI e sem BitLocker), com o PC ligado. O disco original só é lido.
 - Copia arquivos pra um disco ou pendrive e confere se chegaram iguais, sem apagar nada.
 - Pendrive e cartão: descobre capacidade falsa, mede leitura e gravação, acha memória com defeito, refaz e formata em FAT32 (até acima de 32 GB), exFAT ou NTFS, e remove com segurança. O teste e a formatação apagam tudo.
 - Descobre disco com capacidade falsa, enchendo o espaço livre e lendo tudo de volta. Só roda em disco praticamente vazio e com confirmação.

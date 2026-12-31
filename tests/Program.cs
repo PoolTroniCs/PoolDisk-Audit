@@ -1020,7 +1020,7 @@ Check("Soltar: porta SATA fixa não bloqueia", HotSwap.WhyNot(new("i", 60, "M", 
 // Tudo que o app pede precisa virar botão na tela
 {
     var home = new[] { "..", "../../../..", "." }.Select(x => Path.Combine(x, "src")).First(x => File.Exists(Path.Combine(x, "PoolDiskAudit.csproj")));
-    var twice = new[] { "common.js", "app.js", "parts.js" }.Where(f => File.Exists(Path.Combine(home, "wwwroot", f))).SelectMany(f => System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(Path.Combine(home, "wwwroot", f)), @"(?m)^(?:const|let|(?:async )?function) +([\w$]+)").Select(m => m.Groups[1].Value)).GroupBy(n => n).Where(g => g.Count() > 1).Select(g => g.Key).ToList();
+    var twice = new[] { "common.js", "app.js", "parts.js", "explorer.js" }.Where(f => File.Exists(Path.Combine(home, "wwwroot", f))).SelectMany(f => System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(Path.Combine(home, "wwwroot", f)), @"(?m)^(?:const|let|(?:async )?function) +([\w$]+)").Select(m => m.Groups[1].Value)).GroupBy(n => n).Where(g => g.Count() > 1).Select(g => g.Key).ToList();
     Check("Tela: nenhum nome repetido entre os arquivos " + string.Join(", ", twice), twice.Count == 0);
     var js = File.ReadAllText(Path.Combine(home, "wwwroot/app.js")); var table = js[js.IndexOf("const asks = [")..]; table = table[..table.IndexOf("];")];
     var ways = System.Text.RegularExpressions.Regex.Matches(table, @"\[/(.+?)/, '(\w+)'\]").Select(m => new System.Text.RegularExpressions.Regex(m.Groups[1].Value)).ToList();
@@ -1172,6 +1172,24 @@ Check("Soltar: porta SATA fixa não bloqueia", HotSwap.WhyNot(new("i", 60, "M", 
     Check("Partições: disco em branco é sem tabela, não MBR", Partitions.Table(Raw(0, 0)).Style == "RAW" && Partitions.Table(Raw(0, 0, (MB, GB, [7]))).Style == "MBR" && Partitions.Table(Raw(0, 99)).Style == "MBR");
     var kinds = Partitions.Table(Raw(1, 0, (GB, GB, new Guid("ebd0a0a2-b9e5-4433-87c0-68b6b72699c7").ToByteArray()), (MB, 100 * MB, new Guid("c12a7328-f81f-11d2-ba4b-00a0c93ec93b").ToByteArray()), (3 * GB, GB, new Guid("af9b60a0-1431-4f62-bc68-3311714a69ad").ToByteArray()))).Rows;
     Check("Partições: reconhece sistema e dinâmica, em ordem", kinds.Select(r => r.Kind).SequenceEqual(["Inicialização", "Dados", "Dinâmica"]));
+}
+
+{
+    // Xbox 360 na memória: traz, copia, apaga, e corta a luz em cada gravação
+    var home360 = Directory.CreateTempSubdirectory("pda360").FullName; var log360 = Path.Combine(home360, "x.mudanca"); var ram360 = new Fused(new byte[24 << 20]); Fatx.Format(new Ledger(ram360, 0, 24 << 20, null), 16384);
+    Fatx Open360() { Ledger.Finish(ram360, 0, 24 << 20, log360); return Fatx.Open(new Ledger(ram360, 0, 24 << 20, log360))!; }
+    var from360 = Directory.CreateDirectory(Path.Combine(home360, "Jogos")).FullName; File.WriteAllBytes(Path.Combine(from360, "a.bin"), [.. Enumerable.Range(0, 50000).Select(x => (byte)(x * 7))]); File.WriteAllText(Path.Combine(from360, "não.txt"), "x");
+    var in360 = Explorer.In(Open360(), "/", [from360], _ => { }, default); Check("Xbox 360: traz pasta e avisa do nome que não aceita", in360 is { Files: 1, Folders: 1, Problems.Count: 1 });
+    Explorer.In(Open360(), "/", [from360], _ => { }, default); Check("Xbox 360: nunca substitui", Open360().List("/").Select(x => x.Name).Order().SequenceEqual(["Jogos", "Jogos (2)"]));
+    var out360 = Explorer.Out(Open360(), "/", ["Jogos"], home360, _ => { }, default); Check("Xbox 360: volta igual", File.ReadAllBytes(Path.Combine(out360.Folder!, "Jogos", "a.bin")).SequenceEqual(File.ReadAllBytes(Path.Combine(from360, "a.bin"))));
+    Check("Xbox 360: apaga a pasta inteira", Explorer.Delete(Open360(), "/", ["Jogos (2)"], default) == 2 && Open360().List("/").Count == 1); var lost360 = 0;
+    for (var c = 1; c <= 60; c++) { ram360.Fuse = c % 9; try { Open360().CopyIn("/", "n" + c, new MemoryStream(new byte[c * 900]), c * 900, DateTime.Now, _ => { }, default); } catch (AppException) { } ram360.Fuse = -1; if (Open360().List("/Jogos") is not [{ Name: "a.bin", Size: 50000 }]) lost360++; }
+    Check("Xbox 360: 60 cortes de luz sem perder nada", lost360 == 0); Directory.Delete(home360, true);
+
+    var box = Partitions.Flat([(1, 100, "Dados"), (200, 500, "Estendida"), (210, 100, "Dados"), (320, 50, "Linux")]); Check("Estendida: some do desenho quando tem partição dentro", box.Count == 3 && box.All(r => r.Kind != "Estendida"));
+    Check("Estendida: vazia aparece", Partitions.Flat([(1, 100, "Dados"), (200, 500, "Estendida")]).Count == 2);
+    var isoFile = Path.GetTempFileName(); var iso = new byte[2 << 20]; "CD001"u8.CopyTo(iso.AsSpan(32769)); File.WriteAllBytes(isoFile, iso); Check("Imagem: ISO sem tabela copia arquivos", BootStick.Probe(isoFile).Kind == "arquivos"); iso[510] = 0x55; iso[511] = 0xAA; iso[450] = 0x17; File.WriteAllBytes(isoFile, iso); Check("Imagem: com tabela grava direto", BootStick.Probe(isoFile).Kind == "imagem");
+    File.WriteAllBytes(isoFile, new byte[2 << 20]); var junk = ""; try { BootStick.Probe(isoFile); } catch (AppException e) { junk = e.Message; } Check("Imagem: recusa o que não é", junk.Length > 0); File.Delete(isoFile);
 }
 
 Console.WriteLine(failed == 0 ? "\nTudo certo." : $"\n{failed} falha(s).");
@@ -1349,6 +1367,14 @@ sealed class CutDisk(long size, Random rnd) : IBlocks
     public int Write(long at, int count) { Burn(); _wet.Add((at, _data[..count])); return 0; }
     public int Flush() { Burn(); foreach (var (w, d) in _wet) d.CopyTo(Bytes, (int)w); _wet.Clear(); return 0; }
     public void Drop() { foreach (var (w, d) in _wet) for (var i = 0; i < d.Length; i += 512) if (rnd.Next(2) == 0) d.AsSpan(i, Math.Min(512, d.Length - i)).CopyTo(Bytes.AsSpan((int)w + i)); _wet.Clear(); }
+}
+
+/// <summary>Memória que falta luz depois de algumas gravações, com a última pela metade.</summary>
+sealed class Fused(byte[] d) : IBlocks
+{
+    public int Fuse = -1; private readonly byte[] _io = new byte[RawIo.Size]; public Span<byte> Data => _io; public int Flush() => Fuse == 0 ? 1 : 0;
+    public int Read(long at, int n) { if (at < 0 || at + n > d.Length) return 38; d.AsSpan((int)at, n).CopyTo(_io); return 0; }
+    public int Write(long at, int n) { if (Fuse == 0) return 1; if (at < 0 || at + n > d.Length) return 38; if (Fuse > 0 && --Fuse == 0) { _io.AsSpan(0, n / 1024 * 512).CopyTo(d.AsSpan((int)at)); return 1; } _io.AsSpan(0, n).CopyTo(d.AsSpan((int)at)); return 0; }
 }
 
 sealed class Drum(byte[] d) : IBlocks

@@ -39,9 +39,11 @@ const blocked = (d, s) => !!s.part?.half || s.report?.verdict.level === 'ruim' |
 function acts(disk, s, p) {
   const id = disk.id, d = s.part.plan, open = mode => () => openPart(mode, id, p); if (blocked(disk, s)) return p.letter && !p.fresh ? [['Abrir', () => post({ cmd: 'open', id, letter: p.letter })]].slice(1) : [];
   if (p.raw) return disk.flash ? [[$('fixFlash').textContent, () => doAsk('fixFlash')]] : [['Criar tabela GPT', () => add(id, { op: 'init', system: 'GPT' })], disk.size <= 2 ** 41 && ['Criar tabela MBR', () => add(id, { op: 'init', system: 'MBR' })]].filter(Boolean);
+  if (p.gap && d.extended && !d.windows) return [['Converter pra GPT', () => add(id, { op: 'table', system: 'GPT' }), 'now']];
   if (p.gap) return d.extended || (d.style === 'MBR' && d.parts.length >= 4) ? [] : [['Criar partição', open('create')]];
   if (p.fresh) return [];
   if (disk.flash && !p.system && p.kind === 'Dados' && !p.guard) return [[$('fixFlash').textContent, () => doAsk('fixFlash'), 'now']]; // pendrive que o Windows não abre: refaz tudo de uma vez
+  if (p.kind === 'Linux' || p.kind === 'Dados' && !p.system && !p.guard) return [!s.part.steps.length && ['Abrir pastas', () => openAlien(id, p.start), 'now'], !p.guard && !d.windows && ['Formatar', open('format'), 'bad'], !p.guard && !d.windows && ['Apagar', () => add(id, { op: 'delete', start: p.start }), 'bad']].filter(Boolean);
   const free = !p.guard && !d.windows, el = elastic(d, p), still = !s.part.steps.length;
   return [el && ['Mudar tamanho', open('resize')], el && !(d.style === 'MBR' && d.parts.length >= 4) && ['Dividir', open('split')],
     movable(d, p) && ['Mover', open('move')], joins(d, p).length && ['Juntar com a vizinha', open('merge')], still && p.kind === 'Dados' && known(p) && !p.guard && p.start >= 512 && ['Clonar partição', () => openClone(id, p)],
@@ -76,7 +78,7 @@ function drawParts(disk, s) {
   $('partWhy').textContent = at.fresh ? 'Ela ainda só existe no desenho. Pra mudar de ideia, use Desfazer.' : at.guard && !at.gap ? `${at.guard} Por isso não apago nem formato.` : d.windows && !at.gap && !at.raw ? 'No disco do Windows eu não apago nem formato nada.'
     : at.raw ? (disk.flash ? '' : 'GPT serve pra quase tudo. MBR é só pra aparelho ou PC antigo.') : at.gap ? (a.length || blocked(disk, s) ? '' : d.extended ? 'Esse disco usa partição estendida, um jeito antigo. Ainda não crio nada nele.' : 'MBR só aceita 4 partições. Apague uma pra criar outra.')
     : disk.flash && !at.system && at.kind === 'Dados' ? 'O Windows não consegue abrir. Se tem arquivo importante, use Recuperar arquivos antes: consertar apaga tudo.'
-    : at.kind === 'Linux' ? 'É do Linux, e o Windows não abre. Aqui dá pra apagar.' : at.system === 'FAT32' && at.letter && !at.guard ? 'Pra mudar o tamanho ou guardar arquivo acima de 4 GB, use Converter em NTFS.' : !elastic(d, at) && at.system ? 'Só NTFS muda de tamanho sem perder arquivos.' : elastic(d, at) && room(d, at) === at.length && movable(d, at) ? 'O espaço livre está antes dela. Use Mover pra encostar no começo, e depois Mudar tamanho.' : elastic(d, at) && room(d, at) === at.length ? 'Pra aumentar, precisa ter espaço livre logo depois dela.' : elastic(d, at) ? movable(d, at) ? 'No desenho, arraste a borda pra mudar o tamanho, ou ela inteira pra mover.' : 'Dá pra arrastar a borda dela no desenho.' : '';
+    : at.kind === 'Linux' ? 'É do Linux, e o Windows não abre. Use Abrir pastas pra ver os arquivos.' : at.system === 'FAT32' && at.letter && !at.guard ? 'Pra mudar o tamanho ou guardar arquivo acima de 4 GB, use Converter em NTFS.' : !elastic(d, at) && at.system ? 'Só NTFS muda de tamanho sem perder arquivos.' : elastic(d, at) && room(d, at) === at.length && movable(d, at) ? 'O espaço livre está antes dela. Use Mover pra encostar no começo, e depois Mudar tamanho.' : elastic(d, at) && room(d, at) === at.length ? 'Pra aumentar, precisa ter espaço livre logo depois dela.' : elastic(d, at) ? movable(d, at) ? 'No desenho, arraste a borda pra mudar o tamanho, ou ela inteira pra mover.' : 'Dá pra arrastar a borda dela no desenho.' : '';
   say($('partWhy'), $('partWhy').textContent); // nome de ferramenta vira botão
   $('partWhy').hidden = !$('partWhy').textContent;
   $('partPlan').hidden = !x.steps.length; $('partSteps').replaceChildren(...x.says.map((t, i) => el('li', t, ['delete', 'format', 'merge', 'clear'].includes(x.steps[i].op) ? 'bad' : null)));
@@ -156,10 +158,10 @@ function receiveClone(m) {
 /* O que vale pro disco inteiro fica embaixo do desenho */
 function drawTools(disk, s) {
   const x = s.part, d = x?.plan, id = disk.id, off = !!s.busy || !x?.real || x.half || blocked(disk, s) || disk.isSystem, line = off ? [] : [...d.parts].sort((a, b) => a.start - b.start), still = !x?.steps?.length;
-  const list = off ? [] : [['Formatar pra aparelho', () => openKit(id)],
+  const list = disk.isSystem && !s.busy && admin && x?.real ? [['Levar o Windows pra outro disco', () => openWin(id)]] : off ? [] : [['Formatar pra aparelho', () => openKit(id)],
     d.style !== 'RAW' && line.some(p => movable(d, p) && p.start - reach(d, p)[0] >= 8 * MB) && ['Encostar tudo', () => add(id, { op: 'pack' })],
     line.some(p => p.kind === 'Dados') && still && ['Clonar disco', () => openClone(id, null)],
-    line.length > 0 && still && !d.extended && (d.style === 'MBR' ? ['Converter pra GPT', () => add(id, { op: 'table', system: 'GPT' })] : disk.size <= 2 ** 41 && ['Converter pra MBR', () => add(id, { op: 'table', system: 'MBR' })]),
+    line.length > 0 && still && (d.style === 'MBR' ? ['Converter pra GPT', () => add(id, { op: 'table', system: 'GPT' })] : disk.size <= 2 ** 41 && ['Converter pra MBR', () => add(id, { op: 'table', system: 'MBR' })]),
     still && (d.style === 'RAW' || d.gaps.length > 0) && ['Procurar partição perdida', () => lostScan(id, false)],
     line.length > 0 && ['Apagar todas', () => add(id, { op: 'clear' }), 'bad']].filter(Boolean);
   $('partTools').hidden = !list.length; $('partTools').replaceChildren(...list.map(([name, run, tone]) => { const b = el('button', name, 'ghost' + (tone ? ' danger' : '')); b.onclick = run; return b; }));

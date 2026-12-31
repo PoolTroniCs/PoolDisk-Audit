@@ -100,6 +100,13 @@ function receive(m) {
     case 'ejected': s.busy = null; chime('bom'); break;
     case 'prepared': s.busy = null; s.resume = null; s.good = true; s.failed = false; s.message = m.letter ? `Pronto pra usar: letra ${m.letter}:, em ${m.system}.${m.use ? ` Usei só os ${size(m.use)} que ele guarda mesmo.` : ''}` : `Formatado em ${m.system}, mas o Windows ainda não deu uma letra. Tire e ligue de novo.`; chime('bom'); break;
     case 'kitDone': s.busy = null; s.resume = null; s.good = true; s.failed = false; s.message = `Pronto pra: ${m.name}.`; forget(s); chime('bom'); kitDone(m); break;
+    case 'alienSpots': receiveSpots(m); return;
+    case 'alienList': receiveAlien(m); return;
+    case 'alienChanged': alienChanged(m); return;
+    case 'alienCarry': alienCarry(m); return;
+    case 'alienDone': s.busy = null; s.good = !m.problems.length; s.failed = false; s.message = m.text; chime(m.problems.length ? 'cuidado' : 'bom'); alienDone(m); break;
+    case 'iso': receiveIso(m); return;
+    case 'winSetup': receiveWin(m); return;
     case 'lost': s.busy = null; s.good = true; s.failed = false; s.message = ''; receiveLost(m); break;
     case 'parted': s.busy = null; s.good = m.good; s.failed = false; s.message = m.text; forget(s); if (m.broken) s.partBroken = m.start; else s.partBroken = null; chime(m.good ? 'bom' : 'cuidado'); break;
     case 'canceled': s.busy = null; s.failed = s.good = false; s.message = 'Você parou o teste.'; break;
@@ -157,9 +164,10 @@ const asks = [
   [/Resgate pra outro disco|Resgatar/, 'rescue'],
   [/Recuperar arquivos/, 'recover'],
   [/Busca por tipo/, 'recoverScan'],
+  [/Abrir Linux ou Xbox 360/, 'alien'],
   [/Procurar discos/, 'refresh'],
   [/Histórico e SMART/, 'past'],
-  [/Voltar como estava|aba Partições|Procurar partição perdida|Procurar erros/, 'parts'],
+  [/Voltar como estava|aba Partições|Converter pra GPT|Converta pra GPT|Procurar partição perdida|Procurar erros/, 'parts'],
   [/[Aa]nalise (o disco|ele|de novo)/, 'go'],
 ];
 const ready = id => !$(id).disabled && !$(id).hidden && !$(id).parentNode.hidden;
@@ -347,6 +355,8 @@ function drawView() {
   $('rescue').disabled = $('read').disabled || d.isSystem; $('rescue').textContent = s.rescue && !s.busy ? `Continuar resgate (${pctText(s.rescue)})` : 'Resgatar';
   $('rescue').title = d.isSystem ? 'O disco do Windows está em uso. Ligue ele em outro PC pra resgatar' : !admin ? $('read').title : 'Copia o que der pra outro disco, pulando os defeitos';
   $('recover').disabled = $('read').disabled; $('recover').title = !admin ? $('read').title : 'Procura arquivos em disco RAW ou estragado, só lendo';
+  $('alien').disabled = !!s.busy || !admin; $('alien').title = !admin ? $('read').title : 'Abre pastas que o Windows não enxerga: copia pro PC e traz do PC';
+  $('iso').disabled = $('isoPen').disabled = !!s.busy || !admin || d.isSystem || v?.level === 'ruim'; $('iso').title = $('isoPen').title = !admin ? $('read').title : 'Grava a imagem do Windows ou do Linux pra instalar em outro PC. Apaga tudo';
   $('prepare').disabled = !!s.busy || !r || !admin || d.isSystem || !!d.letters.length || v.level === 'ruim';
   $('prepare').title = d.isSystem ? 'O disco do Windows já está em uso' : d.letters.length ? 'Já tem partição e letra. Pra refazer, zere antes' : !admin ? 'Abra o app como administrador'
     : v?.level === 'ruim' ? 'Bloqueado: disco em vermelho pode perder seus arquivos' : 'Cria a partição e formata, só em disco limpo';
@@ -898,10 +908,10 @@ function openMenu(id, x, y, back) {
   const copy = isCopy(d), pen = isPen(d, s.report);
   const groups = (s.busy ? [[tap('go', 'bad')]] : copy ? [[tap('go')], [tap('image')]] : [
     [tap('go'), tap('audit'), pen && tap('flash', 'bad'), !pen && tap('quick')],
-    [d.letters.length && ['Abrir no Explorador', () => post({ cmd: 'explore', id })], tap(pen ? 'copyPen' : 'copyTry'), tap('recover'), tap('image')],
+    [d.letters.length && ['Abrir no Explorador', () => post({ cmd: 'explore', id })], tap(pen ? 'copyPen' : 'copyTry'), tap('recover'), tap('alien'), tap('image')],
     [tap('nick'), tap('label'), tap('pdf')],
     [pen ? tap('fixFlash', 'bad') : tap('prepare'), !pen && tap('erase', 'bad')],
-    [['Partições', () => { tab = 'parts'; drawView(); }], !d.isSystem && admin && ['Clonar disco', () => openClone(id, null)], !d.isSystem && admin && s.report?.verdict.level !== 'ruim' && ['Formatar pra aparelho', () => openKit(id), 'bad'], ['Tirar do PC', () => openOut(id)]]
+    [['Partições', () => { tab = 'parts'; drawView(); }], !d.isSystem && admin && ['Clonar disco', () => openClone(id, null)], !d.isSystem && admin && s.report?.verdict.level !== 'ruim' && ['Formatar pra aparelho', () => openKit(id), 'bad'], tap(pen ? 'isoPen' : 'iso', 'bad'), d.isSystem && admin && ['Levar o Windows pra outro disco', () => openWin(id)], ['Tirar do PC', () => openOut(id)]]
   ]).map(g => g.filter(Boolean)).filter(g => g.length);
   const menu = $('menu'); menu.replaceChildren(el('p', s.nick || d.model, 'menuName'));
   for (const g of groups) { const box = el('div'); for (const [name, run, tone, title] of g) { const b = el('button', name, tone); b.setAttribute('role', 'menuitem'); b.tabIndex = -1; if (title) b.title = title; b.onclick = () => { closeMenu(); run(); }; box.append(b); } menu.append(box); }
@@ -1146,12 +1156,14 @@ const pages = [
   ['listen', 'Enquanto ele trabalha', [['bom', 'Verde:', 'a velocidade está normal pra esse disco.'], ['cuidado', 'Amarelo ou vermelho:', 'está lendo ou gravando mais devagar do que devia. Eu digo se parece o disco ou o PC ocupado.'], 'Se um HD fizer um estalo repetido, tipo "clec, clec", clique em Parar. Pode ser a peça que lê o disco falhando.']],
   ['plug', 'Pendrive e cartão', ['Eles ganham uma aba só deles. Testar pendrive mostra se o tamanho é verdadeiro e se a memória está boa, mas apaga tudo: copie seus arquivos antes.', 'Ele não abre ou não formata? Use Consertar e formatar. Se ele se travou sozinho, eu aviso que não tem conserto.']],
   ['click', 'Partições', ['Partição é um pedaço do disco que aparece com uma letra, tipo D:. Na aba Partições eu desenho o disco, e você cria, divide, junta, move, clona ou muda o tamanho. Embaixo do desenho ficam as ferramentas do disco inteiro: Formatar pra aparelho (PlayStation, Xbox, TV, Linux), Procurar partição perdida e Apagar todas.', 'Nada muda até você clicar em Aplicar. Apagar ou formatar uma partição leva embora o que está nela.']],
+  ['click', 'Linux, Xbox 360 e instalação', ['Disco de Linux ou de Xbox 360 aparece vazio no Windows. Em Salvar arquivos, use Abrir Linux ou Xbox 360 pra ver as pastas, copiar pro PC ou trazer do PC.', 'Também faço pendrive pra instalar Windows ou Linux, e levo o seu Windows pra um disco novo: clique com o botão direito no disco dele.']],
   ['plug', 'Pra tirar um disco', ['Clique com o botão direito no disco e escolha Tirar do PC. Só tire quando eu disser que pode.', 'O botão direito mostra tudo que dá pra fazer com aquele disco.']],
   ['care', 'Só um cuidado', ['Alguns botões apagam o disco inteiro, como Zerar disco. Antes de apagar, eu sempre mostro o nome do disco e pergunto se você tem certeza.', 'Na dúvida, clique em Não.']],
 ];
 const goals = [
   ['check', 'Saber se o disco está bom', 'Vejo a saúde e a velocidade, sem apagar nada.'],
   ['recover', 'Pegar arquivos que sumiram', 'Ou quando o Windows pede pra formatar.'],
+  ['alien', 'Abrir um disco de Linux ou Xbox 360', 'Vejo as pastas que o Windows não mostra.'],
   ['image', 'Salvar um disco que trava ou estala', 'Copio tudo antes que ele pare de vez.'],
   ['erase', 'Apagar tudo pra vender ou doar', 'Não tem volta: os arquivos somem.', true],
   ['prepare', 'Deixar um disco vazio pronto pra usar', 'Pra ele aparecer no Explorador do Windows.'],
@@ -1162,11 +1174,14 @@ const goals = [
   ['quick', 'Saber logo se o disco presta', 'Em 5 ou 10 minutos, testo pontos espalhados.'],
   ['out', 'Tirar um disco ou pendrive do PC', 'Solto ele com segurança e aviso quando puder tirar.'],
   ['copy', 'Conferir se meus arquivos chegaram inteiros', 'Copio e leio de volta, sem apagar nada.'],
+  ['iso', 'Fazer um pendrive pra instalar Windows ou Linux', 'Você escolhe a imagem, e eu gravo. Apaga tudo.', true],
+  ['winMove', 'Passar o Windows pra um SSD ou HD novo', 'Copio tudo, e o disco novo liga o PC.'],
   ['partMap', 'Dividir o disco ou mudar as partições', 'Você vê o desenho antes, e só muda quando aplicar.'],
   ['stable', 'Entender por que ele cai ou desconecta', 'Procuro mau contato no cabo ou no adaptador.'],
 ];
 // Novidades de cada versão, em português simples. Toda versão nova entra aqui: os testes conferem.
 const news = [
+  ['0.29.0', ['Abrir Linux ou Xbox 360: veja as pastas que o Windows não mostra, copie pro PC, traga arquivos, crie pasta, troque nome e apague.', 'Pendrive de instalação: escolha a imagem do Windows ou do Linux, e eu gravo e confiro.', 'Levar o Windows pra outro disco: copio com programas e arquivos, e o disco novo passa a ligar o PC.', 'Disco antigo com partição estendida agora aparece certo e pode ser convertido pra GPT sem perder arquivos.']],
   ['0.28.0', ['Formatar pra aparelho: deixa o disco pronto pra PS3, PS4, PS5, Xbox, Switch, Wii U, TV, carro, câmera ou Linux, e mostra o que fazer depois.', 'Partições: Apagar todas, Encostar tudo, Converter entre GPT e MBR e FAT32 em NTFS, sem perder arquivos.', 'Procurar partição perdida traz de volta a que sumiu da tabela.', 'Ao clonar, dá pra passar a letra do disco antigo pro novo.']],
   ['0.27.0', ['Partições: agora dá pra mover, juntar com a vizinha e clonar uma partição ou o disco inteiro.', 'No desenho, arraste a partição inteira pelo espaço livre.', 'Se faltar luz enquanto movo, o app guarda o ponto: dá pra continuar ou voltar como estava.']],
   ['0.26.2', ['Ao aplicar as mudanças nas partições, o próprio desenho mostra cada uma acontecendo.', 'Bem mais rápido: a ferramenta do Windows fica pronta entre uma mudança e outra.', 'Clique duplo na partição abre a mudança mais comum, as setas andam pelo desenho e Ctrl+Z desfaz a última.']],
@@ -1226,6 +1241,9 @@ function nextStep(d) {
   if (wanted === 'out') return ['Clique com o botão direito no disco que vai sair.', 'Depois clique em Tirar do PC. Também dá pelo botão Opções.' + other, 'more'];
   if (wanted === 'copy') return d.isSystem || !d.letters.length ? ['Escolha outro disco na lista.', 'Ele precisa aparecer no Explorador e não pode ser o disco do Windows.'] : ['Clique em Copiar e conferir.', 'Você escolhe os arquivos, e eu não apago nada.' + other, isPen(d, r) ? 'copyPen' : 'copyTry'];
   if (wanted === 'partMap') return tab !== 'parts' ? ['Abra a aba Partições.', 'Lá eu desenho o disco. Olhar não muda nada.' + other, 'partMap'] : ['Clique num pedaço do desenho.', 'Os botões do que dá pra fazer com ele aparecem embaixo. Nada muda até você clicar em Aplicar.', 'partMap'];
+  if (wanted === 'winMove') return !d.isSystem ? ['Escolha na lista o disco que tem o Windows.', 'Deixe o disco novo ligado no PC também.'] : ['Clique com o botão direito nesse disco.', 'Depois clique em Levar o Windows pra outro disco. Esse aqui eu só leio, mas o novo é apagado.', 'more'];
+  if (wanted === 'iso') return d.isSystem ? ['Esse é o disco do Windows.', 'Escolha o pendrive na lista.'] : ['Clique em ' + $(isPen(d, r) ? 'isoPen' : 'iso').textContent + '.', 'Você escolhe o arquivo .iso, e eu gravo. Tudo que está nele some.' + other, isPen(d, r) ? 'isoPen' : 'iso'];
+  if (wanted === 'alien') return $('alien').disabled ? ['Agora não dá.', $('alien').title] : ['Clique em Abrir Linux ou Xbox 360.', 'Não precisa analisar antes. Olhar não muda nada no disco.' + other, 'alien'];
   if (wanted === 'image') return ['Não analise esse disco.', 'Vá direto em Resgate pra arquivo: cada leitura pode ser uma das últimas.' + other, 'image'];
   if (wanted === 'audit') return $('audit').disabled ? ['Agora não dá.', $('audit').title] : ['Clique em Auditoria Full.', 'Não precisa analisar antes. Seus arquivos não são tocados.' + other, 'audit'];
   if (wanted === 'flash') return !isPen(d, r) ? ['Escolha o pendrive na lista.', 'Se ele não aparece, ligue direto no PC. Pra HD e SSD, os testes são outros.'] : $('flash').disabled ? ['Agora não dá.', $('flash').title] : ['Clique em Testar pendrive.', 'Se tem arquivo importante, copie antes: o teste apaga tudo. Se o Windows não abre ele, use Consertar e formatar.' + other, 'flash'];

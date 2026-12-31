@@ -86,6 +86,7 @@
         <div class="tool danger"><button id="flash" class="ghost danger">Testar pendrive</button><p></p></div>
         <div class="tool danger"><button id="fixFlash" class="ghost danger">Consertar e formatar</button><p></p></div>
         <div class="tool danger"><button id="kitPen" class="ghost danger">Formatar pra aparelho</button><p></p></div>
+        <div class="tool danger"><button id="isoPen" class="ghost danger">Pendrive de instalação</button><p></p></div>
         <div class="tool"><button id="copyPen" class="ghost">Copiar e conferir</button><p></p></div>
         <div class="tool"><button id="eject" class="ghost">Remover com segurança</button><p></p></div>
       </div>
@@ -105,6 +106,7 @@
     <div data-panel="files"><h4>Tirar os arquivos daqui</h4><div class="tiles">
         <div class="tool"><button id="recover" class="ghost">Recuperar arquivos</button><p></p></div>
         <div class="tool"><button id="rescue" class="ghost">Resgatar</button><p></p></div>
+        <div class="tool"><button id="alien" class="ghost">Abrir Linux ou Xbox 360</button><p></p></div>
         <div class="tool" id="imageSlot"><button id="image" class="ghost">Resgate pra arquivo</button><p></p></div>
       </div>
     </div>
@@ -124,6 +126,7 @@
         <div class="tool"><button id="left" class="ghost">Ver restos</button><p></p></div>
       </div><h4>Deixar pronto pra usar</h4><div class="tiles">
         <div class="tool danger"><button id="kit" class="ghost danger">Formatar pra aparelho</button><p></p></div>
+        <div class="tool danger"><button id="iso" class="ghost danger">Pendrive de instalação</button><p></p></div>
         <div class="tool"><button id="prepare" class="ghost">Preparar disco</button><p></p></div>
         <div class="tool"><button id="revive" class="ghost">Dar sobrevida</button><p></p></div>
       </div>
@@ -378,6 +381,37 @@
   <div id="kitNameBox"><label for="kitName">Nome do disco</label><input id="kitName" type="text" maxlength="11" autocomplete="off" spellcheck="false"></div>
   <div class="actions"><button id="kitNo" class="ghost">Cancelar</button><button id="kitYes" class="primary">Formatar</button></div>
 </dialog>
+<dialog id="alienBox" aria-labelledby="alienTitle">
+  <h3 id="alienTitle">Abrir Linux ou Xbox 360</h3>
+  <p id="alienDisk"></p>
+  <div id="alienSpots" role="group" aria-label="Partições"></div>
+  <div id="alienOpen" hidden>
+    <div class="alienBar"><nav id="alienPath" aria-label="Pasta aberta"></nav><button id="alienAll" class="link">Marcar tudo</button></div>
+    <p id="alienOnly" class="warn" hidden></p>
+    <div id="alienList"></div>
+    <div id="alienAsk" hidden><label id="alienAskText" for="alienText"></label><input id="alienText" type="text" maxlength="200" autocomplete="off" spellcheck="false"><button id="alienKeep" class="ghost">Cancelar</button><button id="alienDo" class="primary"></button></div>
+    <div class="alienBar"><button id="alienIn" class="ghost">Trazer arquivos</button><button id="alienInFolder" class="ghost">Trazer pasta</button><button id="alienNew" class="ghost">Nova pasta</button><button id="alienName" class="ghost">Trocar nome</button><button id="alienErase" class="ghost danger">Apagar</button></div>
+  </div>
+  <p id="alienNote" role="status" hidden></p>
+  <div class="actions"><button id="alienNo" class="ghost">Fechar</button><button id="alienOut" class="primary">Copiar pro PC</button></div>
+</dialog>
+<dialog id="isoBox" aria-labelledby="isoTitle">
+  <h3 id="isoTitle">Pendrive de instalação</h3>
+  <p id="isoDisk"></p>
+  <p><b id="isoName"></b> <button id="isoPick" class="ghost">Escolher arquivo</button></p>
+  <p id="isoAbout"></p>
+  <p id="isoError" class="warn" role="alert" hidden></p>
+  <div class="actions"><button id="isoNo" class="ghost">Cancelar</button><button id="isoYes" class="primary">Fazer pendrive</button></div>
+</dialog>
+<dialog id="winBox" aria-labelledby="winTitle">
+  <h3 id="winTitle">Levar o Windows pra outro disco</h3>
+  <p>Copio o Windows com programas e arquivos do C:, e o disco novo passa a ligar o PC. O disco atual eu só leio, então ele continua funcionando.</p>
+  <fieldset class="options"><legend>Pra onde</legend><div id="winList"></div></fieldset>
+  <p id="winNeed"></p>
+  <p>Feche os programas antes: o que você mudar durante a cópia não vai junto. As outras partições do disco também não vão.</p>
+  <p id="winError" class="warn" role="alert" hidden></p>
+  <div class="actions"><button id="winNo" class="ghost">Cancelar</button><button id="winYes" class="primary">Levar o Windows</button></div>
+</dialog>
 <dialog id="lostBox" aria-labelledby="lostTitle">
   <h3 id="lostTitle"></h3>
   <p id="lostText"></p>
@@ -446,5 +480,6 @@
 <script src="common.js"></script>
 <script src="app.js"></script>
 <script src="parts.js"></script>
+<script src="explorer.js"></script>
 </body>
 </html>

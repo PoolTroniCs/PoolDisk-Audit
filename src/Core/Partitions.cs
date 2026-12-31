@@ -64,19 +64,18 @@ public static partial class Partitions
         {
             if (s.System is not ("GPT" or "MBR") || s.System == d.Style) throw new AppException("Esse disco já usa essa tabela.");
             if (d.Windows) throw new AppException("No disco do Windows eu não troco a tabela: o PC poderia não ligar mais.");
-            if (d.Extended) throw new AppException("Esse disco usa partição estendida, um jeito antigo que não dá pra converter.");
-            var stay = parts.Where(p => p.Kind != "Reservada").ToList();
+            var stay = parts.Where(p => p.Kind is not ("Reservada" or "Estendida")).ToList();
             if (stay.Exists(p => p.Fresh)) throw new AppException("Aplique as partições novas antes de converter.");
             if (stay.Find(p => p.Guard is not null) is { } held) throw new AppException(held.Guard!);
             if (stay.Exists(p => p.Start < 20480)) throw new AppException("Não tem espaço no começo do disco pra tabela nova.");
-            var there = d with { Style = s.System, Parts = stay };
+            var there = d with { Style = s.System, Parts = stay, Extended = false };
             if (s.System == "MBR" && (stay.Count > 4 || d.Size > 2L << 40)) throw new AppException("MBR só aceita 4 partições e disco de até 2 TB.");
             if (stay.Count > 0 && stay.Max(p => p.End) > there.Last) throw new AppException("A tabela GPT precisa de 1 MB livre no final. Diminua um pouco a última partição antes.");
             return there;
         }
         if (s.Op == "create")
         {
-            if (d.Extended) throw new AppException("Esse disco usa partição estendida, um jeito antigo. Ainda não crio nem redimensiono nele.");
+            if (d.Extended) throw new AppException("Esse disco usa partição estendida, um jeito antigo. Use Converter pra GPT, embaixo do desenho: os arquivos ficam, e tudo libera.");
             if (d.Style == "MBR" && parts.Count >= 4) throw new AppException("MBR só aceita 4 partições. Apague uma ou use um disco GPT.");
             if (s.Start % Mb != 0 || s.Length % Mb != 0 || s.Length < Smallest) throw new AppException("O tamanho mínimo é 16 MB.");
             if (!d.Gaps.Any(g => s.Start >= g.Start && s.Start + s.Length <= g.Start + g.Length)) throw new AppException("Essa partição não cabe no espaço livre.");
@@ -151,7 +150,7 @@ public static partial class Partitions
     public static long Room(DiskLayout d, PartInfo p) => d.Gaps.FirstOrDefault(g => g.Start >= p.End && g.Start - p.End < Mb) is { } g ? g.Start + g.Length - p.Start : p.Length;
 
     public static string? WhyFixed(DiskLayout d, PartInfo p) => p.Fresh ? "Aplique antes de mudar o tamanho."
-        : d.Extended ? "Esse disco usa partição estendida, um jeito antigo. Ainda não crio nem redimensiono nele."
+        : d.Extended ? "Esse disco usa partição estendida, um jeito antigo. Use Converter pra GPT, embaixo do desenho: os arquivos ficam, e tudo libera."
         : p.Kind != "Dados" ? "Essa partição é do sistema." : p.System != "NTFS" ? "Só NTFS muda de tamanho sem perder arquivos." : null;
 
     /// <summary>De onde até onde ela pode andar: o espaço livre dos dois lados.</summary>
@@ -162,7 +161,7 @@ public static partial class Partitions
     }
 
     public static string? WhyStill(DiskLayout d, PartInfo p) => p.Fresh ? "Aplique antes de mover." : p.Guard ?? (d.Windows ? "No disco do Windows eu não movo nada: o PC poderia não ligar mais."
-        : d.Extended ? "Esse disco usa partição estendida, um jeito antigo. Ainda não movo nada nele." : p.Start < 512 ? "Esse disco não tem tabela de verdade: a partição é ele inteiro."
+        : d.Extended ? "Esse disco usa partição estendida, um jeito antigo. Use Converter pra GPT, embaixo do desenho: os arquivos ficam, e tudo libera." : p.Start < 512 ? "Esse disco não tem tabela de verdade: a partição é ele inteiro."
         : p.Kind != "Dados" ? "Essa partição é do sistema." : p.System is not ("NTFS" or "exFAT" or "FAT32") ? "Só movo NTFS, exFAT e FAT32." : null);
 
     /// <summary>Por que a vizinha não pode entrar nela. Os arquivos da que some vão pra uma pasta da que fica.</summary>
@@ -208,14 +207,21 @@ public static partial class Partitions
         byte[] t;
         try { using var h = Native.Open($@"\\.\PhysicalDrive{disk.Number}", 0); t = Native.Ioctl(h, 0x70050, [], 48 + 144 * 132) ?? throw new AppException("Não consegui ler a tabela de partições."); }
         catch (Win32Exception e) { throw new AppException("Não consegui ler a tabela de partições: " + e.Message); }
-        var (style, rows) = Table(t); var volumes = Volumes(disk.Number); var parts = new List<PartInfo>();
+        var (style, rows) = Table(t); var extended = rows.Exists(r => r.Kind == "Estendida"); if (extended) rows = Flat(rows); var volumes = Volumes(disk.Number); var parts = new List<PartInfo>();
         foreach (var (start, length, kind) in rows)
         {
             var v = volumes.GetValueOrDefault(start); var letter = v?.Letter ?? "";
-            var guard = kind == "Dinâmica" ? "O Windows junta ela com outras. Use o Gerenciamento de Disco." : kind is not ("Dados" or "Linux") ? "Essa partição é do sistema. Apagar ela pode impedir o PC de ligar." : letter.Length > 0 ? Vital(letter[0]) : null;
+            var guard = kind == "Estendida" ? "É uma partição estendida vazia, um jeito antigo. Use Converter pra GPT, embaixo do desenho: os arquivos ficam, e tudo libera." : kind == "Dinâmica" ? "O Windows junta ela com outras. Use o Gerenciamento de Disco." : kind is not ("Dados" or "Linux") ? "Essa partição é do sistema. Apagar ela pode impedir o PC de ligar." : letter.Length > 0 ? Vital(letter[0]) : null;
             parts.Add(new(start, length, kind, v?.System ?? "", v?.Label ?? "", letter, v?.Used, guard));
         }
-        return new(style, disk.Size, rows.Exists(r => r.Kind == "Estendida"), disk.IsSystem, parts);
+        return new(style, disk.Size, extended, disk.IsSystem, parts);
+    }
+
+    /// <summary>A estendida é só uma caixa pras outras: some do desenho, a não ser que esteja vazia.</summary>
+    public static List<(long Start, long Length, string Kind)> Flat(List<(long Start, long Length, string Kind)> rows)
+    {
+        var real = rows.Where(r => r.Kind != "Estendida").ToList(); var box = rows.Where(r => r.Kind == "Estendida").MaxBy(r => r.Length);
+        return real.Exists(r => r.Start >= box.Start && r.Start < box.Start + box.Length) ? real : [.. real.Append(box).OrderBy(r => r.Start)];
     }
 
     public static (string Style, List<(long Start, long Length, string Kind)> Rows) Table(byte[] t)

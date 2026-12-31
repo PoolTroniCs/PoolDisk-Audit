@@ -21,7 +21,7 @@ public static class DiskTools
         {
             foreach (var p in now.Parts) if (Partitions.VolumeAt(disk.Number, p.Start) is not null) held.Add(LockedVolume.Take(disk, p.Start));
             using var io = new RawBlocks(disk, true); var before = DiskTable.Read(io.Handle); held.ForEach(v => v.Dismount());
-            var rows = DiskTable.Rows(before).Where(r => now.Parts.Exists(p => p.Start == BitConverter.ToInt64(r, 8) && p.Kind != "Reservada")).ToList();
+            var rows = DiskTable.Rows(before).Where(r => now.Parts.Exists(p => p.Start == BitConverter.ToInt64(r, 8) && p.Kind is not ("Reservada" or "Estendida"))).ToList(); if (io.Read(0, 20480) != 0) throw new AppException("não consegui ler o começo do disco."); var head = io.Data[..20480].ToArray();
             try
             {
                 if (!gpt) // sem isso, um resto do GPT confunde outros sistemas
@@ -35,7 +35,7 @@ public static class DiskTools
             }
             catch (AppException e)
             {
-                try { DiskTable.New(io.Handle, !gpt); DiskTable.Write(io.Handle, before); io.Flush(); } catch (AppException) { throw new AppException($"{e.Message} Também não consegui pôr a tabela antiga de volta. Os arquivos continuam no disco: use Procurar partição perdida."); }
+                try { if (gpt) { head.CopyTo(io.Data); if (io.Write(0, 20480) != 0) throw new AppException("o disco não aceitou gravar."); io.Flush(); Native.Ioctl(io.Handle, 0x70140, [], 0); } else { DiskTable.New(io.Handle, true); DiskTable.Write(io.Handle, before); io.Flush(); } } catch (AppException) { throw new AppException($"{e.Message} Também não consegui pôr a tabela antiga de volta. Os arquivos continuam no disco: use Procurar partição perdida."); }
                 throw new AppException($"{e.Message} Voltei a tabela de antes.");
             }
         }
@@ -107,7 +107,7 @@ public static class LostParts
         if (disk.IsSystem) throw new AppException("No disco do Windows eu não mexo na tabela.");
         if (list.Count == 0) throw new AppException("Escolha pelo menos uma.");
         using var io = new RawBlocks(disk, true); var d = Partitions.Read(disk);
-        if (d.Extended) throw new AppException("Esse disco usa partição estendida, um jeito antigo. Ainda não crio nada nele.");
+        if (d.Extended) throw new AppException("Esse disco usa partição estendida, um jeito antigo. Use Converter pra GPT, embaixo do desenho: os arquivos ficam, e tudo libera.");
         foreach (var x in list) if (Look(io, x.Start, x.Length) is null) throw new AppException("O disco mudou depois da busca. Procure de novo.");
         for (var i = 0; i < list.Count; i++) for (var k = i + 1; k < list.Count; k++) if (list[i].Start < list[k].Start + list[k].Length && list[k].Start < list[i].Start + list[i].Length) throw new AppException("Duas das que você marcou ocupam o mesmo lugar: uma é mais antiga que a outra. Marque só uma delas.");
         if (d.Style == "RAW")

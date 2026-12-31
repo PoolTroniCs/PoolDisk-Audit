@@ -80,5 +80,5 @@ public static class Ext4
         if (io.Flush() != 0 || io.Read(at, Block) != 0 || !io.Data[..Block].SequenceEqual(top)) throw new AppException("O disco disse que gravou, mas não guardou certo. Não confie nele.");
     }
 
-    private static ushort Crc(ushort crc, ReadOnlySpan<byte> data) { foreach (var b in data) { crc ^= b; for (var i = 0; i < 8; i++) crc = (ushort)((crc & 1) != 0 ? crc >> 1 ^ 0xA001 : crc >> 1); } return crc; }
+    internal static ushort Crc(ushort crc, ReadOnlySpan<byte> data) { foreach (var b in data) { crc ^= b; for (var i = 0; i < 8; i++) crc = (ushort)((crc & 1) != 0 ? crc >> 1 ^ 0xA001 : crc >> 1); } return crc; }
 }
