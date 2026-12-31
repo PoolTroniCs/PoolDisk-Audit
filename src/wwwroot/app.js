@@ -29,7 +29,8 @@ function receive(m) {
   if (m.type === 'labelSetup') { openLabels(m); return; }
   if (m.type === 'compareSetup') { openCompare(m); return; }
   if (m.type === 'compare') { drawCompare(m); return; }
-  if (m.type === 'hot') { drawHot(m); return; }
+  if (m.type === 'out') { drawOut(m); return; }
+  if (m.type === 'searched') { searched(m.text); return; }
   if (m.type === 'watch') { drawWatch(m); return; }
   if (m.type === 'feedback') { draft = m; drawPreview(); return; }
   if (m.type === 'feedbackSent') {
@@ -91,7 +92,7 @@ function receive(m) {
     case 'drops': s.drops = m.drops; if (m.id === current) drawDrops(s); return;
     case 'copyStart': begin(m.id, 'copy', 'Contando os arquivos'); return;
     case 'said': s.message = m.text; s.good = m.good; s.failed = false; break;
-    case 'ejected': s.busy = null; $('ejected').textContent = `Pode tirar: ${m.name}.`; $('ejected').hidden = false; clearTimeout(ejectedTimer); ejectedTimer = setTimeout(() => { $('ejected').hidden = true; }, 120000); chime('bom'); break;
+    case 'ejected': s.busy = null; chime('bom'); break;
     case 'prepared': s.busy = null; s.resume = null; s.good = true; s.failed = false; s.message = m.letter ? `Pronto pra usar: letra ${m.letter}:, em ${m.system}.${m.use ? ` Usei só os ${size(m.use)} que ele guarda mesmo.` : ''}` : `Formatado em ${m.system}, mas o Windows ainda não deu uma letra. Tire e ligue de novo.`; chime('bom'); break;
     case 'canceled': s.busy = null; s.failed = s.good = false; s.message = 'Você parou o teste.'; break;
     case 'error': s.busy = null; s.good = false; s.message = m.message; s.failed = !!m.unexpected; break;
@@ -138,14 +139,18 @@ function drawList() {
     const info = [size(d.size), d.bus, d.letters.map(l => l + ':').join(' '), d.isSystem ? 'Windows' : ''].filter(Boolean).join(' · ');
     const text = el('div'); text.append(el('strong', of(d.id).nick || d.model), el('span', (of(d.id).nick ? d.model + ' · ' : '') + info, 'info')); b.append(kindBadge(d), text, el('b', '', 'mark'), el('i'));
     b.onclick = () => { current = d.id; showPast(false); for (const x of disks) updateItem(x.id); drawView(); };
-    return b;
+    const slot = el('div', null, 'slot'), dots = el('button', null, 'dots'); dots.append(el('i'), el('i'), el('i'));
+    dots.setAttribute('aria-label', `Opções de ${of(d.id).nick || d.model}`); dots.setAttribute('aria-haspopup', 'menu'); dots.title = 'Opções deste disco';
+    dots.onclick = () => { const at = dots.getBoundingClientRect(); b.onclick(); openMenu(d.id, at.right + 6, at.top - 8, dots); };
+    slot.oncontextmenu = e => { e.preventDefault(); const at = b.getBoundingClientRect(), mouse = e.clientX || e.clientY; b.onclick(); openMenu(d.id, mouse ? e.clientX : at.left + 60, mouse ? e.clientY : at.top + 40, b); };
+    slot.append(b, dots); return slot;
   }));
   for (const d of disks) updateItem(d.id);
   $('all').disabled = !disks.some(d => !isCopy(d));
 }
 
 function updateItem(id) {
-  const b = [...$('disks').children].find(x => x.dataset.id === id); if (!b) return;
+  const b = [...$('disks').querySelectorAll('.disk')].find(x => x.dataset.id === id); if (!b) return;
   const s = of(id);
   const d = disks.find(x => x.id === id); if (b.firstChild.className !== kindBadge(d).className) b.firstChild.replaceWith(kindBadge(d));
   b.className = 'disk ' + (s.busy ? 'busy' : s.report ? tones[s.report.verdict.level] : '');
@@ -291,10 +296,10 @@ function drawView() {
   $('erase').disabled = !!s.busy || !r || d.isSystem || !admin || [...state.values()].some(x => x.busy === 'erase' || x.busy === 'rescue');
   $('erase').title = d.isSystem ? 'O disco do Windows nunca pode ser apagado' : !admin ? 'Abra o app como administrador' : 'Apaga dados e partições do disco inteiro';
   $('wrong').disabled = $('label').disabled = $('pdf').disabled; $('laudo').disabled = $('pdf').disabled || !r?.audit; $('laudo').title = r?.audit ? 'PDF com o resultado da Auditoria Full' : 'Sai depois da Auditoria Full';
-  $('audit').hidden = copy || !!s.busy; $('audit').disabled = !admin; $('audit').title = !admin ? 'Abra o app como administrador' : 'O teste mais confiável em até 1 hora, com laudo';
+  $('more').hidden = !!s.busy; $('audit').hidden = copy || !!s.busy; $('audit').disabled = !admin; $('audit').title = !admin ? 'Abra o app como administrador' : 'O teste mais confiável em até 1 hora, com laudo';
   const pen = isPen(d, r);
   $('flash').disabled = $('fixFlash').disabled = !!s.busy || !admin || d.isSystem; $('flash').title = !admin ? 'Abra o app como administrador' : 'Vê se é falso, se grava bem e qual a velocidade. Apaga tudo e já deixa formatado';
-  $('fixFlash').title = !admin ? $('flash').title : 'Pra pendrive que o Windows não abre ou não formata. Apaga tudo'; $('eject').disabled = !!s.busy || !d.flash; $('eject').title = d.flash ? 'Fecha tudo antes, pra não estragar arquivo' : 'Só pra pendrive e cartão';
+  $('fixFlash').title = !admin ? $('flash').title : 'Pra pendrive que o Windows não abre ou não formata. Apaga tudo'; $('eject').disabled = !!s.busy || !d.flash; $('eject').title = d.flash ? 'Fecha tudo antes, pra não estragar arquivo' : 'Só pra pendrive e cartão'; 
   for (const x of ['self', 'revive', 'prepare']) $(x).parentNode.hidden = pen;
   if (pen) { $('audit').hidden = true; if (d.flash && r && !d.isSystem && d.letters.length) { $('capacity').disabled = !!s.busy; $('capacity').title = 'Enche o espaço livre e confere, sem apagar o que tem. Precisa estar quase vazio'; } }
   for (const x of ['copyPen', 'copyTry']) { $(x).disabled = !!s.busy || !admin || d.isSystem || !d.letters.length; $(x).title = !admin ? 'Abra o app como administrador' : d.isSystem ? 'Não faço isso no disco do Windows' : !d.letters.length ? 'Ele precisa aparecer no Explorador. Prepare ou formate antes' : 'Copia seus arquivos e lê de volta pra ver se chegaram iguais. Não apaga nada'; }
@@ -819,19 +824,78 @@ function drawDrops(s) {
     return e;
   }));
 }
-// Trocar disco SATA com o PC ligado
-let hotWait = false, ejectedTimer = 0;
-function drawHot(m) {
-  hotWait = false; $('hotSearch').disabled = !admin; $('hotSearch').textContent = 'Procurar disco novo'; $('hotSaid').hidden = !m.message; $('hotSaid').textContent = m.message ?? '';
-  $('hotPorts').replaceChildren(...m.ports.map(p => {
-    const e = el('li'), t = el('div'), s = of(p.id); t.append(el('strong', s.nick || p.model), el('span', p.why ?? `${size(p.size)}. Essa porta aceita trocar com o PC ligado.`)); e.append(t);
-    if (!p.why) { const b = el('button', 'Soltar', 'ghost'); b.disabled = !admin || [...state.values()].some(x => x.busy); b.onclick = () => { $('hotSaid').hidden = false; $('hotSaid').textContent = 'Soltando. Não tire ainda.'; b.disabled = true; begin(p.id, 'prepare', 'Soltando'); post({ cmd: 'release', id: p.id }); }; e.append(b); }
-    return e;
-  }));
+// Menu do disco: botão direito no card, três pontinhos ou Opções. Só mostra o que dá pra fazer agora com aquele disco
+let menuBack = null;
+function openMenu(id, x, y, back) {
+  const d = disks.find(q => q.id === id), s = of(id); if (!d) return;
+  const can = b => !$(b).disabled && !$(b).hidden && !$(b).parentNode.hidden, tap = (b, tone) => can(b) && [$(b).textContent, () => $(b).click(), tone, $(b).title];
+  const copy = isCopy(d), pen = isPen(d, s.report);
+  const groups = (s.busy ? [[tap('go', 'bad')]] : copy ? [[tap('go')], [tap('image')]] : [
+    [tap('go'), tap('audit'), pen && tap('flash', 'bad'), !pen && tap('quick')],
+    [d.letters.length && ['Abrir no Explorador', () => post({ cmd: 'explore', id })], tap(pen ? 'copyPen' : 'copyTry'), tap('recover'), tap('image')],
+    [tap('nick'), tap('label'), tap('pdf')],
+    [pen ? tap('fixFlash', 'bad') : tap('prepare'), !pen && tap('erase', 'bad')],
+    [['Tirar do PC', () => openOut(id)]]
+  ]).map(g => g.filter(Boolean)).filter(g => g.length);
+  const menu = $('menu'); menu.replaceChildren(el('p', s.nick || d.model, 'menuName'));
+  for (const g of groups) { const box = el('div'); for (const [name, run, tone, title] of g) { const b = el('button', name, tone); b.setAttribute('role', 'menuitem'); b.tabIndex = -1; if (title) b.title = title; b.onclick = () => { closeMenu(); run(); }; box.append(b); } menu.append(box); }
+  const note = s.busy ? 'Ele está trabalhando. As outras opções voltam quando terminar.' : !admin ? 'Abra o app como administrador pra liberar o resto.' : !s.report && !copy && !pen ? 'Analise ele pra liberar os testes e o apagar.' : '';
+  if (note) menu.append(el('p', note, 'menuNote'));
+  menuBack = back; menu.hidden = false; menu.scrollTop = 0;
+  menu.style.left = Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8)) + 'px'; menu.style.top = Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8)) + 'px';
+  menu.querySelector('button')?.focus({ preventScroll: true });
 }
-$('hot').onclick = () => { $('hotPorts').replaceChildren(el('li', 'Olhando as portas...')); $('hotSaid').hidden = true; $('hotBox').showModal(); post({ cmd: 'hot' }); };
-$('hotNo').onclick = () => $('hotBox').close();
-$('hotSearch').onclick = () => { if (hotWait) return; hotWait = true; $('hotSearch').disabled = true; $('hotSearch').textContent = 'Procurando...'; post({ cmd: 'hotSearch' }); };
+function closeMenu(refocus) { if ($('menu').hidden) return; $('menu').hidden = true; if (refocus) menuBack?.focus(); }
+$('more').onclick = () => { const at = $('more').getBoundingClientRect(); openMenu(current, at.left, at.bottom + 6, $('more')); };
+$('menu').onkeydown = e => {
+  const list = [...$('menu').querySelectorAll('button')], at = list.indexOf(document.activeElement);
+  const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: -1 }[e.key];
+  if (to != null) { e.preventDefault(); list.at(to % list.length)?.focus(); } else if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); closeMenu(true); }
+};
+$('menu').oncontextmenu = e => e.preventDefault();
+addEventListener('pointerdown', e => { if (!e.target.closest?.('#menu,.dots,#more')) closeMenu(); });
+addEventListener('blur', () => closeMenu()); addEventListener('resize', () => closeMenu()); $('disks').addEventListener('scroll', () => closeMenu());
+
+// Tirar do PC: a janela é só daquele disco, e só diz "pode tirar" quando ele saiu mesmo do Windows
+let leaving = null, spin = 0;
+function openOut(id) {
+  const d = disks.find(x => x.id === id); if (!d) return;
+  if (wanted === 'out') { wanted = null; showTip(); }
+  leaving = { id, kind: kindOf(d).kind, sata: d.bus === 'SATA' }; clearInterval(spin);
+  $('outKind').replaceChildren(kindBadge(d)); $('outName').textContent = of(id).nick || d.model; $('outInfo').textContent = [size(d.size), d.bus, d.letters.map(l => l + ':').join(' ')].filter(Boolean).join(' · ');
+  outView('', 'Tirar do PC', 'Vendo se dá pra soltar...'); if (!$('outBox').open) $('outBox').showModal();
+  post({ cmd: 'out', id });
+}
+function outView(tone, title, text, { steps = [], yes, next } = {}) {
+  $('outBox').className = tone; $('outTitle').textContent = title; $('outText').textContent = text;
+  $('outSteps').hidden = !steps.length; $('outSteps').replaceChildren(...steps.map(x => el('li', x)));
+  $('outYes').hidden = !yes; $('outYes').textContent = yes ?? ''; $('outNext').hidden = !next;
+}
+function drawOut(m) {
+  if (m.id !== leaving?.id) return; clearInterval(spin);
+  if (m.state === 'ready') outView('', 'Tirar do PC?', 'Fecho os arquivos dele e aviso quando puder tirar.', { yes: 'Soltar disco' });
+  else if (m.state === 'fixed') outView('care', 'Só com o PC desligado', 'O Windows diz que a porta SATA dele é fixa. Se a sua placa tiver a opção Hot Plug, dá pra mudar isso:', { steps: ['Reinicie o PC e entre na BIOS, quase sempre com Del ou F2.', 'Ache a porta SATA onde está esse disco e mude Hot Plug pra Enabled.', 'Salve, volte aqui e clique de novo em Tirar do PC.'] });
+  else if (m.state === 'never') outView('care', 'Agora não dá pra tirar', m.text);
+  else if (m.state === 'fail') outView('bad', 'Não tire ainda', m.text, { yes: 'Tentar de novo' });
+  else {
+    const cables = leaving.sata ? ['Tire primeiro o cabo de dados, depois o de energia.', 'Vai colocar outro? Ligue primeiro a energia, depois os dados.'] : [];
+    const free = () => outView('good', 'Pode tirar', 'O Windows já soltou esse disco.', { steps: cables, next: leaving.sata });
+    let left = leaving.kind === 'hdd' || leaving.kind === 'desconhecido' ? 10 : 0; if (!left) { free(); return; }
+    const count = () => outView('care', `Espere ${left} s`, 'O Windows já soltou. Falta o disco parar de girar.'); count();
+    spin = setInterval(() => { if (--left > 0) count(); else { clearInterval(spin); free(); chime('bom'); } }, 1000);
+  }
+}
+$('outYes').onclick = () => { outView('care', 'Não tire ainda', 'Fechando os arquivos e soltando o disco...'); begin(leaving.id, 'prepare', 'Soltando'); post({ cmd: 'release', id: leaving.id }); };
+$('outNo').onclick = () => $('outBox').close();
+$('outNext').onclick = () => { $('outBox').close(); search(); };
+
+// Procurar discos: atualiza a lista e manda o Windows olhar as portas
+let foundTimer = 0;
+function search() { if ($('refresh').disabled) return; $('refresh').disabled = true; $('refresh').textContent = 'Procurando...'; $('ejected').hidden = true; post({ cmd: 'refresh' }); }
+function searched(text) {
+  $('refresh').disabled = false; $('refresh').textContent = 'Procurar discos'; $('ejected').textContent = text; $('ejected').className = text.startsWith('Achei') ? 'yes' : ''; $('ejected').hidden = false;
+  clearTimeout(foundTimer); foundTimer = setTimeout(() => { $('ejected').hidden = true; }, 20000);
+}
 // Copiar e conferir: a mesma janela serve pra pendrive e pra disco
 $('copyPen').onclick = $('copyTry').onclick = () => { asking = current; if (wanted === 'copy') { wanted = null; showTip(); } $('copyDisk').textContent = about(asking); $('copyBox').showModal(); };
 $('copyNo').onclick = () => $('copyBox').close();
@@ -855,7 +919,7 @@ $('flashYes').onclick = () => {
     of(id).cells = []; of(id).total = 800; begin(id, fixing ? 'prepare' : 'flash', fixing ? 'Destravando' : 'Preparando o pendrive'); post({ cmd: fixing ? 'fixFlash' : 'flash', ...what });
   });
 };
-$('eject').onclick = () => { begin(current, 'prepare', 'Soltando'); post({ cmd: 'eject', id: current }); };
+$('eject').onclick = () => openOut(current);
 // Sobrevida: o mapa dos pontos ruins vem do último zeramento com conferência completa
 let reviveErase = false, reviveRead = false;
 $('revive').onclick = () => post({ cmd: 'reviveSetup', id: current });
@@ -995,7 +1059,7 @@ $('history').onclick = () => showPast(!viewing);
 $('search').oninput = drawPast;
 $('openPdf').onclick = () => post({ cmd: 'openPdf' });
 $('showPdf').onclick = () => post({ cmd: 'showPdf' });
-$('refresh').onclick = () => post({ cmd: 'refresh' });
+$('refresh').onclick = search;
 host?.addEventListener('message', e => receive(e.data));
 requestAnimationFrame(frame);
 // Guia pra quem está chegando. Ele mostra onde clicar, mas nunca clica no lugar da pessoa.
@@ -1015,7 +1079,7 @@ const pages = [
   ['click', 'Onde fica cada coisa', ['Em cima ficam as abas. Testes procura defeito. Salvar arquivos tira o que é seu de um disco com problema. Apagar e preparar deixa o disco pronto pra outro uso.', 'Quer o máximo de certeza? Use a Auditoria Full: leva até 1 hora e gera um laudo.']],
   ['listen', 'Enquanto ele trabalha', [['bom', 'Verde:', 'a velocidade está normal pra esse disco.'], ['cuidado', 'Amarelo ou vermelho:', 'está lendo ou gravando mais devagar do que devia. Eu digo se parece o disco ou o PC ocupado.'], 'Se um HD fizer um estalo repetido, tipo "clec, clec", clique em Parar. Pode ser a peça que lê o disco falhando.']],
   ['plug', 'Pendrive e cartão', ['Eles ganham uma aba só deles. Testar pendrive mostra se o tamanho é verdadeiro e se a memória está boa, mas apaga tudo: copie seus arquivos antes.', 'Ele não abre ou não formata? Use Consertar e formatar. Se ele se travou sozinho, eu aviso que não tem conserto.']],
-  ['plug', 'Pra tirar um disco', ['Pendrive: clique em Remover com segurança. Disco SATA: use Trocar disco sem desligar, e só tire quando eu disser que pode.', 'Se eu disser que a porta é fixa, desligue o PC antes de mexer no cabo.']],
+  ['plug', 'Pra tirar um disco', ['Clique com o botão direito no disco e escolha Tirar do PC. Só tire quando eu disser que pode.', 'O botão direito mostra tudo que dá pra fazer com aquele disco.']],
   ['care', 'Só um cuidado', ['Alguns botões apagam o disco inteiro, como Zerar disco. Antes de apagar, eu sempre mostro o nome do disco e pergunto se você tem certeza.', 'Na dúvida, clique em Não.']],
 ];
 const goals = [
@@ -1029,13 +1093,14 @@ const goals = [
   ['revive', 'Usar mais um pouco um disco com defeito', 'Só pra coisa que você pode perder. Apaga tudo.', true],
   ['audit', 'Ter o máximo de certeza e um laudo', 'Em até 1 hora, junto vários testes num só.'],
   ['quick', 'Saber logo se o disco presta', 'Em 5 ou 10 minutos, testo pontos espalhados.'],
-  ['hot', 'Trocar um disco sem desligar o PC', 'Solto ele com segurança, se a porta aceitar.'],
+  ['out', 'Tirar um disco ou pendrive do PC', 'Solto ele com segurança e aviso quando puder tirar.'],
   ['copy', 'Conferir se meus arquivos chegaram inteiros', 'Copio e leio de volta, sem apagar nada.'],
   ['stable', 'Entender por que ele cai ou desconecta', 'Procuro mau contato no cabo ou no adaptador.'],
 ];
 // Novidades de cada versão, em português simples. Toda versão nova entra aqui: os testes conferem.
 const news = [
-  ['0.25.0', ['Trocar disco sem desligar: solto o disco SATA com segurança e procuro o novo. Só funciona se a porta aceitar, e eu aviso quando não dá.', 'Agora eu mostro cada vez que um disco interno sumiu e voltou com o PC ligado, mesmo com o app fechado.', 'Copiar e conferir: copio seus arquivos pro pendrive ou disco e vejo se chegaram iguais, sem apagar nada.', 'Disco reprovado sai com a etiqueta NÃO USAR bem grande.', 'O teste rápido de pendrive não demora mais nos lentos, e repete os pontos que falham.']],
+  ['0.25.1', ['Clique com o botão direito em qualquer disco da lista: aparece só o que dá pra fazer com ele. Os três pontinhos do card fazem o mesmo.', 'Tirar do PC agora fica no próprio disco, e vale pra pendrive, disco USB e SATA com Hot Plug.', 'Procurar discos fica no topo da lista e acha disco ligado com o PC funcionando.']],
+  ['0.25.0', ['Agora eu mostro cada vez que um disco interno sumiu e voltou com o PC ligado, mesmo com o app fechado.', 'Copiar e conferir: copio seus arquivos pro pendrive ou disco e vejo se chegaram iguais, sem apagar nada.', 'Disco reprovado sai com a etiqueta NÃO USAR bem grande.', 'O teste rápido de pendrive não demora mais nos lentos, e repete os pontos que falham.']],
   ['0.24.0', ['Aba Pendrive: descobre se ele é falso, mede quanto lê e grava, e acha memória com defeito.', 'Consertar e formatar: refaz pendrive que o Windows não formata mais, em FAT32, exFAT ou NTFS.', 'Remover com segurança, e pendrive e cartão de memória agora aparecem com o nome certo.']],
   ['0.23.1', ['O laudo não conta mais como lida a parte vazia que o HD responde sem ler o prato, e diz de quando é a prova dela.']],
   ['0.23.0', ['Auditoria Full: em até 1 hora, junta vários testes num só e gera um laudo em PDF. A etiqueta sai com o resultado.', 'Tela organizada em abas: Resultado, Testes, Salvar arquivos, Apagar e preparar, Histórico e SMART.', 'A nota de cada disco aparece na lista da esquerda.', 'Disco ou cabo? Quando um disco trava, eu mostro o que aponta pra cada lado e só confirmo depois da troca.']],
@@ -1084,7 +1149,7 @@ function nextStep(d) {
   if (s.busy) return ['Estou trabalhando.', 'Espere terminar e não tire o disco. Se precisar, clique em Parar.'];
   if (!admin && wanted !== 'check') return ['Falta permissão.', 'Feche o app, clique nele com o botão direito e escolha "Executar como administrador".'];
   if (d.isSystem && ['image', 'erase', 'prepare', 'capacity', 'revive'].includes(wanted)) return ['Esse é o disco do Windows.', 'Não faço isso nele. Clique em outro disco na lista.'];
-  if (wanted === 'hot') return ['Clique em Trocar disco sem desligar.', 'Fica na esquerda, embaixo da lista. Eu mostro quais portas aceitam.', 'hot'];
+  if (wanted === 'out') return ['Clique com o botão direito no disco que vai sair.', 'Depois clique em Tirar do PC. Também dá pelo botão Opções.' + other, 'more'];
   if (wanted === 'copy') return d.isSystem || !d.letters.length ? ['Escolha outro disco na lista.', 'Ele precisa aparecer no Explorador e não pode ser o disco do Windows.'] : ['Clique em Copiar e conferir.', 'Você escolhe os arquivos, e eu não apago nada.' + other, isPen(d, r) ? 'copyPen' : 'copyTry'];
   if (wanted === 'image') return ['Não analise esse disco.', 'Vá direto em Resgate pra arquivo: cada leitura pode ser uma das últimas.' + other, 'image'];
   if (wanted === 'audit') return $('audit').disabled ? ['Agora não dá.', $('audit').title] : ['Clique em Auditoria Full.', 'Não precisa analisar antes. Seus arquivos não são tocados.' + other, 'audit'];

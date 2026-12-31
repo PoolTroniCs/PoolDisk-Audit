@@ -14,13 +14,13 @@ public static partial class HotSwap
     private const int Vetoed = 0x17;
     private static readonly Guid DiskInterface = new("53f56307-b6bf-11d0-94f2-00a0c91efb8b");
 
-    public const string Fixed = "O Windows diz que essa porta é fixa. Pra trocar com o PC ligado, entre na BIOS e ligue a opção Hot Plug dessa porta SATA. Se a placa não tiver essa opção, desligue o PC pra trocar.";
+    public const string Fixed = "O Windows diz que a porta SATA dele é fixa. Pra mudar isso, ligue a opção Hot Plug dessa porta na BIOS.";
 
     /// <summary>Por que esse disco não pode sair com o PC ligado, ou nulo quando pode.</summary>
     public static string? WhyNot(DiskInfo disk) => disk.IsSystem ? "É o disco do Windows: nunca pode sair com o PC ligado."
         : disk.Bus == "NVMe" ? "NVMe na placa-mãe: só com o PC desligado."
-        : disk.Bus != "SATA" ? "Isso é só pra disco SATA. Pendrive tem o botão dele, e disco USB sai pelo ícone do Windows perto do relógio."
-        : Removable(disk.Number) ? null : Fixed;
+        : disk.Flash || Removable(disk.Number) ? null
+        : disk.Bus == "SATA" ? Fixed : "O Windows não deixa soltar esse disco com o PC ligado.";
 
     /// <summary>O Windows espera que o disco dessa porta possa sair.</summary>
     public static bool Removable(int number) => Node(number) is { } node && Policy(node) is 2 or 3;
@@ -52,7 +52,7 @@ public static partial class HotSwap
     public static async Task ReleaseAsync(DiskInfo disk, Action<string, double> stage, CancellationToken ct)
     {
         if (WhyNot(disk) is { } why) throw new AppException(why);
-        var node = Node(disk.Number) ?? throw new AppException("O Windows não achou esse disco. Clique em Recarregar.");
+        var node = Node(disk.Number) ?? throw new AppException("O Windows não achou esse disco. Clique em Procurar discos.");
         var open = new List<SafeFileHandle>();
         try
         {

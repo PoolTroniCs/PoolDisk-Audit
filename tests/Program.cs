@@ -1011,7 +1011,7 @@ if (args.Contains("--real"))
         var worse = Weigh(Level.Ruim, 10, false); Extras.Apply(worse, []); Check("Cópia não melhora disco ruim", worse.Verdict is { Level: Level.Ruim, Score: 10, Headline: "x" });
         var fineCopy = Weigh(Level.Bom, 95, false); fineCopy.CopyCheck = new() { Files = 3, Bytes = 9 }; Extras.Apply(fineCopy, []); Check("Cópia boa não muda a nota", fineCopy.Verdict is { Level: Level.Bom, Score: 95 });
         Check("Etiqueta de disco ruim diz NAO USAR", LabelQr.Text(worse, null).StartsWith("NAO USAR") && !LabelQr.Text(fineCopy, null).Contains("NAO USAR"));
-        foreach (var (dd, name) in new[] { (inner with { IsSystem = true }, "Windows"), (inner with { Bus = "NVMe" }, "NVMe"), (inner with { Bus = "USB" }, "SATA"), (inner with { Number = 60 }, "Hot Plug") }) Check("Soltar recusa: " + name, HotSwap.WhyNot(dd)?.Contains(name) == true);
+        foreach (var (dd, name) in new[] { (inner with { IsSystem = true }, "Windows"), (inner with { Bus = "NVMe" }, "NVMe"), (inner with { Bus = "USB", Number = 60 }, "não deixa"), (inner with { Number = 60 }, "Hot Plug") }) Check("Soltar recusa: " + name, HotSwap.WhyNot(dd)?.Contains(name) == true);
     }
     finally { File.Delete(file); }
 }

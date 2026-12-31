@@ -14,11 +14,11 @@
     <div><h1>PoolDisk Audit</h1><span id="version"></span><small>By PoolTroniCs</small></div>
   </header>
   <button id="update" class="link">Procurar versão nova</button>
-  <div class="rail-head"><h2>Discos</h2><button id="refresh" class="link">Recarregar</button></div>
+  <div class="rail-head"><h2>Discos</h2><button id="refresh" class="link">Procurar discos</button></div>
   <nav id="disks" aria-label="Discos conectados"></nav>
   <p id="ejected" role="status" hidden></p>
   <button id="all" class="ghost">Analisar todos</button>
-  <div class="rail-grid"><button id="history" class="ghost">Histórico</button><button id="compare" class="ghost">Comparar</button><button id="watch" class="ghost">Vigia desligado</button><button id="guide" class="ghost">Ajuda</button><button id="hot" class="ghost">Trocar disco sem desligar</button></div>
+  <div class="rail-grid"><button id="history" class="ghost">Histórico</button><button id="compare" class="ghost">Comparar</button><button id="watch" class="ghost">Vigia desligado</button><button id="guide" class="ghost">Ajuda</button></div>
   <div class="rail-foot"><button id="sound" class="link" aria-pressed="true">Som ligado</button><button id="report2" class="link">Relatar problema</button></div>
   <p id="admin" class="warn" hidden>Sem permissão de administrador: só a leitura do SMART funciona.</p>
 </aside>
@@ -34,6 +34,7 @@
     <header class="top">
       <div class="who"><span id="kind"></span><div><h2 id="name"></h2><p id="meta"></p><button id="nick" class="link">Dar apelido</button></div></div>
       <div class="actions" id="headSlot">
+        <button id="more" class="ghost" aria-haspopup="menu">Opções</button>
         <button id="audit" class="ghost strong">Auditoria Full</button>
         <button id="go" class="primary">Analisar</button>
       </div>
@@ -321,12 +322,13 @@
   <p id="reviveInfo"></p>
   <div class="actions"><button id="reviveNo" class="ghost">Cancelar</button><button id="reviveYes" class="primary">Dar sobrevida</button></div>
 </dialog>
-<dialog id="hotBox" aria-labelledby="hotTitle">
-  <h3 id="hotTitle">Trocar disco SATA sem desligar</h3>
-  <ol class="steps"><li>Clique em Soltar no disco que vai sair.</li><li>Espere aparecer "Pode tirar". Tire primeiro o cabo de dados, depois o de energia.</li><li>No disco novo, ligue primeiro a energia, depois o cabo de dados.</li><li>Se ele não aparecer sozinho, clique em Procurar disco novo.</li></ol>
-  <ul id="hotPorts" class="drops"></ul>
-  <p id="hotSaid" role="status" hidden></p>
-  <div class="actions"><button id="hotSearch" class="ghost">Procurar disco novo</button><button id="hotNo" class="primary">Fechar</button></div>
+<div id="menu" role="menu" hidden></div>
+<dialog id="outBox" aria-labelledby="outTitle">
+  <h3 id="outTitle"></h3>
+  <div id="outDisk"><div id="outKind"></div><div><b id="outName"></b><span id="outInfo"></span></div></div>
+  <p id="outText" role="status"></p>
+  <ol id="outSteps" class="steps"></ol>
+  <div class="actions"><button id="outNo" class="ghost">Fechar</button><button id="outNext" class="ghost">Já liguei outro disco</button><button id="outYes" class="primary">Soltar disco</button></div>
 </dialog>
 <dialog id="copyBox" aria-labelledby="copyTitle">
   <h3 id="copyTitle">Copiar e conferir</h3>

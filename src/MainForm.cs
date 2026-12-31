@@ -259,7 +259,18 @@ internal sealed class MainForm : Form
                     SaveAndSend(id, report);
                 });
                 break;
-            case "refresh": await SendDisksAsync(); break;
+            case "refresh":
+                await SendDisksAsync(); string? found = null;
+                if (!_running.IsEmpty) found = "Lista atualizada. Procuro disco novo nas portas quando os trabalhos terminarem.";
+                else if (Environment.IsPrivilegedProcess)
+                    try
+                    {
+                        var fresh = await HotSwap.SearchAsync(); await SendDisksAsync();
+                        found = fresh.Count == 0 ? "Nenhum disco novo. Se ligou um agora, confira os cabos. Em porta SATA fixa, ele só aparece depois de reiniciar." : "Achei: " + string.Join(", ", fresh.Select(d => d.Model)) + ".";
+                    }
+                    catch (TimeoutException) { found = "O Windows demorou demais pra responder. Algum disco pode estar travando ele."; }
+                Send(new { type = "searched", text = found ?? "Lista atualizada." });
+                break;
             case "heatGo" when id is not null: if (_rests.TryGetValue(id, out var rest)) rest.Force(); break;
             case "nick":
                 try
@@ -406,34 +417,40 @@ internal sealed class MainForm : Form
                     Send(new { type = "prepared", id, letter, system = fixSystem, use });
                 });
                 break;
-            case "hot": await SendHotAsync(null); break;
-            case "hotSearch":
-                if (!_running.IsEmpty) { await SendHotAsync("Espere os trabalhos terminarem: procurar disco agora pode atrapalhar eles."); break; }
-                string found;
-                try
-                {
-                    var fresh = await HotSwap.SearchAsync();
-                    found = fresh.Count == 0 ? "Não apareceu nenhum disco novo. Confira o cabo de dados e o de energia. Se a porta for fixa, ele só aparece depois de reiniciar." : "Achei: " + string.Join(", ", fresh.Select(d => d.Model)) + ".";
-                }
-                catch (TimeoutException) { found = "O Windows demorou demais pra responder. Algum disco pode estar travando ele."; }
-                await SendDisksAsync(); await SendHotAsync(found);
+            case "out" when id is not null:
+                var leaving = DiskDetector.Require(id); var stuck = await Task.Run(() => HotSwap.WhyNot(leaving));
+                if (stuck is null && _running.Keys.Any(k => k != id)) stuck = "Tem outro disco trabalhando. Espere ele terminar, pra uma troca não atrapalhar o trabalho.";
+                Send(new { type = "out", id, state = stuck is null ? "ready" : stuck == HotSwap.Fixed ? "fixed" : "never", text = stuck });
                 break;
             case "release" when id is not null:
-                string? freed = null;
+                var (freed, state) = ("Não consegui soltar. Não tire ainda.", "fail");
                 await RunAsync(id, async ct =>
                 {
-                    try {
-                    if (_running.Count > 1) throw new AppException("Tem outro disco trabalhando. Espere terminar antes de soltar um.");
-                    var disk = DiskDetector.Require(id); if (HotSwap.WhyNot(disk) is { } why) throw new AppException(why);
-                    _drops.Releasing();
-                    await HotSwap.ReleaseAsync(disk, (stage, pct) => Send(new { type = "progress", id, stage, pct }), ct);
-                    _drops.Releasing(); // vale a hora em que ele saiu mesmo
-                    var tail = disk.Kind == DiskKind.Hdd ? ". Espere uns 10 segundos pra ele parar de girar" : "";
-                    freed = $"Pode tirar: {disk.Model}{tail}."; Send(new { type = "ejected", id, name = disk.Model + tail });
-                    await SendDisksAsync();
-                    } catch (AppException e) { freed = e.Message; throw; }
+                    try
+                    {
+                        if (_running.Count > 1) throw new AppException("Tem outro disco trabalhando. Espere ele terminar.");
+                        var disk = DiskDetector.Require(id); if (HotSwap.WhyNot(disk) is { } why) throw new AppException(why);
+                        var gone = false;
+                        if (disk.Flash)
+                        {
+                            await Task.Run(() => FlashFormatter.Eject(disk), CancellationToken.None);
+                            for (var i = 0; i < 10 && !gone; i++) { gone = DiskDetector.List().All(d => d.Id != id); if (!gone) await Task.Delay(300, CancellationToken.None); }
+                        }
+                        if (!gone) // só diz que pode tirar quando ele saiu mesmo da lista
+                        {
+                            _drops.Releasing();
+                            await HotSwap.ReleaseAsync(disk, (_, _) => { }, ct);
+                            _drops.Releasing(); // vale a hora em que ele saiu mesmo
+                        }
+                        (freed, state) = (disk.Model, "done"); Send(new { type = "ejected", id, name = disk.Model });
+                        await SendDisksAsync();
+                    }
+                    catch (AppException e) { freed = e.Message; throw; }
                 });
-                await SendHotAsync(freed);
+                Send(new { type = "out", id, state, text = freed });
+                break;
+            case "explore" when id is not null:
+                if (DiskDetector.Require(id).Letters is [var root, ..]) ShellOpen.Try($"{root}:\\");
                 break;
             case "dropMine" when id is not null:
                 var dropped = DiskDetector.Require(id); _drops.Mine(dropped.Serial.Trim(), doc.RootElement.GetProperty("gone").GetDateTime());
@@ -448,14 +465,6 @@ internal sealed class MainForm : Form
                 if (wantFolder) { using var dialog = new FolderBrowserDialog { Description = "Qual pasta copiar", UseDescriptionForTitle = true, Multiselect = true }; if (dialog.ShowDialog(this) == DialogResult.OK) sources = dialog.SelectedPaths; }
                 else { using var dialog = new OpenFileDialog { Title = "Quais arquivos copiar", Multiselect = true, CheckFileExists = true }; if (dialog.ShowDialog(this) == DialogResult.OK) sources = dialog.FileNames; }
                 if (sources.Length > 0) await CopyAsync(id, sources);
-                break;
-            case "eject" when id is not null:
-                await RunAsync(id, async _ =>
-                {
-                    var disk = DiskDetector.Require(id); FlashFormatter.Eject(disk);
-                    Send(new { type = "ejected", id, name = disk.Model });
-                    await SendDisksAsync();
-                });
                 break;
             case "capacity" when id is not null:
                 await RunAsync(id, async ct =>
@@ -1260,12 +1269,6 @@ internal sealed class MainForm : Form
         Send(new { type = "said", id, good = result.Clean, text = (result.Stopped ? "Você parou. " : "") + $"Conferidos: {result.Files}" + (result.Clean ? ", todos iguais." : $". Diferentes: {result.Wrong}. Com erro: {result.Failed}.") + some
             + (result.Unread > 0 ? $" {result.Unread} não deram pra ler na origem." : "") + $" Estão em {folder}." });
     });
-
-    private async Task SendHotAsync(string? message)
-    {
-        var ports = await Task.Run(() => DiskDetector.List().Where(d => d.Bus is "SATA" or "NVMe").Select(d => new { d.Id, d.Model, d.Size, why = HotSwap.WhyNot(d) }).ToList());
-        Send(new { type = "hot", ports, message });
-    }
 
     private void SendDrops(IEnumerable<DiskInfo> disks) { foreach (var d in disks) Send(new { type = "drops", id = d.Id, drops = _drops.Of(d) }); }
 
