@@ -1058,11 +1058,11 @@ Check("Soltar: porta SATA fixa não bloqueia", HotSwap.WhyNot(new("i", 60, "M", 
     var blank = new DiskLayout("RAW", 100 * GB, false, false, []);
     Check("Partições: sem tabela não cria", No(blank, new("create", MB, GB, "NTFS"), "tabela") && blank.Gaps.Count == 0);
     var gpt = Partitions.Plan(blank, new("init", System: "GPT"));
-    Check("Partições: GPT deixa o final livre pra cópia da tabela", gpt.Gaps is [{ Start: MB } g0] && g0.Start + g0.Length == 100 * GB - MB);
+    Check("Partições: GPT deixa o final livre pra cópia da tabela", gpt.Gaps is [{ Start: 16 * MB } g0] && g0.Start + g0.Length == 100 * GB - MB);
     Check("Partições: MBR recusa disco acima de 2 TB", No(blank with { Size = 3L << 40 }, new("init", System: "MBR"), "2 TB"));
     Check("Partições: não cria outra tabela por cima", No(gpt, new("init", System: "GPT"), "já tem"));
-    var one = Partitions.Plan(gpt, new("create", MB, 40 * GB, "NTFS", "Um", "K"));
-    Check("Partições: criar ocupa o espaço e marca como nova", one.Parts is [{ Fresh: true, Letter: "K", Label: "Um" }] && one.Gaps[0].Start == MB + 40 * GB && one.Stamp != gpt.Stamp);
+    var one = Partitions.Plan(gpt, new("create", 16 * MB, 40 * GB, "NTFS", "Um", "K"));
+    Check("Partições: criar ocupa o espaço e marca como nova", one.Parts is [{ Kind: "Reservada" }, { Fresh: true, Letter: "K", Label: "Um" }] && one.Gaps[0].Start == 16 * MB + 40 * GB && No(gpt, new("create", MB, GB, "NTFS"), "não cabe") && one.Stamp != gpt.Stamp);
     Check("Partições: não cria em cima de outra", No(one, new("create", 20 * GB, GB, "NTFS"), "não cabe"));
     Check("Partições: não cria fora do disco", No(one, new("create", 99 * GB, 2 * GB, "NTFS"), "não cabe"));
     Check("Partições: não repete a letra", No(one, new("create", 50 * GB, GB, "NTFS", null, "K"), "já está em uso") && No(one, new("create", 50 * GB, GB, "NTFS", null, "C"), "D a Z"));

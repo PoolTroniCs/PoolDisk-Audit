@@ -1157,6 +1157,7 @@ const goals = [
 ];
 // Novidades de cada versão, em português simples. Toda versão nova entra aqui: os testes conferem.
 const news = [
+  ['0.26.1', ['Criar a tabela GPT e a partição de uma vez só agora já conta com os 16 MB que o Windows guarda pra ele.']],
   ['0.26.0', ['Nova aba Partições: veja o disco desenhado e crie, apague, formate, divida, mude o tamanho, o nome e a letra.', 'Dá pra arrastar a borda da partição no desenho, ou usar o botão direito nela.', 'Você monta o plano primeiro. Nada muda no disco até clicar em Aplicar.']],
   ['0.25.2', ['Sempre que eu pedir alguma coisa, o botão dela aparece piscando ali mesmo. Dentro dos textos, o nome da ferramenta também é clicável.', 'Tirar do PC agora funciona em qualquer disco SATA que não seja o do Windows. Eu aviso o que não dá pra garantir.', 'Disco que ainda falta testar aparece como "testar" na lista.']],
   ['0.25.1', ['Clique com o botão direito em qualquer disco da lista: aparece só o que dá pra fazer com ele. Os três pontinhos do card fazem o mesmo.', 'Tirar do PC agora fica no próprio disco, e vale pra pendrive, disco USB e SATA com Hot Plug.', 'Procurar discos fica no topo da lista e acha disco ligado com o PC funcionando.']],

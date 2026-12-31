@@ -49,7 +49,8 @@ public static partial class Partitions
             if (d.Style != "RAW") throw new AppException("Esse disco já tem tabela de partições.");
             if (s.System is not ("GPT" or "MBR")) throw new AppException("Tabela desconhecida.");
             if (s.System == "MBR" && d.Size > 2L << 40) throw new AppException("MBR só enxerga até 2 TB. Use GPT nesse disco.");
-            return d with { Style = s.System };
+            // Ao criar a tabela GPT, o próprio Windows reserva os primeiros 16 MB.
+            return d with { Style = s.System, Parts = s.System == "GPT" ? [new(17408, 16 * Mb - 17408, "Reservada", "", "", "", null, "Essa partição é do sistema. Apagar ela pode impedir o PC de ligar.", true)] : [] };
         }
         if (d.Style == "RAW") throw new AppException("Esse disco ainda não tem tabela de partições. Crie a tabela primeiro.");
         if (s.Op == "create")
