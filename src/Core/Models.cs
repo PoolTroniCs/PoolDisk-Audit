@@ -190,6 +190,7 @@ public sealed class Report
     public required DiskInfo Disk { get; set; }
     public DateTime When { get; set; } = DateTime.Now;
     public SmartData? Smart { get; set; }
+    public CopyCheckResult? CopyCheck { get; set; }
     public SurfaceResult? Surface { get; set; }
     public List<SpeedPoint> Speed { get; set; } = [];
     public SpeedScore? SpeedScore { get; set; }

@@ -986,6 +986,55 @@ if (args.Contains("--real"))
     var mbr = FlashFormatter.Mbr(8L << 30, 0x0C); Check("Tabela do pendrive", mbr[450] == 0x0C && BitConverter.ToUInt32(mbr, 454) == 2048 && BitConverter.ToUInt32(mbr, 458) == (8L << 30) / 512);
 }
 
+// Sumiços: o que os registros do Windows contam
+{
+    var t0 = new DateTime(2026, 12, 30, 13, 0, 0); DiskEvent Ev(double min, DiskEventKind k, int n, string sn = "", int busType = 11) => new(t0.AddMinutes(min), k, n, "M" + sn, sn, busType);
+    const DiskEventKind In = DiskEventKind.Chegou, Out = DiskEventKind.Saiu, Yank = DiskEventKind.Arrancado, Off = DiskEventKind.Desligou;
+    var dr = DropStore.Join([Ev(0, Off, -1), Ev(.1, In, 0, "AAA111"), Ev(25, Out, 0, "AAA111"), Ev(25.02, Yank, 0), Ev(25.3, In, 0, "AAA111"), Ev(60, Out, 0, "AAA111"), Ev(61.5, Off, -1), Ev(62, In, 0, "AAA111")]);
+    Check("Sumiço: conta uma vez só e sabe quando voltou", dr.Count == 2 && dr[0].Back == t0.AddMinutes(25.3)); Check("Sumiço: ligar o PC de novo não é voltar", dr[1].Back is null);
+    Check("Sumiço: só o aviso de arrancado já conta", DropStore.Join([Ev(0, In, 2, "BBB222"), Ev(5, Yank, 2), Ev(5.5, In, 2, "BBB222")]) is [{ Serial: "BBB222", Back: not null }]);
+    Check("Sumiço: desligar o PC não conta", DropStore.Join([Ev(0, In, 0, "AAA111"), Ev(9.5, Out, 0, "AAA111"), Ev(10, Off, -1)]).Count == 0);
+    Check("Sumiço: formatar e ligar não contam", DropStore.Join([Ev(0, In, 0, "AAA111"), Ev(4, In, 0, "AAA111"), Ev(8, In, 0, "AAA111")]).Count == 0);
+    Check("Sumiço: USB, virtual e sem serial ficam de fora", DropStore.Join([Ev(0, Out, 0, "U", 7), Ev(1, Out, 1, "V", 15), Ev(2, Out, 3, "", 11), Ev(3, Yank, 9)]).Count == 0);
+    var file = Path.Combine(Path.GetTempPath(), "pd-sumicos-" + Guid.NewGuid().ToString("N") + ".json");
+    try
+    {
+        var book = new DropStore(file); DiskInfo inner = new("i", 1, "MAAA111", " AAA111 ", 1_000_000_000_000, "SATA", DiskKind.Hdd, false, []);
+        book.Merge(dr); book.Merge(dr); Check("Sumiço: não repete ao ler de novo", book.Of(inner).Count == 2 && book.Of(inner with { Bus = "USB" }).Count == 0);
+        var soon = t0.AddHours(3); Check("Sumiço: dois sem explicação pedem cuidado", DropStore.Tell(book.Of(inner), soon) is { Level: Level.Cuidado });
+        book.Mine("AAA111", dr[0].Gone); Check("Sumiço: fui eu que tirei", new DropStore(file).Of(inner).Count(d => d.Mine) == 1 && DropStore.Tell(book.Of(inner), soon) is { Level: Level.Desconhecido });
+        Check("Sumiço: velho não pesa", DropStore.Tell(book.Of(inner), t0.AddDays(12)) is { Level: Level.Desconhecido } && DropStore.Tell(book.Of(inner), t0.AddDays(40)) is null);
+        book.Releasing(); book.Merge([new("AAA111", "M", DateTime.Now.AddSeconds(4), null)]); Check("Sumiço: o que o app soltou não conta", book.Of(inner)[0].Mine);
+        Report Weigh(Level lv, int sc, bool pend) => new() { Disk = pend ? inner with { Kind = DiskKind.Flash } : inner, Verdict = new(lv, sc, "x", "y", null, null, []), When = soon, CopyCheck = new() { Files = 3, Bytes = 9, Wrong = 1 } };
+        var hurt = Weigh(Level.Bom, 95, false); Extras.Apply(hurt, []); Check("Cópia estragada em disco pede cuidado", hurt.Verdict is { Level: Level.Cuidado, Score: 65 });
+        var hurtPen = Weigh(Level.Bom, 95, true); Extras.Apply(hurtPen, []); Check("Cópia estragada em pendrive reprova", hurtPen.Verdict is { Level: Level.Ruim, Score: 20 });
+        var worse = Weigh(Level.Ruim, 10, false); Extras.Apply(worse, []); Check("Cópia não melhora disco ruim", worse.Verdict is { Level: Level.Ruim, Score: 10, Headline: "x" });
+        var fineCopy = Weigh(Level.Bom, 95, false); fineCopy.CopyCheck = new() { Files = 3, Bytes = 9 }; Extras.Apply(fineCopy, []); Check("Cópia boa não muda a nota", fineCopy.Verdict is { Level: Level.Bom, Score: 95 });
+        Check("Etiqueta de disco ruim diz NAO USAR", LabelQr.Text(worse, null).StartsWith("NAO USAR") && !LabelQr.Text(fineCopy, null).Contains("NAO USAR"));
+        foreach (var (dd, name) in new[] { (inner with { IsSystem = true }, "Windows"), (inner with { Bus = "NVMe" }, "NVMe"), (inner with { Bus = "USB" }, "SATA"), (inner with { Number = 60 }, "Hot Plug") }) Check("Soltar recusa: " + name, HotSwap.WhyNot(dd)?.Contains(name) == true);
+    }
+    finally { File.Delete(file); }
+}
+
+// Copiar e conferir, com arquivos de verdade numa pasta temporária
+{
+    var room = Path.Combine(Path.GetTempPath(), "pd-copia-" + Guid.NewGuid().ToString("N")); string orig = Path.Combine(room, "de"), into = Path.Combine(room, "pra"); Directory.CreateDirectory(Path.Combine(orig, "fotos", "ferias")); Directory.CreateDirectory(into);
+    try
+    {
+        void Make(string n, int len) { var b = new byte[len]; Random.Shared.NextBytes(b); File.WriteAllBytes(Path.Combine(orig, n), b); }
+        Make(@"fotos\a.jpg", 5_000_123); Make(@"fotos\ferias\b com acento é.jpg", 4 << 20); Make("vazio.txt", 0); Make("c.bin", 777);
+        (CopyCheckResult Result, string Folder, List<string> Bad) Go(Action<string>? change = null, string format = "exFAT", long free = 1L << 40, CancellationToken stop = default) => CopyCheck.Run(CopyCheck.Plan([Path.Combine(orig, "fotos"), Path.Combine(orig, "vazio.txt"), Path.Combine(orig, "c.bin")]), into, format, free, _ => { }, stop, change);
+        var (cc, cf, cb) = Go(); Check("Cópia conferida: tudo igual", cc is { Clean: true, Files: 4, Wrong: 0 } && cb.Count == 0 && File.ReadAllBytes(Path.Combine(cf, "fotos", "a.jpg")).SequenceEqual(File.ReadAllBytes(Path.Combine(orig, "fotos", "a.jpg"))) && File.Exists(Path.Combine(cf, "fotos", "ferias", "b com acento é.jpg")));
+        Thread.Sleep(1100); var (cw, _, wrongs) = Go(p => { if (p.EndsWith("a.jpg")) { using var f = File.OpenWrite(p); f.Position = 4_999_000; f.WriteByte(1); f.WriteByte(2); f.WriteByte(3); } }); Check("Cópia conferida: acha 3 bytes trocados", cw is { Clean: false, Wrong: 1 } && wrongs is [var one] && one.EndsWith("a.jpg"));
+        Thread.Sleep(1100); var (cs, _, _) = Go(p => { if (p.EndsWith("c.bin")) File.WriteAllBytes(p, new byte[700]); }); Check("Cópia conferida: acha arquivo cortado", cs.Wrong == 1);
+        var full = ""; try { Go(free: 1000); } catch (AppException e) { full = e.Message; } Check("Cópia conferida: avisa que não cabe", full.StartsWith("Não cabe"));
+        var tall = ""; try { CopyCheck.Run([("x", "x", 5L << 30)], into, "FAT32", 1L << 40, _ => { }, default); } catch (AppException e) { tall = e.Message; } Check("Cópia conferida: FAT32 não leva 4 GB", tall.Contains("FAT32"));
+        Check("Cópia conferida: nomes iguais não se atropelam", CopyCheck.Plan([Path.Combine(orig, "c.bin"), Path.Combine(orig, "c.bin")]).Select(x => x.To).SequenceEqual(["c.bin", "c (2).bin"]));
+        Check("Cópia conferida: originais intactos", Directory.GetFiles(orig, "*", SearchOption.AllDirectories).Length == 4);
+    }
+    finally { Directory.Delete(room, true); }
+}
+
 Console.WriteLine(failed == 0 ? "\nTudo certo." : $"\n{failed} falha(s).");
 return failed;
 

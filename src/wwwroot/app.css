@@ -278,3 +278,5 @@ main>*{max-width:1240px;margin-inline:auto}
 #historyBox{margin-bottom:8px}#pastNone{margin-top:24px;color:var(--dim)}
 #auditBox ol{list-style:decimal}
 @media(max-width:1080px){#tabs button{padding:10px 11px}.stage{grid-template-columns:210px minmax(0,1fr);gap:24px}.stage.working{grid-template-columns:280px minmax(0,1fr)}.cols{grid-template-columns:1fr;gap:0}#auditSteps li{grid-template-columns:1fr auto}#auditSteps span{grid-column:1/-1}}
+.drops{list-style:none;padding:0;margin:10px 0}.drops li{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:9px 0;border-top:1px solid var(--line)}.drops strong,.drops div span{display:block}.drops div span{color:var(--dim);font-size:14px}.drops button{flex:none}.steps{padding-left:22px;margin:10px 0}.steps li{margin:5px 0}#hotSaid{color:var(--cyan);font-weight:600}.rail-grid>:last-child:nth-child(odd){grid-column:1/-1}
+#dropsBox{margin:18px 0}

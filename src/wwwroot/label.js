@@ -9,8 +9,9 @@ function qrImage(rows) {
 function tag({ report: r, nick, qr }) {
   const e = $('one').content.firstElementChild.cloneNode(true), v = r.verdict, set = (q, t) => { e.querySelector(q).textContent = t; }, model = r.smart?.model ?? r.disk.model;
   set('h1', r.audit ? 'AUDITORIA: ' + r.audit.title.toUpperCase() : v.headline); if (r.audit) e.classList.add('audit'); set('.score', v.score ?? '–');
+  if (v.level === 'ruim') { e.classList.add('stop'); set('h1', 'NÃO USAR'); }
   e.querySelector('.lifeBox').hidden = v.lifePercent == null; set('.life', v.lifePercent + '%');
-  set('.why', v.reasons.slice(0, 2).map(x => x.title).join('. ')); set('.name', nick || model);
+  set('.why', (v.level === 'ruim' ? (r.audit ? 'Auditoria: ' + r.audit.title : v.headline) + '. ' : '') + v.reasons.slice(0, 2).map(x => x.title).join('. ')); set('.name', nick || model);
   set('.meta', [nick && model, kindNames[r.disk.kind], size(r.disk.size), r.smart?.hours != null && nf(r.smart.hours) + ' h', 'S/N ' + serialOf(r, 'não lido')].filter(Boolean).join(' · '));
   set('.when', date(r.when)); e.querySelector('.qr').append(qrImage(qr)); return e;
 }

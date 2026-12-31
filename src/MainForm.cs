@@ -47,6 +47,7 @@ internal sealed class MainForm : Form
     private readonly ScanStore _scans = new(Path.Combine(DataFolder, "Buscas"));
     private const string PreviewHost = "https://previa.pooldisk/";
     private (string Url, byte[] Pdf)? _preview;
+    private readonly DropStore _drops = new(Path.Combine(DataFolder, "sumicos.json"));
     private readonly WatchStore _watchFile = new(Path.Combine(DataFolder, "vigia.json"));
     private readonly WatchState _watch;
     private readonly System.Windows.Forms.Timer _watchTimer = new();
@@ -404,6 +405,49 @@ internal sealed class MainForm : Form
                     await SendDisksAsync();
                     Send(new { type = "prepared", id, letter, system = fixSystem, use });
                 });
+                break;
+            case "hot": await SendHotAsync(null); break;
+            case "hotSearch":
+                if (!_running.IsEmpty) { await SendHotAsync("Espere os trabalhos terminarem: procurar disco agora pode atrapalhar eles."); break; }
+                string found;
+                try
+                {
+                    var fresh = await HotSwap.SearchAsync();
+                    found = fresh.Count == 0 ? "Não apareceu nenhum disco novo. Confira o cabo de dados e o de energia. Se a porta for fixa, ele só aparece depois de reiniciar." : "Achei: " + string.Join(", ", fresh.Select(d => d.Model)) + ".";
+                }
+                catch (TimeoutException) { found = "O Windows demorou demais pra responder. Algum disco pode estar travando ele."; }
+                await SendDisksAsync(); await SendHotAsync(found);
+                break;
+            case "release" when id is not null:
+                string? freed = null;
+                await RunAsync(id, async ct =>
+                {
+                    try {
+                    if (_running.Count > 1) throw new AppException("Tem outro disco trabalhando. Espere terminar antes de soltar um.");
+                    var disk = DiskDetector.Require(id); if (HotSwap.WhyNot(disk) is { } why) throw new AppException(why);
+                    _drops.Releasing();
+                    await HotSwap.ReleaseAsync(disk, (stage, pct) => Send(new { type = "progress", id, stage, pct }), ct);
+                    _drops.Releasing(); // vale a hora em que ele saiu mesmo
+                    var tail = disk.Kind == DiskKind.Hdd ? ". Espere uns 10 segundos pra ele parar de girar" : "";
+                    freed = $"Pode tirar: {disk.Model}{tail}."; Send(new { type = "ejected", id, name = disk.Model + tail });
+                    await SendDisksAsync();
+                    } catch (AppException e) { freed = e.Message; throw; }
+                });
+                await SendHotAsync(freed);
+                break;
+            case "dropMine" when id is not null:
+                var dropped = DiskDetector.Require(id); _drops.Mine(dropped.Serial.Trim(), doc.RootElement.GetProperty("gone").GetDateTime());
+                if (_reports.TryGetValue(id, out var forgiven) && !_running.ContainsKey(id)) { Judge(forgiven, null); SaveAndSend(id, forgiven); }
+                SendDrops([dropped]);
+                break;
+            case "copyPick" when id is not null:
+                var wantFolder = doc.RootElement.GetProperty("folder").GetBoolean(); string[] sources = [];
+#if DEBUG
+                if (Environment.GetEnvironmentVariable("POOLDISK_COPIAR") is { Length: > 0 } trial) { await CopyAsync(id, [trial]); break; }
+#endif
+                if (wantFolder) { using var dialog = new FolderBrowserDialog { Description = "Qual pasta copiar", UseDescriptionForTitle = true, Multiselect = true }; if (dialog.ShowDialog(this) == DialogResult.OK) sources = dialog.SelectedPaths; }
+                else { using var dialog = new OpenFileDialog { Title = "Quais arquivos copiar", Multiselect = true, CheckFileExists = true }; if (dialog.ShowDialog(this) == DialogResult.OK) sources = dialog.FileNames; }
+                if (sources.Length > 0) await CopyAsync(id, sources);
                 break;
             case "eject" when id is not null:
                 await RunAsync(id, async _ =>
@@ -992,7 +1036,7 @@ internal sealed class MainForm : Form
             // Analisar de novo não apaga o que o teste de gravação provou. Só com serial próprio: sem ele, pode ser outro igual.
             try { if (HistoryStore.KeyOf(report) is { } own) report.Flash ??= _history.Load(own).LastOrDefault(r => r.Flash is { } f && r.When < report.When && (f.Fake || report.When - f.When < TimeSpan.FromDays(30)))?.Flash; }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-            _cruises.TryRemove(report.Disk.Id, out _); report.Verdict = FlashVerdict.Of(report); return;
+            _cruises.TryRemove(report.Disk.Id, out _); report.Verdict = FlashVerdict.Of(report); KeepCopy(report, []); Extras.Apply(report, []); return;
         }
         if (_cruises.TryRemove(report.Disk.Id, out var pace)) { report.Cruise = pace; if (pace.Tell() is { } slow) report.Notes.Insert(0, slow); }
         DateTime? proven = null; KnockResult? knock = null; List<Report> past = [];
@@ -1011,6 +1055,15 @@ internal sealed class MainForm : Form
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity, report.Erase, report.Thermal, proven, report.When, report.FullRead, report.Stability, report.SelfTest, report.Rescue, report.SpeedScore, report.Revive, knock, report.TwoWay, quick, quickWhen, report.Culprit, report.Audit?.Sweep, report.Audit?.Grew);
         FullAudit.Conclude(report, proven);
+        KeepCopy(report, past); Extras.Apply(report, _drops.Of(report.Disk));
+    }
+
+    /// <summary>Cópia que chegou estragada continua valendo por 30 dias: analisar de novo não conserta. Outra cópia limpa, sim.</summary>
+    private void KeepCopy(Report report, List<Report> past)
+    {
+        if (report.CopyCheck is not null) return;
+        var last = past.Append(_reports.GetValueOrDefault(report.Disk.Id)).Select(r => r?.CopyCheck).Where(c => c is { Files: > 0 } or { Failed: > 0 }).MaxBy(c => c!.When);
+        if (last is { Wrong: > 0 } or { Failed: > 0 } && DateTime.Now - last.When < TimeSpan.FromDays(30)) report.CopyCheck = last;
     }
 
     private readonly ConcurrentDictionary<string, CruiseResult> _cruises = new();
@@ -1185,6 +1238,44 @@ internal sealed class MainForm : Form
         Send(new { type = "error", id, unexpected = true, message = "Deu um erro inesperado: " + e.Message });
     }
 
+    /// <summary>Copia os arquivos escolhidos e confere. Os nomes dos que falharam só aparecem na tela.</summary>
+    private Task CopyAsync(string id, string[] picked) => RunAsync(id, async ct =>
+    {
+        var disk = DiskDetector.Require(id);
+        if (disk.IsSystem) throw new AppException("Escolha outro disco: não faço isso no disco do Windows.");
+        if (disk.Letters is not [var letter, ..]) throw new AppException("Esse disco não aparece no Explorador. Prepare ou formate ele antes.");
+        if (picked.Any(p => DiskDetector.DisksOfLetter(p[0]).Contains(disk.Number))) throw new AppException("Esses arquivos já estão nesse disco. Escolha arquivos de outro.");
+        Send(new { type = "copyStart", id });
+        if (!_reports.TryGetValue(id, out var report)) report = await Analyzer.RunAsync(id, Send, ct);
+        if (report.Verdict is { Level: Level.Ruim } && !disk.Flash) throw new AppException("Não vou gravar num disco em vermelho: isso pode terminar de matar ele.");
+        var drive = new DriveInfo(letter);
+        Send(new { type = "progress", id, stage = "Contando os arquivos", pct = 0 });
+        var files = CopyCheck.Plan(picked); var target = drive.Name;
+#if DEBUG
+        if (Environment.GetEnvironmentVariable("POOLDISK_SALVAR") is { Length: > 0 } apart) target = apart;
+#endif
+        var ((result, folder, bad), heat) = await WatchedAsync(id, disk, report, "writeProgress", (tick, _) => CopyCheck.Run(files, target, drive.DriveFormat, drive.AvailableFreeSpace, tick, ct), false);
+        report.CopyCheck = result; Judge(report, heat); _reports[id] = report; SaveAndSend(id, report);
+        var some = bad.Count == 0 ? "" : " Com problema: " + string.Join(", ", bad.Take(5)) + (bad.Count > 5 ? $" e mais {bad.Count - 5}." : ".");
+        Send(new { type = "said", id, good = result.Clean, text = (result.Stopped ? "Você parou. " : "") + $"Conferidos: {result.Files}" + (result.Clean ? ", todos iguais." : $". Diferentes: {result.Wrong}. Com erro: {result.Failed}.") + some
+            + (result.Unread > 0 ? $" {result.Unread} não deram pra ler na origem." : "") + $" Estão em {folder}." });
+    });
+
+    private async Task SendHotAsync(string? message)
+    {
+        var ports = await Task.Run(() => DiskDetector.List().Where(d => d.Bus is "SATA" or "NVMe").Select(d => new { d.Id, d.Model, d.Size, why = HotSwap.WhyNot(d) }).ToList());
+        Send(new { type = "hot", ports, message });
+    }
+
+    private void SendDrops(IEnumerable<DiskInfo> disks) { foreach (var d in disks) Send(new { type = "drops", id = d.Id, drops = _drops.Of(d) }); }
+
+    /// <summary>Lê os sumiços nos registros do Windows. Demora um pouco, então não segura a lista de discos.</summary>
+    private void RefreshDrops(List<DiskInfo> disks) => _ = Task.Run(() =>
+    {
+        try { _drops.Refresh(); SendDrops(disks); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _lastError = e.Message; }
+    });
+
     private async Task SendDisksAsync()
     {
         var disks = await Task.Run(() =>
@@ -1199,7 +1290,7 @@ internal sealed class MainForm : Form
         foreach (var gone in _found.Keys.Except(disks.Select(d => d.Id)).ToList()) if (!_running.ContainsKey(gone)) _found.TryRemove(gone, out _);
         foreach (var gone in _keys.Keys.Except(disks.Select(d => d.Id)).ToList()) _keys.TryRemove(gone, out _); // no mesmo adaptador pode entrar outro disco
         Send(new { type = "disks", disks });
-        SendNicks();
+        SendNicks(); RefreshDrops(disks.Where(d => d.Number >= 0).ToList());
         _ = Task.Run(() => IdentifyAsync(disks.Where(d => d.Number >= 0 && !_imaging.ContainsKey(d.Id)).ToList()));
     }
 

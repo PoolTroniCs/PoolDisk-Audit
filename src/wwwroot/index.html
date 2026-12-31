@@ -18,7 +18,7 @@
   <nav id="disks" aria-label="Discos conectados"></nav>
   <p id="ejected" role="status" hidden></p>
   <button id="all" class="ghost">Analisar todos</button>
-  <div class="rail-grid"><button id="history" class="ghost">Histórico</button><button id="compare" class="ghost">Comparar</button><button id="watch" class="ghost">Vigia desligado</button><button id="guide" class="ghost">Ajuda</button></div>
+  <div class="rail-grid"><button id="history" class="ghost">Histórico</button><button id="compare" class="ghost">Comparar</button><button id="watch" class="ghost">Vigia desligado</button><button id="guide" class="ghost">Ajuda</button><button id="hot" class="ghost">Trocar disco sem desligar</button></div>
   <div class="rail-foot"><button id="sound" class="link" aria-pressed="true">Som ligado</button><button id="report2" class="link">Relatar problema</button></div>
   <p id="admin" class="warn" hidden>Sem permissão de administrador: só a leitura do SMART funciona.</p>
 </aside>
@@ -82,6 +82,7 @@
     <div data-panel="flash"><h4>Pendrive e cartão de memória</h4><div class="tiles">
         <div class="tool danger"><button id="flash" class="ghost danger">Testar pendrive</button><p></p></div>
         <div class="tool danger"><button id="fixFlash" class="ghost danger">Consertar e formatar</button><p></p></div>
+        <div class="tool"><button id="copyPen" class="ghost">Copiar e conferir</button><p></p></div>
         <div class="tool"><button id="eject" class="ghost">Remover com segurança</button><p></p></div>
       </div>
     </div>
@@ -94,6 +95,7 @@
       </div><h4>Tirar uma dúvida</h4><div class="tiles">
         <div class="tool"><button id="write" class="ghost">Testar gravação</button><p></p></div>
         <div class="tool"><button id="capacity" class="ghost">É falso?</button><p></p></div>
+        <div class="tool"><button id="copyTry" class="ghost">Copiar e conferir</button><p></p></div>
       </div>
     </div>
     <div data-panel="files"><h4>Tirar os arquivos daqui</h4><div class="tiles">
@@ -111,6 +113,7 @@
       </div>
     </div>
     <div data-panel="past">
+      <section id="dropsBox" hidden><h4>Sumiu do Windows com o PC ligado</h4><p class="small">O Windows não sabe se foi defeito ou se alguém tirou o cabo. Se foi você, me conta, e eu paro de contar.</p><ul id="drops" class="drops"></ul></section>
       <section id="historyBox"><h4>Histórico deste disco</h4><ul id="changes" class="reasons"></ul><div id="rows"></div></section>
       <section id="smartBox"><h4>Dados técnicos (SMART)</h4>
         <div class="scroll"><table><thead><tr><th>ID</th><th>Atributo</th><th>Valor</th><th>Pior</th><th>Limite</th><th>Bruto</th></tr></thead><tbody id="attrs"></tbody></table></div>
@@ -317,6 +320,20 @@
   <ul class="plain"><li>Preciso antes de um zeramento completo e de uma leitura do disco inteiro, pra saber onde estão os problemas.</li><li>Regravo cada ponto ruim 3 vezes, pro disco trocar os setores pela reserva dele, e leio de volta.</li><li>Em HD, isolo o que continuou ruim e os trechos lentos. Se sobrar espaço bom dos dois lados, crio mais de uma partição. Em SSD, deixo 10% livre pra controladora.</li><li>Isolar evita a parte ruim, mas não para o desgaste. O nome no Explorador fica SOBREVIDA, e o veredito nunca volta pra verde.</li></ul>
   <p id="reviveInfo"></p>
   <div class="actions"><button id="reviveNo" class="ghost">Cancelar</button><button id="reviveYes" class="primary">Dar sobrevida</button></div>
+</dialog>
+<dialog id="hotBox" aria-labelledby="hotTitle">
+  <h3 id="hotTitle">Trocar disco SATA sem desligar</h3>
+  <ol class="steps"><li>Clique em Soltar no disco que vai sair.</li><li>Espere aparecer "Pode tirar". Tire primeiro o cabo de dados, depois o de energia.</li><li>No disco novo, ligue primeiro a energia, depois o cabo de dados.</li><li>Se ele não aparecer sozinho, clique em Procurar disco novo.</li></ol>
+  <ul id="hotPorts" class="drops"></ul>
+  <p id="hotSaid" role="status" hidden></p>
+  <div class="actions"><button id="hotSearch" class="ghost">Procurar disco novo</button><button id="hotNo" class="primary">Fechar</button></div>
+</dialog>
+<dialog id="copyBox" aria-labelledby="copyTitle">
+  <h3 id="copyTitle">Copiar e conferir</h3>
+  <p id="copyDisk"></p>
+  <p>Copio seus arquivos pra uma pasta nova desse disco e leio tudo de volta, pra ver se chegaram iguais. Não apago nem substituo nada.</p>
+  <p class="small">Vale pro que foi copiado. Pra saber do disco inteiro, use os outros testes.</p>
+  <div class="actions"><button id="copyNo" class="ghost">Cancelar</button><button id="copyFolder" class="ghost">Escolher pasta</button><button id="copyFiles" class="primary">Escolher arquivos</button></div>
 </dialog>
 <dialog id="flashBox" class="danger" aria-labelledby="flashTitle">
   <h3 id="flashTitle"></h3>
