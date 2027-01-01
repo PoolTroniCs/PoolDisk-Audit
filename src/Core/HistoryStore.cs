@@ -61,6 +61,20 @@ public sealed partial class HistoryStore(string folder)
         }
     }
 
+    /// <summary>
+    /// A última análise deste mesmo disco, pra não pedir de novo só porque o app fechou. O Windows informa modelo, serial e tamanho sem ler o disco.
+    /// Por USB não vale: o serial pode ser do adaptador, e o disco dentro dele pode ser outro.
+    /// </summary>
+    public Report? Last(DiskInfo disk)
+    {
+        if (disk.Flash || disk.Bus is not ("SATA" or "NVMe" or "SAS") || !IsReal(disk.Serial) || disk.Serial.Where(char.IsLetterOrDigit).Distinct().Count() < 4 || !Directory.Exists(folder)) return null; // NVMe barato repete um número quase todo zerado
+        var found = Directory.EnumerateFiles(folder, "*.json").Select(f => Load(Path.GetFileNameWithoutExtension(f)))
+            .Select(list => list.LastOrDefault(r => r.Disk.Bus == disk.Bus && DiskDetector.Matches(disk, r.Disk.Model, r.Disk.Serial, r.Disk.Size))).OfType<Report>().Take(2).ToList();
+        if (found is not [var last] || last.When > DateTime.Now) return null; // dois discos com a mesma identidade: melhor não chutar
+        last.Disk = disk with { Kind = last.Disk.Kind, Copy = null };
+        return last;
+    }
+
     public List<Report> Same(string model, string? except) => !Directory.Exists(folder) ? [] :
         [.. Directory.EnumerateFiles(folder, Clean(model) + "_*.json").Select(f => Path.GetFileNameWithoutExtension(f)).Where(k => k != except).Take(20).SelectMany(Load).Where(r => r.Smart?.Model == model)];
 

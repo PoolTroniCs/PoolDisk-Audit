@@ -1663,8 +1663,8 @@ internal sealed class MainForm : Form
         {
             var copies = _copies.All();
             var real = DiskDetector.List().Select(d => CopyStore.KeyOf(d) is { Length: > 0 } key ? d with { Copy = copies.Find(c => c.Key == key) } : d).ToList();
-            // Pendrive barato repete o serial: o que saiu não pode emprestar o resultado pro próximo igual.
-            foreach (var (gone, r) in _reports) if (r.Disk.Flash && !_running.ContainsKey(gone) && !real.Exists(d => d.Id == gone)) { _reports.TryRemove(gone, out Report? _); _keys.TryRemove(gone, out _); _found.TryRemove(gone, out Recovery? _); }
+            // Pendrive barato repete o serial, e no mesmo adaptador USB pode entrar outro disco: o que saiu não empresta o resultado pro próximo.
+            foreach (var (gone, r) in _reports) if ((r.Disk.Flash || r.Disk.Bus == "USB") && !_running.ContainsKey(gone) && !real.Exists(d => d.Id == gone)) { _reports.TryRemove(gone, out Report? _); _keys.TryRemove(gone, out _); _found.TryRemove(gone, out Recovery? _); }
             real.AddRange(_imaging.Values.Where(x => !real.Exists(d => d.Id == x.Id)));
             return real.Concat(copies.Select(AsDisk)).ToList();
         });
@@ -1672,7 +1672,28 @@ internal sealed class MainForm : Form
         foreach (var gone in _keys.Keys.Except(disks.Select(d => d.Id)).ToList()) _keys.TryRemove(gone, out _); // no mesmo adaptador pode entrar outro disco
         Send(new { type = "disks", disks, working = _running.Keys, xbox = await Task.Run(() => disks.Where(d => d.Number >= 0 && Explorer.FromXbox(d)).Select(d => d.Id).ToList()), moving = disks.Where(d => d.Number >= 0 && _moves.Has(RescueState.TargetOf(d))).Select(d => d.Id) });
         SendNicks(); RefreshDrops(disks.Where(d => d.Number >= 0).ToList());
+        await Task.Run(() => Remember([.. disks.Where(d => d.Number >= 0 && !_imaging.ContainsKey(d.Id))]));
         _ = Task.Run(() => IdentifyAsync(disks.Where(d => d.Number >= 0 && !_imaging.ContainsKey(d.Id)).ToList()));
+    }
+
+    private HashSet<string> _listed = [];
+    private readonly Lock _remembering = new();
+    /// <summary>Disco que acabou de aparecer volta com a última análise dele. Não lê nada do disco.</summary>
+    private void Remember(List<DiskInfo> disks)
+    {
+        lock (_remembering)
+        {
+            var before = _listed; _listed = [.. disks.Select(d => d.Id)];
+            foreach (var d in disks.Where(d => !before.Contains(d.Id) && !_running.ContainsKey(d.Id)))
+                try
+                {
+                    if (!_reports.TryGetValue(d.Id, out var r)) { if (_history.Last(d) is not { } old || !_reports.TryAdd(d.Id, old)) continue; r = old; }
+                    if (HistoryStore.KeyOf(r) is { } key) _keys.TryAdd(d.Id, key);
+                    var (changes, rows) = Past(r); Send(new { type = "result", id = d.Id, report = r, changes, rows, quiet = true }); SendResume(d.Id, r);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _lastError = e.Message; } // sem histórico, é só analisar
+            SendNicks();
+        }
     }
 
     private string? KeyOf(string id) => _keys.TryGetValue(id, out var key) ? key : _reports.TryGetValue(id, out var r) ? HistoryStore.KeyOf(r) : null;

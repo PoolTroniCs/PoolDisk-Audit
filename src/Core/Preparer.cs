@@ -91,7 +91,7 @@ public static class Preparer
           Update-Disk -Number $n
           $d = Get-Disk -Number $n
           if ($d.IsSystem -or $d.IsBoot) { throw 'esse é o disco do Windows.' }
-          if ([math]::Abs([decimal]$d.Size - [decimal]$env:PD_SIZE) -gt 16MB) { throw 'o disco mudou de lugar. Analise de novo.' }
+          if ([math]::Abs([decimal]$d.Size - [decimal]$env:PD_SIZE) -gt 16MB) { throw 'o disco mudou de lugar. Clique em Atualizar lista e tente de novo.' }
           if ($d.PartitionStyle -ne 'RAW' -or $d.NumberOfPartitions -gt 0) { throw 'o Windows ainda vê uma tabela de partições nele. Use Apagar disco inteiro antes.' }
           'COMECOU'
           if ($d.IsOffline) { Set-Disk -Number $n -IsOffline $false }

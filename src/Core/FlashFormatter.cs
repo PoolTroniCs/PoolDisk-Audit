@@ -173,7 +173,7 @@ public static class FlashFormatter
           for ($i = 0; $i -lt 20 -and -not $p; $i++) {
             Update-Disk -Number $n; $d = Get-Disk -Number $n
             if ($d.IsSystem -or $d.IsBoot) { throw 'esse é o disco do Windows.' }
-            if ([math]::Abs([decimal]$d.Size - [decimal]$env:PD_SIZE) -gt 16MB) { throw 'o pendrive mudou de lugar. Analise de novo.' }
+            if ([math]::Abs([decimal]$d.Size - [decimal]$env:PD_SIZE) -gt 16MB) { throw 'o pendrive mudou de lugar. Clique em Atualizar lista e tente de novo.' }
             $p = @(Get-Partition -DiskNumber $n -ErrorAction SilentlyContinue)
             if ($p.Count -ne 1 -or $p[0].Offset -ne 1MB -or $p[0].Size -ne [uint64]$env:PD_LEN) { $p = $null; Start-Sleep -Milliseconds 500 }
           }

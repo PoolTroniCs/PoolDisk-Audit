@@ -96,7 +96,7 @@ public static class Rescuer
         {
             if (!Native.IsDisconnected(error)) return;
             Save();
-            throw new RescueLostException($"O disco ruim desconectou. Já salvei {state.SavedPct():0.##}%. Ligue de novo, analise e clique em Copiar pra outro disco pra continuar daqui.");
+            throw new RescueLostException($"O disco ruim desconectou. Já salvei {state.SavedPct():0.##}%. Ligue de novo e clique em Copiar pra outro disco pra continuar daqui.");
         }
         bool Halt()
         {

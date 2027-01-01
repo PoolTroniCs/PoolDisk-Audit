@@ -291,7 +291,6 @@ main>*{max-width:1240px;margin-inline:auto}
 #next{margin:16px 0 4px}#nextWhy{display:block;color:var(--dim);font-size:13px;margin-bottom:7px}#nextButtons{display:flex;flex-wrap:wrap;gap:10px}#nextButtons button{font-size:16px;padding:12px 22px}
 .now{box-shadow:0 0 22px #19e3ff90;animation:now 1s ease-in-out infinite alternate}@keyframes now{from{box-shadow:0 0 0 #19e3ff00;filter:brightness(.82)}to{box-shadow:0 0 30px #19e3ffb0;filter:brightness(1.12)}}
 .ask{display:inline;border:0;padding:0;font:inherit;font-weight:600;color:var(--cyan);text-decoration:underline;text-underline-offset:3px;white-space:normal}.ask:hover{color:var(--text)}
-#need{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-top:20px;padding:14px 18px;border:1px solid var(--cyan);border-radius:8px;background:#19e3ff12}
 .mark.todo,.disk.busy .mark.todo{font-size:14px;color:var(--cyan)}
 .tool button.ask,.tiles button.ask{opacity:1!important;display:inline;width:auto;min-height:0;margin:0;padding:0;border:0;background:none;color:var(--cyan);font:inherit;font-weight:600;text-align:left}
 #partHead{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;margin:20px 0 10px}#partHead p{color:var(--dim)}#partKeys{margin:0}#partKeys i{background:var(--fs)}

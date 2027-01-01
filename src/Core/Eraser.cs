@@ -100,7 +100,7 @@ public static class Eraser
 
     private static void Alive(int error)
     {
-        if (Native.IsDisconnected(error)) throw new AppException("O disco desconectou no meio do apagamento. Ele ficou apagado só em parte. Ligue de novo e analise: se der pra continuar, o app mostra a opção.");
+        if (Native.IsDisconnected(error)) throw new AppException("O disco desconectou no meio do apagamento. Ele ficou apagado só em parte. Ligue de novo e clique em Apagar disco inteiro: se der pra continuar, eu mostro.");
     }
 
     // Se um bloco falhar, tenta em pedaços menores pra apagar tudo que der.

@@ -45,6 +45,20 @@ store.Save(r2); store.Save(r1); store.Save(Rep("0", 3, "OUTRO"));
 var key = HistoryStore.KeyOf(r1)!;
 Check("Histórico separa por serial e ordena por data", store.Load(key) is [{ Smart.Reallocated: 3 }, { Smart.Reallocated: 9 }] && store.All().Count == 2);
 r2.WriteMbps = 99; store.Save(r2);
+{
+    // O app lembra da última análise quando abre de novo, sem confundir discos
+    var keep = new HistoryStore(temp + "-lembra"); DiskInfo Seen(string serial, string bus = "SATA", int n = 1, long big = 5000, DiskKind kind = DiskKind.Hdd) => new($"{n}|HD|{serial}|{big}", n, "HD", serial, big, bus, kind, false, ["E"]);
+    Report Of(DiskInfo d, int day, string smart) { var r = Rep("0", day, smart); r.Disk = d; return r; }
+    keep.Save(Of(Seen("WX12345"), 1, "WX12345")); keep.Save(Of(Seen("WX12345"), 5, "WX12345")); keep.Save(Of(Seen("ZZ98765"), 9, "ZZ98765")); keep.Save(Of(Seen("UU55501", "USB"), 9, "UU55501"));
+    var recalled = keep.Last(Seen("WX12345", n: 7));
+    Check("Lembra da análise mais nova do mesmo disco, no lugar atual", recalled is { When.Day: 5, Disk: { Number: 7, Letters: ["E"] } } && keep.Last(Seen("ZZ98765"))?.When.Day == 9);
+    Check("Não lembra com serial, tamanho ou ligação diferente, nem serial de enfeite", keep.Last(Seen("WX00000")) is null && keep.Last(Seen("WX12345", big: 6000)) is null && keep.Last(Seen("WX12345", "NVMe")) is null && keep.Last(Seen("")) is null && keep.Last(Seen("00000000")) is null);
+    Check("Por USB não lembra: pode ser outro disco no adaptador", keep.Last(Seen("UU55501", "USB")) is null);
+    DiskInfo Chip(string serial) => Seen(serial, "NVMe", kind: DiskKind.Nvme); keep.Save(Of(Chip("0025_3881_11B4_9C7E."), 3, "S5H9NS0N")); keep.Save(Of(Chip("0100_0000_0000_0000_0000_0000_0000_0001."), 3, "S5H9NS0Z"));
+    Check("NVMe: lembra com número próprio, não com número repetido de fábrica", keep.Last(Chip("0025_3881_11B4_9C7E.")) is not null && keep.Last(Chip("0100_0000_0000_0000_0000_0000_0000_0001.")) is null);
+    keep.Save(Of(Seen("WX12345"), 6, "OUTRO777")); Check("Dois discos com a mesma identidade: não chuta", keep.Last(Seen("WX12345")) is null);
+    Directory.Delete(temp + "-lembra", true);
+}
 Check("Gravação atualiza a mesma análise, sem repetir", store.Load(key) is [_, { WriteMbps: 99 }]);
 Check("Comparação avisa que piorou", HistoryStore.Compare(r1, r2)[0] is { Level: Level.Ruim, Title: "+6 setores remapeados" });
 Check("Comparação sem mudança diz que não piorou", HistoryStore.Compare(r1, Rep("3", 5))[0].Title == "Não piorou");
