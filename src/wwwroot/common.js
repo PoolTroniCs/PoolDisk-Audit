@@ -24,7 +24,7 @@ function metricItems(r) {
     ['Teste de pendrive', r.flash && (r.flash.fake ? 'Falso' : r.flash.passed ? r.flash.full ? 'Completo, passou' : 'Rápido, passou' : 'Falhou')],
     ['Guarda mesmo', r.flash?.fake && r.flash.real && 'uns ' + size(r.flash.real)], ['Lê e grava', r.flash?.writeMbps && `${nf(r.flash.readMbps)} e ${nf(r.flash.writeMbps)} MB/s`],
     ['Capacidade', r.capacity && (r.capacity.passed ? 'Confere' : 'Não confere')],
-    ['Teste rápido', r.quick && (r.quick.disconnected || r.quick.readErrors || r.quick.writeErrors || r.quick.mismatches || r.quick.stalls || r.quick.crcAdded ? 'Com problema' : 'Passou')],
+    ['Teste rápido', r.quick && (quickBad(r.quick) ? 'Com problema' : 'Passou')],
     ['Cabo e conexão', r.stability && (r.stability.disconnected || r.stability.failed || r.stability.mismatches || r.stability.crcAdded || r.stability.hangs ? 'Com problema' : 'Estável')],
     ['Teste interno', r.selfTest && (r.selfTest.passed ? 'Passou' : 'Falhou')],
     ['Resgate', r.rescue && (r.rescue.lost ? bytes(r.rescue.lost) + ' perdidos' : 'Copiou tudo')],
@@ -70,12 +70,28 @@ function twoWayItems(r) {
   return [box];
 }
 /* Área vazia o HD responde sem ler o prato: passa do que ele consegue, e não é velocidade. Vale também pra análise antiga. */
+const quickBad = q => !!(q.disconnected || q.readErrors || q.writeErrors || q.mismatches || q.stalls || q.crcAdded || q.slowParts || q.writeLags);
+// Os 20 trechos do Teste rápido, na ordem do disco: gravação e leitura lado a lado, com a cor do que aconteceu.
+function partItems(r) {
+  const q = r.quick; if (!q?.parts) return [];
+  const names = { ok: 'foi bem', lento: 'lento', travou: 'travou', ruim: 'falhou', vazio: 'área vazia', pulado: 'não testado' }, max = Math.max(...q.parts.flatMap(p => [p.writeMbps, p.readMbps]), 1);
+  const box = el('div', null, 'parts20'), row = el('div', null, 'row20');
+  box.append(el('h5', q.wrote ? `Teste rápido: gravou a ${nf(q.writeMbps)} e leu a ${nf(q.readMbps)} MB/s` : `Teste rápido: ${q.readMbps ? `leu a ${nf(q.readMbps)} MB/s` : 'só achou área vazia'}`));
+  q.parts.forEach((p, i) => {
+    const e = el('span', null, 'p20 ' + p.state), say = (v, what) => v ? `, ${what} ${nf(v)} MB/s` : ''; e.title = `De ${i * 5}% a ${i * 5 + 5}%: ${names[p.state]}${say(p.writeMbps, 'gravou a')}${say(p.readMbps, 'leu a')}`;
+    for (const [v, c] of [...(q.wrote ? [[p.writeMbps, 'w']] : []), [p.readMbps, 'r']]) { const b = el('i', null, c); b.style.height = v ? Math.max(4, 100 * v / max) + '%' : '4%'; e.append(b); }
+    row.append(e);
+  });
+  const ends = el('div', null, 'ends20'); ends.append(el('span', 'Início'), el('span', 'Meio'), el('span', 'Final'));
+  const key = el('p', null, 'key20'); if (q.wrote) key.append(el('i', null, 'w'), 'gravação'); key.append(el('i', null, 'r'), 'leitura'); if (q.parts.some(p => ['lento', 'travou', 'ruim'].includes(p.state))) key.append(el('i', null, 'x'), 'trecho com problema');
+  box.append(row, ends, key); return [box];
+}
 const solid = (r, p) => r.disk.kind !== 'hdd' || !p.hollow && p.mbps <= 300;
 function speedItems(r) {
   const bars = r.speed.map(p => [p.position === 0 ? 'Início' : p.position === 100 ? 'Final' : p.position + '% do disco', solid(r, p) ? p.mbps : 0, '']);
   if (r.erase?.writeMbps && !r.erase.quick) bars.push(['Zerando', r.erase.writeMbps, ' w']);
   if (r.erase?.readMbps && solid(r, { mbps: r.erase.readMbps })) bars.push(['Conferindo', r.erase.readMbps, '']);
-  if (r.quick?.realMbps && !r.quick.busyStalls && solid(r, { mbps: r.quick.realMbps })) bars.push(['Real, com paradas', r.quick.realMbps, '']);
+  if (r.quick?.realMbps && !r.quick.parts && !r.quick.busyStalls && solid(r, { mbps: r.quick.realMbps })) bars.push(['Real, com paradas', r.quick.realMbps, '']);
   if (r.writeMbps) bars.push(['Gravação', r.writeMbps, ' w']);
   if (r.fullRead) bars.push(['Disco inteiro', solid(r, r.fullRead) ? r.fullRead.mbps : 0, '']);
   if (r.rescue?.mbps) bars.push(['Resgate', r.rescue.mbps, '']);

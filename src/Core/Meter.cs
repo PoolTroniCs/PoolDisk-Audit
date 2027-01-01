@@ -31,6 +31,9 @@ public sealed record Live(string Stage, double Pct, double Mbps, double Average,
     public double? High { get; init; }
     /// <summary>De Reads, quantas saíram mesmo do prato. Só vem quando alguma não saiu.</summary>
     public long? Solid { get; init; }
+    /// <summary>Só no Teste rápido: em que ponto do disco está (0 a 1) e se é a etapa 1 ou 2.</summary>
+    public double? Place { get; init; }
+    public int Step { get; init; }
     public Rhythm? Rhythm { get; init; }
 }
 

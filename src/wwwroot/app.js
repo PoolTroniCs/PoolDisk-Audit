@@ -71,7 +71,6 @@ function receive(m) {
     case 'waiting':
       if (!s.busy) return;
       if (m.seconds > 0) s.waiting = m.seconds; else { s.waiting = 0; s.waits = [...(s.waits ?? []), -m.seconds]; }
-      if (s.busy === 'quick' && s.live && m.seconds > 0) { s.pct = Math.min(99, s.live.pct + 1e5 * m.seconds / s.live.total); updateItem(m.id); } // o teste conta o tempo, mesmo com o disco parado
       if (m.id === current) drawWaiting(s); return;
     case 'trace': s.trace = m; return;
     case 'goal': s.aim = m; return;
@@ -99,6 +98,7 @@ function receive(m) {
       s.message = `${r.stopped ? 'Você parou. Já salvei' : 'Salvei'} ${nf(r.saved)} arquivos (${bytes(r.bytes)}).` + (r.damaged ? ` ${nf(r.damaged)} vieram com pedaço faltando.` : '') + (r.unsure ? ` ${nf(r.unsure)} foram salvos sem garantia: tinham sido apagados ou não deu pra conferir.` : '') + (r.empty ? ` ${nf(r.empty)} só tinham zeros e não salvei.` : '')
         + (r.blocked ? ` ${nf(r.blocked)} estão bloqueados.` : '') + (r.failed ? ` ${nf(r.failed)} falharam.` : '') + ' Abra alguns pra conferir. O resumo está na pasta.'; chime(s.good ? 'bom' : 'cuidado'); break; }
     case 'imageSetup': if (m.id === current && !s.busy) openImage(m); return;
+    case 'quickSetup': if (m.id === current && !s.busy) openQuick(m); return;
     case 'reviveSetup': if (m.id === current && !s.busy) openRevive(m); return;
     case 'imageFolder': if (m.path) imageTo = m.path; $('imageError').textContent = m.error ?? ''; $('imageError').hidden = !m.error; readyToImage(); return;
     case 'imageDone': s.busy = null; s.failed = false; s.good = m.good; s.message = m.message; chime(m.good ? 'bom' : 'cuidado'); break;
@@ -235,8 +235,9 @@ function nextFor(d, s, r) {
   else if (pen && v.level === 'desconhecido') list = [r.protected ? null : use('flash'), look('Salvar arquivos antes')];
   else {
     const said = [v.advice, r.culprit?.next, r.audit && r.audit.outcome !== 'aprovado' && r.audit.text, ...v.reasons.filter(x => x.level !== 'bom').map(x => x.text), ...r.notes].filter(Boolean);
+    const q = r.quick, odd = q?.parts && !q.disconnected && quickBad(q) && !(r.fullRead && new Date(r.fullRead.when) > new Date(q.when)); // trecho ruim: o próximo passo é ver o disco inteiro
     const id = said.map(firstAsk).find(x => x && !(x === 'erase' && v.level === 'bom'));
-    list = [r.culprit?.ask && use('swap', 'Já fiz a troca'), id && use(id), !id && v.level === 'desconhecido' && use('quick'), v.level === 'cuidado' && look('Abrir pasta pra copiar')];
+    list = [odd && use('read', 'Fazer o Teste completo'), r.culprit?.ask && use('swap', 'Já fiz a troca'), id && !(odd && id === 'read') && use(id), !id && v.level === 'desconhecido' && use('quick'), v.level === 'cuidado' && look('Abrir pasta pra copiar')];
   }
   return [xbox, ...list].filter(Boolean).slice(0, 2);
 }
@@ -282,8 +283,8 @@ function track(s, live) {
   }
   if (live.rhythm?.level === 'muito' && !s.warned) { s.warned = true; chime('cuidado'); }
   if (live.rhythm?.level === 'ok') s.warned = false;
-  s.live = live; s.stage = live.part ? `Auditoria, etapa ${live.part}: ${live.stage.toLowerCase()}` : live.phase ? `Estágio ${live.phase} de 2: ${live.phase === 1 ? 'apagando rápido' : live.stage.toLowerCase()}` : live.stage;
-  const i = Math.min(slices - 1, Math.floor(slices * live.done / live.total)), g = s.graph[i] ??= { sum: 0, n: 0 }; if (live.hollow) s.hollow = true;
+  s.live = live; s.stage = live.part ? `Auditoria, etapa ${live.part}: ${live.stage.toLowerCase()}` : live.phase ? `Estágio ${live.phase} de 2: ${live.phase === 1 ? 'apagando rápido' : live.stage.toLowerCase()}` : live.step ? `Etapa ${live.step} de 2: ${live.stage.toLowerCase()}` : live.stage;
+  const i = Math.min(slices - 1, Math.floor(slices * (live.place ?? live.done / live.total))), g = s.graph[i] ??= { sum: 0, n: 0 }; if (live.hollow) s.hollow = true;
   if (!live.hollow) { g.sum += live.mbps; g.n++; }
   if (live.high != null) s.range = s.range ? [Math.min(s.range[0], live.low), Math.max(s.range[1], live.high)] : [live.low, live.high]; // das mesmas medidas da média
 }
@@ -296,7 +297,7 @@ function drawLive(s) {
   if (s.pause) $('headline').textContent = 'Pausado'; else if (l.hollow) $('headline').replaceChildren(el('span', 'Área vazia', 'blank')); else $('headline').replaceChildren(speedText(l.mbps), el('small', 'MB/s'));
   $('bar').firstElementChild.style.transform = `scaleX(${s.pct / 100})`;
   $('hollowNote').hidden = !s.hollow;
-  const rate = v => v ? speedText(v) + ' MB/s' : '–', visits = l.stage.startsWith('Lendo');
+  const rate = v => v ? speedText(v) + ' MB/s' : '–', visits = l.stage.startsWith('Lendo pontos') || l.stage === 'Lendo e gravando';
   $('liveStats').replaceChildren(...[
     ['Progresso', nf(Math.floor(s.pct * 10) / 10, 1) + '%'], ['Média', rate(l.average)], ['Falta', span(l.secondsLeft)],
     ['Mais lenta', rate(s.range?.[0])], ['Mais rápida', rate(s.range?.[1])], ...(l.slow ? [['Engasgos', nf(l.slow) + (l.slowBusy ? `, ${nf(l.slowBusy)} com PC ocupado` : '')]] : []), ...(l.areas ? [['Trechos lentos', nf(l.areas)]] : []), l.reads != null ? [visits ? 'Paradas' : 'Leituras', nf(l.reads)] : l.missing != null ? ['Ainda sem ler', bytes(l.missing)] : ['Feito', `${size(l.done)} de ${size(l.total)}`], ...(l.solid != null ? [['Lidas no prato', `${nf(l.solid)} de ${nf(l.reads)}`]] : [])
@@ -397,7 +398,7 @@ function drawView() {
   $('read').disabled = !!s.busy || copy || !admin;
   $('read').title = !admin ? 'Abra o app como administrador' : 'Lê o disco inteiro sem apagar nada';
   drawWaiting(s);
-  $('quick').disabled = $('read').disabled; $('quick').title = !admin ? $('read').title : 'Em 5 ou 10 minutos, lê e grava em pontos espalhados pra ver se o disco trava';
+  $('quick').disabled = $('read').disabled; $('quick').title = !admin ? $('read').title : 'Em até 5 ou 10 minutos, grava e lê de volta um bloco grande em cada 5% do disco';
   $('stable').disabled = $('read').disabled; $('stable').title = !admin ? $('read').title : 'Procura mau contato no cabo ou no adaptador, sem apagar nada';
   $('self').disabled = $('read').disabled || (!!r && !r.smart); $('self').title = !admin ? $('read').title : r && !r.smart ? 'O adaptador não deixa falar com o SMART do disco' : 'O disco se testa por dentro, sem apagar nada';
   $('rescue').disabled = $('read').disabled || d.isSystem; $('rescue').textContent = s.rescue && !s.busy ? `Continuar cópia pro outro disco (${pctText(s.rescue)})` : 'Copiar pra outro disco';
@@ -505,7 +506,7 @@ function drawReport(r, s) {
   $('metrics').hidden = !items.length;
   $('metrics').replaceChildren(...items);
   $('reasons').replaceChildren(...reasonItems(r.verdict.reasons)); r.verdict.reasons.forEach((x, i) => say($('reasons').children[i].lastChild, x.text));
-  $('speed').replaceChildren(...speedItems(r), ...twoWayItems(r));
+  $('speed').replaceChildren(...partItems(r), ...speedItems(r), ...twoWayItems(r));
   $('heatBox').hidden = !r.thermal; $('heatDone').replaceChildren(...heatItems(r));
   $('notes').replaceChildren(...r.notes.map(n => { const e = el('li'); say(e, n); return e; }));
   $('attrs').replaceChildren(...attrRows(r));
@@ -642,11 +643,12 @@ function chip(s, t, now, tone) {
   g.globalAlpha = 1; s.busy ? percent(s, tone) : pulse(t, tone, 70);
 }
 function percent(s, tone) { // no meio do desenho: o que está rodando e quanto já foi
-  const name = s.pause ? 'PAUSADO' : s.live ? { Zerando: 'ZERANDO', 'Copiando seus arquivos': 'COPIANDO', 'Conferindo a cópia': 'CONFERINDO', Conferindo: 'CONFERINDO', Gravando: 'GRAVANDO', 'Lendo tudo': 'LENDO', 'Testando a conexão': 'TESTANDO', 'Lendo e gravando': 'TESTANDO', 'Lendo pontos': 'TESTANDO', 'Varrendo o disco': 'VARRENDO', Copiando: 'RESGATANDO', 'Buscando arquivos': 'BUSCANDO', 'Procurando restos': 'PROCURANDO', Salvando: 'SALVANDO', 'Procurando capacidade falsa': 'PROCURANDO', 'Medindo a velocidade': 'MEDINDO', 'Voltando nos pulados': 'VOLTANDO', 'Insistindo nos difíceis': 'INSISTINDO', 'Copiando os arquivos': 'COPIANDO', 'Copiando o resto': 'COPIANDO' }[s.live.stage] ?? 'GRAVAÇÃO' : { write: 'GRAVAÇÃO', audit: 'AUDITORIA', read: 'PREPARANDO', stable: 'PREPARANDO', quick: 'PREPARANDO', rescue: 'PREPARANDO', recover: 'PROCURANDO', target: 'RECEBENDO', self: 'TESTANDO', image: 'COPIANDO', prepare: { Soltando: 'SOLTANDO', Destravando: 'PREPARANDO', Limpando: 'PREPARANDO', 'Preparando o disco': 'PREPARANDO' }[s.stage] ?? 'FORMATANDO', flash: 'PREPARANDO', left: 'PREPARANDO', copy: s.stage.startsWith('Contando') ? 'CONTANDO' : 'ANALISANDO', parts: 'TRABALHANDO', revive: 'REGRAVANDO', capacity: 'PREPARANDO', erase: s.pct ? 'ANALISANDO' : 'PREPARANDO' }[s.busy] ?? 'ANALISANDO';
+  const name = s.pause ? 'PAUSADO' : s.live ? { Zerando: 'ZERANDO', 'Copiando seus arquivos': 'COPIANDO', 'Conferindo a cópia': 'CONFERINDO', Conferindo: 'CONFERINDO', Gravando: 'GRAVANDO', 'Lendo tudo': 'LENDO', 'Testando a conexão': 'TESTANDO', 'Lendo e gravando': 'TESTANDO', 'Lendo pontos': 'TESTANDO', 'Gravando nos trechos': 'GRAVANDO', 'Lendo de volta': 'LENDO', 'Lendo nos trechos': 'LENDO', 'Varrendo o disco': 'VARRENDO', Copiando: 'RESGATANDO', 'Buscando arquivos': 'BUSCANDO', 'Procurando restos': 'PROCURANDO', Salvando: 'SALVANDO', 'Procurando capacidade falsa': 'PROCURANDO', 'Medindo a velocidade': 'MEDINDO', 'Voltando nos pulados': 'VOLTANDO', 'Insistindo nos difíceis': 'INSISTINDO', 'Copiando os arquivos': 'COPIANDO', 'Copiando o resto': 'COPIANDO' }[s.live.stage] ?? 'GRAVAÇÃO' : { write: 'GRAVAÇÃO', audit: 'AUDITORIA', read: 'PREPARANDO', stable: 'PREPARANDO', quick: 'PREPARANDO', rescue: 'PREPARANDO', recover: 'PROCURANDO', target: 'RECEBENDO', self: 'TESTANDO', image: 'COPIANDO', prepare: { Soltando: 'SOLTANDO', Destravando: 'PREPARANDO', Limpando: 'PREPARANDO', 'Preparando o disco': 'PREPARANDO' }[s.stage] ?? 'FORMATANDO', flash: 'PREPARANDO', left: 'PREPARANDO', copy: s.stage.startsWith('Contando') ? 'CONTANDO' : 'ANALISANDO', parts: 'TRABALHANDO', revive: 'REGRAVANDO', capacity: 'PREPARANDO', erase: s.pct ? 'ANALISANDO' : 'PREPARANDO' }[s.busy] ?? 'ANALISANDO';
   g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = tone; g.shadowBlur = 18; g.fillStyle = '#ffffff';
   g.font = '700 82px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(Math.floor(s.pct) + '%', 0, 24);
   g.shadowBlur = 0; g.fillStyle = tone; g.font = '600 25px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(name, 0, 62);
   if (s.live?.part) { g.fillStyle = '#ffffff'; g.font = '600 19px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(`ETAPA ${s.live.part.replace(' de ', '/')}`, 0, 88); }
+  if (s.live?.step) { g.fillStyle = '#ffffff'; g.font = '600 19px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(`ETAPA ${s.live.step}/2`, 0, 88); }
   if (s.live?.phase) { g.fillStyle = '#ffffff'; g.font = '600 19px Bahnschrift, "Segoe UI", sans-serif'; g.fillText(`ESTÁGIO ${s.live.phase}/2`, 0, 88); }
 }
 function pulse(t, tone, w) {
@@ -724,16 +726,21 @@ function drawWaiting(s) {
   const past = all.length ? ` Já parou ${all.length} ${all.length === 1 ? 'vez' : 'vezes'}, e a maior durou ${nf(Math.round(Math.max(...all)))} s.` : '';
   $('waiting').textContent = (s.waiting > 0 ? `O disco não responde há ${nf(Math.round(s.waiting))} s. O app está esperando ele.` : 'O disco voltou a responder.') + past;
 }
-$('quick').onclick = () => {
-  asking = current; const d = disks.find(x => x.id === asking), can = !d.isSystem && !d.letters.length;
+$('quick').onclick = () => post({ cmd: 'quickSetup', id: current });
+function openQuick(m) {
+  asking = m.id; const d = disks.find(x => x.id === asking), can = !m.why; if (!d) return;
   $('quickDisk').textContent = about(asking);
   const [write, read] = ['write', 'read'].map(v => document.querySelector(`[name=quickMode][value=${v}]`));
   write.disabled = !can; (can ? write : read).checked = true;
-  $('quickWrite').textContent = can ? 'Grava dados de teste, confere e devolve como estava. Só grava se o disco estiver limpo.' : d.isSystem ? 'Não gravo no disco do Windows.' : 'Só dá em disco sem partição, pra não arriscar seus arquivos.';
+  say($('quickWrite'), can ? 'É o teste de verdade. Grava por cima do que estiver nesses trechos, e não devolve.' : d.isSystem ? 'Não gravo no disco do Windows.' : isPen(d, of(asking).report) ? 'Pra pendrive e cartão, use Testar pendrive.' : d.letters.length || m.why.includes('partição,') ? 'Só dá em disco sem partição. Pra liberar, copie o que for importante e use Apagar todas, na aba Partições.' : `Agora não dá: ${m.why}.`);
   $('quickBox').showModal();
-};
+}
 $('quickNo').onclick = () => $('quickBox').close();
-$('quickYes').onclick = () => { $('quickBox').close(); of(asking).cells = []; of(asking).total = 400; begin(asking, 'quick', 'Preparando o diagnóstico'); post({ cmd: 'quick', id: asking, minutes: +document.querySelector('[name=quickTime]:checked').value, write: document.querySelector('[name=quickMode]:checked').value === 'write' }); };
+$('quickYes').onclick = () => {
+  const id = asking, minutes = +document.querySelector('[name=quickTime]:checked').value, write = document.querySelector('[name=quickMode]:checked').value === 'write'; $('quickBox').close();
+  const go = () => { if ($('sureBox').open) $('sureBox').close(); const s = of(id); if (s.busy || !disks.some(d => d.id === id)) return; s.cells = []; s.total = 400; begin(id, 'quick', 'Preparando o teste'); post({ cmd: 'quick', id, minutes, write, confirmed: write }); };
+  if (write) askSure(id, `Vou gravar ${minutes > 5 ? 40 : 20} GB de teste espalhados nele. Se tiver arquivo antigo que você ainda quer recuperar, não faça: o que estiver nesses trechos não volta.`, go, { title: 'Posso gravar neste disco?', yes: 'Sim, pode gravar' }); else go();
+};
 $('stable').onclick = () => { asking = current; $('stableDisk').textContent = about(asking); $('stableBox').showModal(); };
 $('stableNo').onclick = () => $('stableBox').close();
 $('stableYes').onclick = () => { $('stableBox').close(); of(asking).cells = []; of(asking).total = 400; begin(asking, 'stable', 'Preparando o teste'); post({ cmd: 'stability', id: asking, minutes: +document.querySelector('[name=stableTime]:checked').value }); };
@@ -1220,7 +1227,7 @@ const goals = [
   ['flash', 'Testar ou consertar um pendrive', 'Vejo se é falso e se grava bem. Apaga tudo.', true],
   ['revive', 'Usar mais um pouco um disco com defeito', 'Só pra coisa que você pode perder. Apaga tudo.', true],
   ['audit', 'Ter o máximo de certeza e um laudo', 'Em até 1 hora, junto vários testes num só.'],
-  ['quick', 'Saber logo se o disco presta', 'Em 5 ou 10 minutos, testo pontos espalhados.'],
+  ['quick', 'Saber logo se o disco presta', 'Em até 5 ou 10 minutos, gravo e leio de volta em 20 partes do disco.'],
   ['out', 'Tirar um disco ou pendrive do PC', 'Solto ele com segurança e aviso quando puder tirar.'],
   ['copy', 'Conferir se meus arquivos chegaram inteiros', 'Copio e leio de volta, sem apagar nada.'],
   ['iso', 'Fazer um pendrive pra instalar Windows ou Linux', 'Você escolhe a imagem, e eu gravo. Apaga tudo.', true],
@@ -1230,6 +1237,7 @@ const goals = [
 ];
 // Novidades de cada versão, em português simples. Toda versão nova entra aqui: os testes conferem.
 const news = [
+  ['0.32.0', ['Teste rápido novo: gravo 1 ou 2 GB em cada 5% do disco e depois volto lendo e conferindo tudo, em até 5 ou 10 minutos. Agora o HD vazio também trabalha de verdade.', 'O resultado mostra os 20 trechos, com a velocidade de gravação e de leitura de cada um.', 'Se algum trecho falhar, travar ou ficar lento, digo onde foi e já mostro o botão do Teste completo.', 'Atenção: no modo Gravar e ler, o que estava nesses trechos não volta. Só funciona em disco sem partição, e eu pergunto antes.', 'Conferir se apagou mesmo reconhece os dados de teste do app e não confunde com arquivo antigo.']],
   ['0.31.2', ['Correção nos números de velocidade: num HD vazio, ele responde sem ler o prato, e eu misturava essa resposta com leitura de verdade. Agora isso aparece como Área vazia e não entra em conta nenhuma.', 'A velocidade do momento, a média, a mais lenta, a mais rápida e o gráfico agora saem sempre das mesmas medidas.', 'O resultado, o histórico e a comparação entre discos não mostram mais velocidade que o HD não faz, nem nas análises antigas.', 'No Teste rápido e no de cabo e conexão, eu digo quantas leituras saíram mesmo do prato.']],
   ['0.31.1', ['Chega de pedir análise toda hora: o resultado de cada disco volta sozinho quando você abre o app ou liga o disco de novo, com a data dele.', 'As ferramentas não ficam mais travadas esperando análise. Se precisar de uma nova, eu faço e já abro o que você clicou.', 'Por adaptador USB, analiso de novo quando o disco é ligado outra vez, porque pode ser outro disco ali dentro.']],
   ['0.31.0', ['Segurança: antes de gravar, confiro se o disco naquele lugar ainda é o mesmo. Se você trocou, eu não mexo.', 'Fechar o app com disco trabalhando agora pergunta antes e espera o disco terminar o que está gravando.', 'Testar pendrive só aparece em pendrive e cartão de verdade, nunca em HD ou SSD com adaptador USB.', 'Arquivo recuperado que pode não ser o certo agora vem avisado como sem garantia.', 'Nomes mais claros. Zerar disco virou Apagar disco inteiro, Resgate pra arquivo virou Salvar disco morrendo, Dar sobrevida virou Usar disco com defeito, e É falso? virou Conferir tamanho real.', 'Tela mais simples: 6 abas, menu do disco mais curto, e Vigia e som dentro de Ajustes.']],
@@ -1313,7 +1321,7 @@ function nextStep(d) {
     prepare: ['Clique em Deixar pronto pro Windows.', 'Crio a partição e formato. Só aceito disco vazio.' + other],
     capacity: ['Clique em Conferir tamanho real.', 'O disco precisa estar sem arquivos. Num disco grande e bom, leva horas.'],
     revive: ['Clique em Usar disco com defeito.', 'Se faltar algum teste antes, eu digo qual. Tudo que estiver nele é apagado.' + other],
-    quick: ['Clique em Teste rápido.', 'Se o disco estiver vazio, também testo a gravação. Seus arquivos não são tocados.'],
+    quick: ['Clique em Teste rápido.', 'Em disco sem partição, gravo e leio de volta em 20 partes, e pergunto antes. Em disco com arquivos, só leio. Se algum trecho for mal, eu já mostro o botão do Teste completo.'],
     stable: ['Clique em Testar cabo e conexão.', 'Leio por alguns minutos pra achar mau contato. Não gravo nada.'],
   }[wanted];
   return $(wanted).disabled ? ['Agora não dá.', $(wanted).title || 'Esse botão está travado nesse momento. Veja se outro disco está trabalhando.'] : [...say, wanted];

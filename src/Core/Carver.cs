@@ -37,6 +37,8 @@ public sealed class CarveResult
     public long Read { get; set; }
     /// <summary>Quanto do disco tem dado diferente de zero, contado de 64 em 64 KB.</summary>
     public long DataBytes { get; set; }
+    /// <summary>Dados que o próprio Teste rápido gravou: não são resto de arquivo.</summary>
+    public long TestBytes { get; set; }
     /// <summary>Até onde vai o último arquivo achado: dentro dele não procura outro.</summary>
     public long Skip { get; set; }
     /// <summary>Uma letra por pedaço do desenho: o = tem dado, x = falhou, v = vazio, - = não lido.</summary>
@@ -97,13 +99,19 @@ public static class Carver
                     result.ExFat.RemoveRange(ex, result.ExFat.Count - ex); result.Fat32.RemoveRange(fat, result.Fat32.Count - fat);
                     (result.DataBytes, result.BadBytes, skip, bad, data) = (had, lostSoFar, skipped, wasBad, wasData);
                 };
-                var lost = s.Read(at, d); result.BadBytes += lost; bad |= lost > 0;
+                var lost = s.Read(at, d); result.BadBytes += lost; bad |= lost > 0; long mine = 0;
                 if (d.ContainsAnyExcept((byte)0))
                 {
-                    data = true;
-                    for (var i = 0; i < n; i += 64 << 10) if (d.Slice(i, Math.Min(64 << 10, n - i)).ContainsAnyExcept((byte)0)) result.DataBytes += Math.Min(64 << 10, n - i);
+                    ulong ours = 0; // um bit por pedaço de 64 KB que só tem dado de teste do app
+                    for (var i = 0; i < n; i += 64 << 10)
+                    {
+                        var piece = d.Slice(i, Math.Min(64 << 10, n - i));
+                        if (BlockCheck.Ours(piece, at + i)) { ours |= 1UL << (i >> 16); mine += piece.Length; }
+                        else if (piece.ContainsAnyExcept((byte)0)) { data = true; result.DataBytes += piece.Length; }
+                    }
                     for (var i = 0; i + 512 <= n; i += 512)
                     {
+                        if ((ours >> (i >> 16) & 1) != 0) { i += (64 << 10) - 512; continue; }
                         if (d[i] == 0 && U32(d, i) == 0 && U32(d, i + 4) == 0) continue;
                         if (d[i] == 'F' && U32(d, i) == 0x454C4946) { if (IsMft(d.Slice(i, 512))) result.NtfsMft.Add(at + i); continue; }
                         if (d[i] == 0xEB && d.Slice(i + 3, 8).SequenceEqual("EXFAT   "u8)) { result.ExFat.Add(at + i); continue; }
@@ -114,7 +122,7 @@ public static class Carver
                         result.Files.Add(f); skip = f.At + f.Size;
                     }
                 }
-                undo = () => { }; result.Read = at + n; meter.Tick(at + n);
+                undo = () => { }; result.TestBytes += mine; result.Read = at + n; meter.Tick(at + n);
             }
             if (result.Read > resumed) Mark(); // busca pronta reaberta não leu nada agora
         }
@@ -145,7 +153,8 @@ public static class Carver
                 // As pontas sempre entram: é onde fica a tabela de partições e a cópia dela.
                 var at = i == 0 ? 0 : i == points - 1 ? s.Size - size : (long)(part * i + random.NextDouble() * Math.Max(0, part - size)); at = Math.Clamp(at, 0, Math.Max(0, s.Size - size)) / Align * Align;
                 var lost = s.Read(at, d); r.BadBytes += lost; bad |= lost > 0; r.Read += size;
-                if (d.AsSpan().ContainsAnyExcept((byte)0))
+                if (BlockCheck.Ours(d, at)) r.Test += size;
+                else if (d.AsSpan().ContainsAnyExcept((byte)0))
                 {
                     data = true; r.Data += size;
                     for (var j = 0; j + 512 <= size; j += 512)

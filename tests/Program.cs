@@ -16,6 +16,7 @@ static Verdict V(string json, SurfaceResult? surface = null) { var s = SmartRead
 var ok = new SurfaceResult { Planned = 400, Tested = 400 };
 
 (int, string, int, string) R(string raw) => (5, "Reallocated_Sector_Ct", 100, raw);
+if (args.Contains("--trechos")) { Trechos(); Console.WriteLine($"memória: {System.Diagnostics.Process.GetCurrentProcess().PeakWorkingSet64 >> 20} MB"); Console.WriteLine(failed == 0 ? "Tudo certo." : $"{failed} falha(s)."); return failed; }
 Check("HD limpo é verde", V(Ata(7200, true, R("0")), ok).Level == Level.Bom);
 Check("HD com 3 remapeados é amarelo", V(Ata(7200, true, R("3")), ok).Level == Level.Cuidado);
 Check("HD com 50 remapeados é vermelho", V(Ata(7200, true, R("50")), ok).Level == Level.Ruim);
@@ -970,6 +971,76 @@ Check("Velocidade: tempo que falta conta a conferência", Math.Abs(last.SecondsL
     Check("Números: comparar discos ignora área vazia", DiskCompare.Run(Old(226.9, 426.6, 428.5, 430.7, 431.8), Old(228, 212, 187, 153, 110), "a", "b").Rows.First(x => x.Name == "Velocidade de leitura") is { A: "227 MB/s", B: "228 MB/s", Better: 0 });
 }
 
+// Teste rápido por trechos: grava um bloco grande em cada 5% do disco e volta lendo. Roda sozinho com --trechos, e --sem-trechos pula.
+if (!args.Contains("--sem-trechos")) Trechos();
+void Trechos()
+{
+    const long two = 2_000_398_934_016, mb64 = 64L << 20;
+    QuickResult Chunks(Action<FakeBlocks> sick, long size = two, long amount = mb64, double secs = 300, bool write = true, DiskKind kind = DiskKind.Hdd, ILoad? pc = null, List<Live>? seen = null, CancellationToken ct = default, Action<FakeBlocks>? look = null, Dictionary<int, string>? map = null)
+    { var d = new FakeBlocks(size); sick(d); var r = BlockCheck.Run(d, kind, secs, write, amount, l => seen?.Add(l), (i, s) => { if (map is not null) map[i] = s; }, ct, pc, null, new Random(5)); look?.Invoke(d); return r; }
+    var good = new List<Live>(); var cells20 = new Dictionary<int, string>(); long first20 = long.MaxValue, last20 = 0;
+    var fine20 = Chunks(_ => { }, amount: 256L << 20, seen: good, map: cells20, look: d => (first20, last20) = (d.First, d.Last));
+    Check("Trechos: HD bom grava e lê os 20, e tudo volta igual", fine20 is { Clean: true, Regions: 20, RealVisits: 20, Wrote: true, Enough: false } && fine20.WroteBytes == 20 * (256L << 20) && fine20.ReadBytes == fine20.WroteBytes && fine20.Parts!.All(p => p is { State: "ok", WriteMbps: > 50, ReadMbps: > 50 }));
+    Check("Trechos: um em cada 5%, e as pontas ficam intactas", first20 >= BlockCheck.Edge && last20 <= two - BlockCheck.Edge && fine20.Parts!.Select((p, i) => p.At >= two / 20.0 * i - 3e8 && p.At + p.Bytes <= two / 20.0 * (i + 1) + 3e8).All(x => x));
+    Check("Trechos: o mapa pinta os 400 quadrinhos", cells20.Count == 400 && cells20.Values.All(v => v == "ok"));
+    string? Odd(List<Live> all) { foreach (var l in all) { if (l.Mbps > 300) return $"{l.Mbps:0} MB/s"; if (l.Low > l.Average + .01 || l.Average > l.High + .01 || l.High is { } h && l.Mbps > h + .01) return $"média {l.Average:0} fora de {l.Low:0} a {l.High:0}"; } return all.Count < 40 ? "quase não avisou" : all.Zip(all.Skip(1)).Any(x => x.Second.Pct < x.First.Pct - .01) ? "andou pra trás" : null; }
+    var odd20 = Odd(good); Check("Trechos: números ao vivo batem entre si" + (odd20 is null ? "" : ": " + odd20), odd20 is null);
+    Check("Trechos: a média do resultado é a que o disco fez", Math.Abs(fine20.ReadMbps - fine20.Parts!.Count / fine20.Parts.Sum(p => 1 / p.ReadMbps)) < 1);
+    Check("Trechos: a memória do HD não infla a gravação", fine20.WriteMbps < fine20.ReadMbps * 1.05 && fine20.WriteMbps > fine20.ReadMbps * .8);
+
+    // O HD do print: vazio, responde a 435 MB/s o que nunca foi gravado
+    var empty20 = Chunks(d => d.Empty = true); Check("Trechos: HD vazio trabalha de verdade quando grava", empty20 is { Clean: true, Hollow: false, RealVisits: 20, ReadMbps: > 80 and < 200 });
+    var hollow20 = Chunks(d => d.Empty = true, write: false, look: d => last20 = d.Writes); Check("Trechos: só ler nunca grava, e num HD vazio não inventa velocidade", last20 == 0 && hollow20 is { Hollow: true, RealVisits: 0, ReadMbps: 0, WriteMbps: 0, Clean: true } && hollow20.Parts!.All(p => p.State == "vazio"));
+
+    // Cabe no tempo prometido
+    foreach (var (secs, speed) in new[] { (300.0, 1.0), (600.0, 1.0), (300.0, .25) })
+    {
+        var d = new FakeBlocks(two) { Blind = true, Slow = speed }; var r = BlockCheck.Run(d, DiskKind.Hdd, secs, true, BlockCheck.Amount(secs, true), _ => { }, (_, _) => { }, default, null, null, new Random(5));
+        Check($"Trechos: cabe em {secs / 60:0} min num HD de {170 * speed:0} MB/s (levou {d.Clock / 60:0.0}, leu {r.ReadBytes / 1e9:0} GB)", d.Clock <= secs * 1.05 && d.Clock > secs * .6 && r.Parts!.All(p => p.ReadMbps > 0 && p.WriteMbps > 0) && r.ReadBytes >= (speed == 1 ? .95 : .2) * r.Parts!.Count * BlockCheck.Amount(secs, true));
+    }
+
+    // Cada defeito, no lugar certo
+    bool In(long at, int part) => at >= two / 20 * part && at < two / 20 * (part + 1);
+    var slow20 = Chunks(d => d.Delay = (at, w, n) => !w && In(at, 9) ? 60 : 0); Check("Trechos: lento num lugar só é achado, e diz onde", slow20 is { Clean: false, SlowParts: 1, Stalls: 0 } && BlockCheck.Places(slow20) == "entre 45% e 50%");
+    var slowW = Chunks(d => d.Delay = (at, w, n) => w && (In(at, 3) || In(at, 4)) ? 90 : 0); Check("Trechos: gravação lenta também, juntando os vizinhos", slowW.SlowParts == 2 && BlockCheck.Places(slowW) == "entre 15% e 25%");
+    var passing = Chunks(d => { var hits = 0; d.Delay = (at, w, n) => !w && In(at, 9) && hits++ < 16 ? 60 : 0; }); Check("Trechos: queda passageira não condena o lugar", passing.Clean);
+    Check("Trechos: lento com o PC ocupado não culpa o disco", Chunks(d => d.Delay = (at, w, n) => In(at, 9) ? 60 : 0, pc: new FakeLoad { Always = new(200, 500, .2) }) is { SlowParts: 0, Stalls: 0 });
+    var lag = Chunks(d => d.Delay = (at, w, n) => w ? 60 : 0); Check("Trechos: grava a menos da metade da leitura", lag is { WriteLags: true, SlowParts: 0, Clean: false });
+    var stuck20 = Chunks(d => d.Delay = (at, w, n) => n % 90 == 89 ? 9000 : 0, secs: 600); Check("Trechos: travada que vai e volta é achada e termina antes", stuck20 is { Stalls: >= 3, Enough: true } && stuck20.Gone > stuck20.Again);
+    Check("Trechos: dado trocado", Chunks(d => d.Garble = at => In(at, 12)) is { Mismatches: >= 10, Enough: true } crossed && BlockCheck.Places(crossed) == "entre 60% e 65%");
+    Check("Trechos: gravou no lugar errado", Chunks(d => d.Shift = at => In(at, 2) ? at + (4L << 20) : at) is { Mismatches: > 0 });
+    Check("Trechos: erro de gravação conta uma vez, e não vira dado trocado", Chunks(d => d.Fail = (at, w) => w && In(at, 7) ? 23 : 0) is { WriteErrors: >= 10, Mismatches: 0 });
+    Check("Trechos: disco que some para na hora", Chunks(d => d.DieAt = 100) is { Disconnected: true, Clean: false } gone20 && gone20.Parts!.Count(p => p.State == "pulado") > 5);
+    using (var quit = new CancellationTokenSource()) Check("Trechos: parar no meio para mesmo", Chunks(d => d.OnWrite = n => { if (n == 37) quit.Cancel(); }, ct: quit.Token, look: d => last20 = d.Writes) is { Stopped: true } && last20 == 37);
+    Check("Trechos: SSD não perde ponto porque o cache de gravação encheu", Chunks(d => d.Delay = (at, w, n) => w && n > 100 ? 80 : 0, size: 512_110_190_592, kind: DiskKind.Ssd) is { Clean: true });
+    var tiny20 = false; try { Chunks(_ => { }, size: 1L << 28); } catch (AppException) { tiny20 = true; } Check("Trechos: disco pequeno demais avisa", tiny20);
+
+    // O que a pessoa lê, e o botão do próximo passo
+    var bom = new[] { ('o', 400) }; SmartData Sm() => SmartReader.Parse(Ata(7200, true, R("0")))!;
+    var said20 = VerdictEngine.Evaluate(Sm(), ok, DiskKind.Hdd, quick: slow20); var rows20 = string.Join(" ", said20.Reasons.Select(r => r.Title + " " + r.Text));
+    Check("Trechos: problema num trecho pede o Teste completo e fica amarelo", said20.Level == Level.Cuidado && rows20.Contains("entre 45% e 50%") && rows20.Contains("Teste completo"));
+    var after20 = VerdictEngine.Evaluate(Sm(), ok, DiskKind.Hdd, quick: slow20, fullRead: new() { Size = two, Read = two, When = DateTime.Now.AddHours(1) }); Check("Trechos: depois do Teste completo, para de pedir", !after20.Reasons.Any(r => r.Text.Contains("Faça o Teste completo")));
+    var before20 = VerdictEngine.Evaluate(Sm(), ok, DiskKind.Hdd, quick: slow20, fullRead: new() { Size = two, Read = two, When = DateTime.Now.AddDays(-2) }); Check("Trechos: Teste completo mais velho que o problema não vale", before20.Reasons.Any(r => r.Text.Contains("Faça o Teste completo")));
+    Check("Trechos: HD bom continua verde", VerdictEngine.Evaluate(Sm(), ok, DiskKind.Hdd, quick: fine20) is { Level: Level.Bom, Score: 100 });
+    var filled = BlockCheck.Fill(DiskKind.Hdd, [new(0, 226.9), new(25, 426.6, true), new(50, 428.5, true), new(75, 430, true), new(100, 431, true)], fine20);
+    Check("Trechos: a velocidade medida entra no lugar da área vazia", filled is { Count: 5 } && filled[0].Mbps == 226.9 && filled.Skip(1).All(p => p.Real(DiskKind.Hdd) && p.Mbps > 50));
+
+    var notes20 = new[] { slow20, lag, fine20 }.Select(q => { var s = new SpeedScore { Points = 100, Mbps = 200, Expected = 130 }; SpeedGrade.Settle(s, q, null); return s.Overall; }).ToArray();
+    Check("Trechos: a nota de velocidade não fica em 100 com trecho lento ou gravação arrastada", notes20[0] is < 80 && notes20[1] is < 50 && notes20[2] is null);
+    Check("Trechos: grava os 20 e 40 GB que a tela promete", BlockCheck.Amount(300, true) / BlockCheck.Block * BlockCheck.Block * 20 / 1e9 is > 19.9 and <= 20 && BlockCheck.Amount(600, true) / 1e9 == 2);
+
+    // Onde pode gravar
+    DiskLayout Lay(params PartInfo[] p) => new("GPT", two, false, false, [.. p]); var msr = new PartInfo(1 << 20, 16L << 20, "Reservada", "", "", "", null);
+    Check("Trechos: a reservada do GPT não atrapalha", BlockCheck.Blocked(Lay(msr)) is null && BlockCheck.Blocked(Lay()) is null);
+    Check("Trechos: qualquer outra partição bloqueia a gravação, mesmo sem letra", new[] { "Dados", "Linux", "Recuperação", "Dinâmica", "Inicialização", "Estendida" }.All(k => BlockCheck.Blocked(Lay(msr, new PartInfo(300L << 20, 1L << 30, k, "", "", "", null))) is not null) && BlockCheck.Blocked(Lay(msr with { Length = 400L << 20 })) is not null);
+    Check("Trechos: disco do Windows, com letra ou pendrive nunca grava", new DiskInfo[] { new("x", 99, "a", "b", two, "SATA", DiskKind.Hdd, true, []), new("x", 99, "a", "b", two, "SATA", DiskKind.Hdd, false, ["E"]), new("x", 99, "a", "b", two, "USB", DiskKind.Flash, false, []), new("x", 99, "a", "b", two, "SATA", DiskKind.Hdd, false, []) }.All(d => BlockCheck.WhyNotWrite(d) is not null));
+
+    // Conferir se apagou mesmo: dado do app não é resto de ninguém
+    var left = new byte[1 << 20]; new Random(1).NextBytes(left); BlockCheck.Stamp(left, 8 << 20, 77);
+    Check("Trechos: reconhece o dado de teste do app", BlockCheck.Ours(left, 8 << 20) && !BlockCheck.Ours(left, 0) && !BlockCheck.Ours(new byte[65536], 0));
+    Array.Clear(left, 4096 * 3, 4096); var zeroMix = BlockCheck.Ours(left, 8 << 20); left[4096 * 3 + 9] = 1; Check("Trechos: um setor de outra coisa no meio já conta como resto", zeroMix && !BlockCheck.Ours(left, 8 << 20));
+}
+
 // Temperatura: leituras simuladas, limite de 55 °C
 var heats = new List<Heat>(); var hot = new ThermalWatch(55, heats.Add);
 int[] degrees = [40, 54, 55, 54, 55, 60, 52]; for (var i = 0; i < degrees.Length; i++) hot.Add(degrees[i], i * 30);
@@ -1447,6 +1518,31 @@ sealed class FakeQuick(long size) : IQuickDisk
         if (_data[0] == Mark(at) && !_data.AsSpan(1).ContainsAnyExcept((byte)0)) _changed.Remove(at); else _changed[at] = [.. _data];
         return 0;
     }
+}
+
+/// <summary>HD simulado pro teste por trechos. Guarda só o endereço e a marca de cada bloco gravado, e tem 256 MB de memória própria, como os de verdade.</summary>
+sealed class FakeBlocks(long size) : IQuickDisk
+{
+    private readonly byte[] _data = new byte[RawIo.Size]; private byte[]? _base; private readonly Dictionary<long, (long At, long Salt)> _kept = []; private double _ms, _cached; private long _n;
+    public Func<long, bool, long, double> Delay = (_, _, _) => 0; public Func<long, bool> Garble = _ => false; public Func<long, long> Shift = at => at; public Func<long, bool, int> Fail = (_, _) => 0; public Action<long>? OnWrite;
+    public bool Empty, Blind; public double Slow = 1; public long DieAt = long.MaxValue, Writes, First = long.MaxValue, Last;
+    public long Size => size; public Span<byte> Data => _data; public double Clock => _ms / 1000;
+    private double Plate(long at, int count) => count / 1e3 / ((210 - 105.0 * at / size) * Slow);
+    public int Read(long at, int count, out double ms)
+    {
+        var known = _kept.TryGetValue(at, out var x); ms = (Empty && !known ? count / 435e3 : Plate(at, count)) + Delay(at, false, _n++); _ms += ms; if (Writes >= DieAt) return 1167; if (Fail(at, false) is > 0 and var no) return no;
+        if (Blind) { BlockCheck.Stamp(_data, known ? x.At : at, known ? x.Salt : 0); return 0; }
+        if (known) { _base!.CopyTo(_data, 0); BlockCheck.Stamp(_data, x.At, x.Salt); if (Garble(at)) _data[5000] ^= 1; } else { Array.Clear(_data); if (!Empty) _data[0] = 1; }
+        return 0;
+    }
+    public int Write(long at, int count, out double ms)
+    {
+        // Até 256 MB ficam na memória do HD e voltam na hora. O resto espera o prato.
+        var plate = Plate(at, count); var fast = count / 500e3; _cached += plate; var room = 256e6 / 1e3 / 170; ms = Math.Max(fast, _cached - room) + Delay(at, true, _n++); _cached = Math.Max(0, _cached - ms); _ms += ms;
+        Writes++; OnWrite?.Invoke(Writes); if (Writes >= DieAt) return 1167; if (Fail(at, true) is > 0 and var no) return no;
+        (First, Last) = (Math.Min(First, at), Math.Max(Last, at + count)); _base ??= [.. _data]; var to = Shift(at); _kept[to] = (BitConverter.ToInt64(_data, 8), BitConverter.ToInt64(_data, 16)); return 0;
+    }
+    public int Flush(out double ms) { ms = _cached; _cached = 0; _ms += ms; return 0; }
 }
 
 /// <summary>Pendrive na memória: 1 dá a volta, 2 finge que grava, 3 erra depois do tamanho real.</summary>

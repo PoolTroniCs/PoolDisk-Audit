@@ -913,26 +913,33 @@ internal sealed class MainForm : Form
                 });
                 break;
             case "laudo": if (FindReport(doc.RootElement) is { Audit: not null } audited) await LaudoAsync(audited); break;
+            case "quickSetup" when id is not null && !_running.ContainsKey(id):
+                string? cannot; try { cannot = BlockCheck.WhyNotWrite(DiskDetector.Require(id)); } catch (AppException e) { Send(new { type = "error", message = e.Message }); break; }
+                Send(new { type = "quickSetup", id, why = cannot });
+                break;
             case "quick" when id is not null:
-                var length = Math.Clamp(doc.RootElement.GetProperty("minutes").GetInt32(), 1, 30); var alsoWrite = doc.RootElement.GetProperty("write").GetBoolean();
+                var length = Math.Clamp(doc.RootElement.GetProperty("minutes").GetInt32(), 1, 30); var alsoWrite = doc.RootElement.GetProperty("write").GetBoolean(); var mayWrite = doc.RootElement.TryGetProperty("confirmed", out var agree) && agree.GetBoolean();
                 await RunAsync(id, async ct =>
                 {
                     if (!_reports.TryGetValue(id, out var report)) throw new AppException("Analise o disco antes do diagnóstico rápido.");
                     var disk = DiskDetector.Require(id) with { Kind = report.Disk.Kind };
-                    // Se faltar luz no meio, pode ficar um pedaço gravado: aí não dá mais pra continuar um zeramento antigo. Se terminar bem, o ponto volta.
-                    var place = HistoryStore.KeyOf(report); var paused = alsoWrite && place is not null ? _erases.Load(place) : null;
-                    if (paused is not null) _erases.Delete(place!);
+                    if (alsoWrite)
+                    {
+                        // Grava por cima e não devolve: vale a mesma trava do apagar, e esquece o que dependia do conteúdo antigo.
+                        Eraser.Check(disk, mayWrite); if (BlockCheck.WhyNotWrite(disk) is { } refuse) throw new AppException($"Não vou gravar, porque {refuse}. Nada mudou nele.");
+                        _found.TryRemove(id, out Recovery? _); _rescues.DeleteTo(RescueState.TargetOf(disk));
+                        if (HistoryStore.KeyOf(report) is { } place) { _erases.Delete(place); _scans.Delete(place); }
+                    }
                     var before = report.Smart?.CrcErrors is null ? null : await SmartReader.ReadAsync(disk, ct);
-                    var (test, heat) = await WatchedAsync(id, disk, report, "writeProgress", (tick, rest) => QuickCheck.RunOnDisk(disk, length * 60, alsoWrite, tick,
+                    var (test, heat) = await WatchedAsync(id, disk, report, "writeProgress", (tick, rest) => BlockCheck.RunOnDisk(disk, length * 60, alsoWrite, tick,
                         (index, state) => Send(new { type = "surface", id, index, total = 400, state, keep = true }), ct, rest), true);
-                    if (paused is not null && !test.Dirty) _erases.Save(place!, paused);
                     if (before is not null && !test.Disconnected && await SmartReader.ReadAsync(disk, CancellationToken.None) is { } after && after.Serial == before.Serial)
                         test.CrcAdded = Math.Max(0, after.CrcErrors - before.CrcErrors ?? 0);
                     SendResume(id, report);
-                    if (test.Stopped && test.Clean) throw new AppException($"Você parou com {test.Ran / 60:0.#} min. Até ali, nenhum problema em {test.Regions} regiões.");
+                    if (test.Stopped && test.Clean) throw new AppException($"Você parou com {test.Ran / 60:0.#} min. Até ali, nenhum problema em {test.Regions} trechos.");
                     report.Quick = test;
-                    if (test.ReadOnlyWhy is { } why) report.Notes.Insert(0, $"O diagnóstico rápido só leu, sem gravar, porque {why}.");
-                    if (test.Dirty) report.Notes.Insert(0, "O disco caiu enquanto eu testava a gravação. Pode ter ficado um pedaço com dado de teste: zere antes de usar.");
+                    if (BlockCheck.Fill(report.Disk.Kind, report.Speed, test) is { } measured) { report.Speed = measured; report.SpeedScore = SpeedGrade.Grade(report.Disk.Kind, disk.Bus, report.Smart, disk.Size, measured, test.BusyStalls > 0); }
+                    if (test.ReadOnlyWhy is { } why) report.Notes.Insert(0, $"O Teste rápido só leu, sem gravar, porque {why}.");
                     Judge(report, heat);
                     SaveAndSend(id, report);
                     if (test.Disconnected) Send(new { type = "error", message = $"{report.Smart?.Model ?? disk.Model} sumiu do Windows no diagnóstico rápido. Desligue o PC, troque os cabos e a porta, e repita o Teste rápido." });

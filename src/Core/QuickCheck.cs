@@ -7,6 +7,7 @@ namespace PoolDiskAudit.Core;
 /// <summary>Resultado do diagnóstico rápido: pontos espalhados pelo disco inteiro, por poucos minutos.</summary>
 public sealed class QuickResult
 {
+    public DateTime? When { get; set; }
     public double Seconds { get; set; }
     public double Ran { get; set; }
     /// <summary>Também gravou, ou só leu.</summary>
@@ -46,8 +47,16 @@ public sealed class QuickResult
     public bool Dirty { get; set; }
     /// <summary>HD com área vazia, que ele responde sem ler o prato.</summary>
     public bool Hollow { get; set; }
+    /// <summary>Os trechos de 5% do disco, com a velocidade de cada um. Nulo nos testes antigos e na auditoria, que fazem paradas curtas.</summary>
+    public List<QuickPart>? Parts { get; set; }
+    public long WroteBytes { get; set; }
+    public long ReadBytes { get; set; }
+    /// <summary>Trechos bem mais lentos que os outros, mesmo medindo de novo.</summary>
+    public int SlowParts { get; set; }
+    /// <summary>O HD grava a menos da metade da velocidade em que lê.</summary>
+    public bool WriteLags { get; set; }
     [JsonIgnore] public int Errors => ReadErrors + WriteErrors;
-    [JsonIgnore] public bool Clean => Visits > 0 && Errors == 0 && Mismatches == 0 && Stalls == 0 && CrcAdded == 0 && !Disconnected;
+    [JsonIgnore] public bool Clean => Visits > 0 && Errors == 0 && Mismatches == 0 && Stalls == 0 && CrcAdded == 0 && !Disconnected && SlowParts == 0 && !WriteLags;
 }
 
 /// <summary>Leitura e gravação cruas. Separado pra dar pra simular.</summary>
@@ -59,6 +68,8 @@ public interface IQuickDisk
     int Read(long at, int count, out double ms);
     int Write(long at, int count, out double ms);
     double Clock { get; }
+    /// <summary>Espera o disco passar pro prato o que ainda está na memória dele.</summary>
+    int Flush(out double ms) { ms = 0; return 0; }
 }
 
 /// <summary>
@@ -250,6 +261,7 @@ public static class QuickCheck
         public Span<byte> Data => _io.Data;
         public int Read(long at, int count, out double ms) { _load.Ours(count); return _io.Transfer(_disk, at, count, out ms); }
         public int Write(long at, int count, out double ms) { _load.Ours(count); return _io.Transfer(_disk, at, count, out ms, true); }
+        public int Flush(out double ms) => _io.Flush(_disk, out ms);
         public double Clock => Stopwatch.GetElapsedTime(_start).TotalSeconds;
         public void Dispose() { Native.FlushFileBuffers(_disk); _disk.Dispose(); _io.Dispose(); }
     }

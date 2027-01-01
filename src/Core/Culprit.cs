@@ -48,7 +48,7 @@ public static class Culprit
         // A troca que a pessoa contou vale pros testes que já existiam naquela hora.
         var told = all.Any(r => r.Swapped == true && bad.Count(b => b.When <= r.When) >= 2);
         var port = bad.Any(b => OtherPort(b, first)); var moved = told || port;
-        var near = rest.Where(r => r.Quick is { Clean: true, Ran: >= 240 } && bad.Any(b => (r.When - b.When).Duration() < TimeSpan.FromDays(7))).ToList();
+        var near = rest.Where(r => r.Quick is { Clean: true } tested && (tested.Ran >= 240 || tested is { Parts: not null, Regions: BlockCheck.Parts }) && bad.Any(b => (r.When - b.When).Duration() < TimeSpan.FromDays(7))).ToList();
         var good = near.Find(r => bad.Any(b => SamePort(b, r))); var goodTold = all.Any(r => r.GoodThere == true && r.When >= first.When);
         var sick = rest.Find(r => Failed(r.Quick!) && bad.Any(b => SamePort(b, r) && (r.When - b.When).Duration() < TimeSpan.FromDays(7)));
         c.Witness = (good ?? near.MaxBy(r => r.When)) is { } seen ? seen.Smart?.Model ?? seen.Disk.Model : null;

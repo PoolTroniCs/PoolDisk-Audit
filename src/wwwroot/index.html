@@ -200,16 +200,16 @@
 <dialog id="quickBox" aria-labelledby="quickTitle">
   <h3 id="quickTitle">Teste rápido</h3>
   <p id="quickDisk"></p>
-  <p>Passa por 100 regiões do disco pra ver se ele trava, erra ou cai. Se o problema ficar claro, termina antes.</p>
+  <p>Divide o disco em 20 partes. Grava um bloco grande em cada uma e depois volta lendo e conferindo tudo. Se o problema ficar claro, termina antes.</p>
   <fieldset class="options"><legend>Duração</legend>
-    <label><input type="radio" name="quickTime" value="5" checked><span><b>5 minutos</b><small>Pra uma primeira resposta.</small></span></label>
-    <label><input type="radio" name="quickTime" value="10"><span><b>10 minutos</b><small>Pra defeito que aparece de vez em quando.</small></span></label>
+    <label><input type="radio" name="quickTime" value="5" checked><span><b>Até 5 minutos</b><small>1 GB em cada 5% do disco: 20 GB gravados e 20 GB lidos.</small></span></label>
+    <label><input type="radio" name="quickTime" value="10"><span><b>Até 10 minutos</b><small>2 GB em cada 5% do disco. Melhor pra defeito que vai e volta.</small></span></label>
   </fieldset>
   <fieldset class="options"><legend>O que testar</legend>
-    <label><input type="radio" name="quickMode" value="write"><span><b>Ler e gravar</b><small id="quickWrite"></small></span></label>
-    <label><input type="radio" name="quickMode" value="read"><span><b>Só ler</b><small>Não grava nada. Serve pra qualquer disco.</small></span></label>
+    <label><input type="radio" name="quickMode" value="write"><span><b>Gravar e ler</b><small id="quickWrite"></small></span></label>
+    <label><input type="radio" name="quickMode" value="read"><span><b>Só ler</b><small>Não muda nada no disco. Num HD vazio vale pouco, porque ele responde sem ler o prato.</small></span></label>
   </fieldset>
-  <p>É uma amostra: se der problema, dá pra confiar. Se passar, é bom sinal, mas só o Teste completo vê o disco inteiro.</p>
+  <p>É uma amostra. Se algum trecho der problema, eu já peço o Teste completo, que vê o disco inteiro.</p>
   <div class="actions"><button id="quickNo" class="ghost">Cancelar</button><button id="quickYes" class="primary">Começar</button></div>
 </dialog>
 <dialog id="stableBox" aria-labelledby="stableTitle">

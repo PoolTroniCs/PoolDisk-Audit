@@ -46,3 +46,6 @@ footer{margin-top:16px;color:var(--dim);font-size:10px}
 .twoway{margin-top:8px}.twoway h5{margin:0 0 5px;font-size:11px}.twoway .low i{background:#b87900}
 #steps{list-style:none;padding:0}#steps li{display:grid;grid-template-columns:1fr auto;gap:0 14px;padding:6px 0;border-bottom:1px solid var(--line);break-inside:avoid}#steps li b{color:var(--tone)}#steps li span{grid-column:1/-1;color:var(--dim)}
 .laudo section{margin-top:14px}.laudo #verdict p{margin-top:4px}
+.parts20{margin-bottom:8px}.parts20 h5{margin:0 0 5px;font-size:11px;color:#222}.row20{display:flex;gap:3px;height:44px}.p20{flex:1;display:flex;align-items:flex-end;gap:1px;border-bottom:2px solid #ccc}.p20 i{flex:1;border-radius:2px 2px 0 0}
+.p20 .w,.key20 .w{background:#8a5cff}.p20 .r,.key20 .r{background:#0a9fc0}.p20.lento,.p20.travou{border-color:#ffc02e;background:#ffc02e33}.p20.ruim{border-color:#ff4766;background:#ff476640}.p20.vazio i,.p20.pulado i{opacity:.25}.key20 .x{background:#ffc02e}
+.ends20{display:flex;justify-content:space-between;font-size:9px;color:#555}.key20{margin:4px 0 0;font-size:9px;color:#555}.key20 i{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 5px 0 12px}.key20 i:first-child{margin-left:0}

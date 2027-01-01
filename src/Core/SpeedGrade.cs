@@ -75,6 +75,8 @@ public static class SpeedGrade
             var awful = quick.Disconnected || quick.Stalls >= 10 || quick.WorstMs >= 10_000;
             now = Math.Min(now, awful ? 10 : 40); why.Add(quick.Disconnected ? "sumiu no meio do diagnóstico" : $"travou {quick.Stalls} vezes no diagnóstico, e a pior durou {quick.WorstMs / 1000:0.#} s");
         }
+        if (quick is { SlowParts: > 0 and var few }) { now = Math.Min(now, few >= 4 ? 40 : 70); why.Add(few == 1 ? "1 trecho do disco é bem mais lento que o resto" : $"{few} trechos do disco são bem mais lentos que o resto"); }
+        if (quick is { WriteLags: true, ReadMbps: > 0 } && both?.Slow != "gravacao") { now = Math.Min(now, (int)(100 * quick.WriteMbps / quick.ReadMbps)); why.Add($"grava a só {100 * quick.WriteMbps / quick.ReadMbps:0}% da velocidade de leitura"); }
         if (now < points) (score.Overall, score.Why) = (now, string.Join(", e ", why));
     }
 

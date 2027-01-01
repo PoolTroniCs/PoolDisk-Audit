@@ -10,6 +10,8 @@ public sealed class LeftoverResult
     public long Read { get; set; }
     /// <summary>Quanto do que foi lido tem algum dado diferente de zero.</summary>
     public long Data { get; set; }
+    /// <summary>Dados de teste do próprio app: aleatórios, e não são de ninguém.</summary>
+    public long Test { get; set; }
     public long BadBytes { get; set; }
     public int Files { get; set; }
     public Dictionary<string, int> Groups { get; set; } = [];
@@ -21,7 +23,7 @@ public sealed class LeftoverResult
     {
         var where = Full ? "no disco inteiro" : $"em {Read >> 16:N0} pontos sorteados";
         var list = Groups.Count == 0 ? "" : " " + string.Join(", ", Groups.OrderByDescending(g => g.Value).Select(g => $"{g.Key.ToLowerInvariant()}: {g.Value:N0}")) + ".";
-        if (Clean) return new(Level.Bom, $"Restos: nenhum dado {where}", Full ? "Só tem zeros. Programa de recuperação não acha nada aqui." : "É amostra: pra ter certeza, faça a verificação completa.");
+        if (Clean) return new(Level.Bom, $"Restos: nenhum dado {where}", Full ? $"Só tem zeros{(Test > 0 ? " e dados de teste deste app, que não são de ninguém" : "")}. Programa de recuperação não acha nada aqui." : (Test > 0 ? "Só achei zeros e dados de teste deste app. " : "") + "É amostra: pra ter certeza, faça a verificação completa.");
         if (Data == 0) return new(Level.Cuidado, "Restos: não dá pra garantir", $"{BadBytes / 1024:N0} KB não leram, e pode ter dado antigo neles. O resto que li só tem zeros.");
         var share = 100.0 * Data / Read; var pct = share < .1 ? "menos de 0,1%" : $"{share:0.#}%";
         if (Files > 0 || Partitions > 0) return new(Level.Ruim, $"Restos: ainda dá pra recuperar arquivos",
@@ -40,7 +42,7 @@ public static class Leftovers
         if (!full) { Carver.Sample(s, r, report, cell, ct); return r; }
         var found = Carver.Run(s, report, cell, ct, rest);
         (r.Read, r.Data, r.BadBytes, r.Files, r.Stopped) = (found.Read, found.DataBytes, found.BadBytes, found.Files.Count, found.Stopped);
-        r.Partitions = found.NtfsMft.Count + found.ExFat.Count + found.Fat32.Count;
+        r.Test = found.TestBytes; r.Partitions = found.NtfsMft.Count + found.ExFat.Count + found.Fat32.Count;
         r.Groups = found.Files.GroupBy(f => f.Group).ToDictionary(g => g.Key, g => g.Count());
         return r;
     }

@@ -40,6 +40,16 @@ internal sealed unsafe class RawIo : IDisposable
         return error;
     }
 
+    /// <summary>Esvazia a memória do disco. Conta como espera, igual a uma leitura.</summary>
+    public int Flush(SafeFileHandle handle, out double ms)
+    {
+        _handle = handle; var t = Stopwatch.GetTimestamp(); Interlocked.Exchange(ref _started, t);
+        var error = Native.FlushFileBuffers(handle) ? 0 : System.Runtime.InteropServices.Marshal.GetLastPInvokeError();
+        Interlocked.Exchange(ref _started, 0); ms = Stopwatch.GetElapsedTime(t).TotalMilliseconds;
+        if (_wait is not null && ms >= Patience * 1000) _wait(-ms / 1000);
+        _told = 0; return error;
+    }
+
     public void Dispose()
     {
         using (var stopped = new ManualResetEvent(false))
