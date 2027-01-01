@@ -1029,6 +1029,12 @@ void Trechos()
     Check("Trechos: a nota de velocidade não fica em 100 com trecho lento ou gravação arrastada", notes20[0] is < 80 && notes20[1] is < 50 && notes20[2] is null);
     Check("Trechos: grava os 20 e 40 GB que a tela promete", BlockCheck.Amount(300, true) / BlockCheck.Block * BlockCheck.Block * 20 / 1e9 is > 19.9 and <= 20 && BlockCheck.Amount(600, true) / 1e9 == 2);
 
+    Report Noted(QuickResult? q, bool dry) => new() { Disk = new("x", 1, "HD", "A", two, "SATA", DiskKind.Hdd, false, []), Quick = q, Speed = [new(0, 227), new(50, dry ? 430 : 200, dry)], Verdict = VerdictEngine.Evaluate(null, null, DiskKind.Hdd), Notes = ["O diagnóstico rápido só leu, sem gravar, porque o disco não está limpo.", "Nas áreas vazias o HD responde sem ler o prato, então lá não dá pra medir.", "Outro aviso."] };
+    Check("Trechos: aviso velho que o teste desmentiu some, e o resto fica", BlockCheck.Tidy(Noted(fine20, false)).Notes.SequenceEqual(["Outro aviso."]));
+    var still = Noted(hollow20, true); hollow20.ReadOnlyWhy = "é o disco do Windows"; BlockCheck.TellOnlyRead(still); BlockCheck.Tidy(still); Check("Trechos: aviso que ainda vale continua, sem repetir", still.Notes.Count == 3 && still.Notes[0].EndsWith("é o disco do Windows."));
+    var noteDir = Path.Combine(Path.GetTempPath(), "pda-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(noteDir); File.WriteAllText(Path.Combine(noteDir, "HD_1.json"), System.Text.Json.JsonSerializer.Serialize(new List<Report> { Noted(fine20, false) }, AppJson.Options));
+    Check("Trechos: resultado já salvo também volta sem o aviso velho", new HistoryStore(noteDir).Load("HD_1") is [{ Notes: ["Outro aviso."] }]); Directory.Delete(noteDir, true);
+
     // Onde pode gravar
     DiskLayout Lay(params PartInfo[] p) => new("GPT", two, false, false, [.. p]); var msr = new PartInfo(1 << 20, 16L << 20, "Reservada", "", "", "", null);
     Check("Trechos: a reservada do GPT não atrapalha", BlockCheck.Blocked(Lay(msr)) is null && BlockCheck.Blocked(Lay()) is null);

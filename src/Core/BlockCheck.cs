@@ -227,6 +227,19 @@ public static class BlockCheck
         return [.. speed.Select(p => !p.Real(kind) && parts[Math.Min(Parts - 1, p.Position * Parts / 100)] is { ReadMbps: > 0 and var mbps } ? new SpeedPoint(p.Position, mbps) : p)];
     }
 
+    private static bool OnlyRead(string note) => note.StartsWith("O diagnóstico rápido só leu") || note.StartsWith("O Teste rápido só leu");
+
+    /// <summary>Tira os avisos que o teste mais novo desmentiu: o resultado não pode dizer duas coisas opostas.</summary>
+    public static Report Tidy(Report r)
+    {
+        if (r.Quick is { Parts: not null, Wrote: true } || r.Quick is { ReadOnlyWhy: null }) r.Notes.RemoveAll(OnlyRead);
+        if (r.Disk.Kind == DiskKind.Hdd && r.Speed.Count > 0 && r.Speed.All(p => p.Real(DiskKind.Hdd))) r.Notes.RemoveAll(n => n.StartsWith("Nas áreas vazias o HD responde"));
+        return r;
+    }
+
+    /// <summary>O motivo de só ler, sem repetir o do teste anterior.</summary>
+    public static void TellOnlyRead(Report r) { r.Notes.RemoveAll(OnlyRead); if (r.Quick?.ReadOnlyWhy is { } why) r.Notes.Insert(0, $"O Teste rápido só leu, sem gravar, porque {why}."); }
+
     /// <summary>Por que não dá pra gravar. Nulo quando dá. A partição reservada do GPT não guarda arquivo e fica fora dos trechos.</summary>
     public static string? WhyNotWrite(DiskInfo disk)
     {

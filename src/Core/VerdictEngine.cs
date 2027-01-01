@@ -49,13 +49,13 @@ public static class VerdictEngine
                 if (q.SlowParts > 0) Add(Level.Cuidado, 33, $"{N(q.SlowParts, "trecho bem mais lento", "trechos bem mais lentos")} que o resto no Teste rápido{day}", $"{(places.Length > 0 ? $"Foi {places} do disco. " : "")}Medi de novo e continuou lento. {full}".Trim());
                 if (q.WriteLags) Add(Level.Cuidado, 33, $"Grava a menos da metade da velocidade de leitura{day}", $"Gravou a {q.WriteMbps:N0} MB/s e leu a {q.ReadMbps:N0} MB/s. Num HD, as duas deviam ser parecidas. {full}".Trim());
             }
-            if (q.Disconnected) Add(Level.Cuidado, 45, $"Sumiu do Windows no diagnóstico rápido{day}", trade);
-            if (q.Errors > 0) Add(Level.Cuidado, 45, $"{N(q.Errors, "erro", "erros")} no diagnóstico rápido{day}", $"{q.ReadErrors} lendo e {q.WriteErrors} gravando. " + where);
+            if (q.Disconnected) Add(Level.Cuidado, 45, $"Sumiu do Windows no Teste rápido{day}", trade);
+            if (q.Errors > 0) Add(Level.Cuidado, 45, $"{N(q.Errors, "erro", "erros")} no Teste rápido{day}", $"{q.ReadErrors} lendo e {q.WriteErrors} gravando. " + where);
             if (q.Mismatches > 0) Add(Level.Cuidado, 45, $"Gravei uma coisa e li outra {N(q.Mismatches, "vez", "vezes")}", "Não guarde nada nele. " + trade);
-            if (q.CrcAdded > 0) Add(Level.Cuidado, 31, $"+{q.CrcAdded} erros de comunicação no diagnóstico rápido{day}", "Quase sempre é cabo. " + trade);
-            if (q.Stalls > 0) Add(q.Stalls >= 3 ? Level.Cuidado : Level.Bom, q.Stalls >= 3 ? 35 : 8, $"Travou ou caiu muito {N(q.Stalls, "vez", "vezes")} no diagnóstico rápido{day}",
+            if (q.CrcAdded > 0) Add(Level.Cuidado, 31, $"+{q.CrcAdded} erros de comunicação no Teste rápido{day}", "Quase sempre é cabo. " + trade);
+            if (q.Stalls > 0) Add(q.Stalls >= 3 ? Level.Cuidado : Level.Bom, q.Stalls >= 3 ? 35 : 8, $"Travou ou caiu muito {N(q.Stalls, "vez", "vezes")} no Teste rápido{day}",
                 $"{q.Stalls - q.WriteStalls} lendo e {q.WriteStalls} gravando, com o PC livre. A pior demorou {q.WorstMs / 1000:0.#} s{(q.Ran > 0 ? $", e o disco passou {100 * Math.Min(1, q.StallSeconds / q.Ran):0}% do teste parado" : "")}. " + (q.Enough ? $"Terminei antes, aos {q.Ran / 60:0.#} min, porque isso já bastava. " : "") + where);
-            if (q.Clean) Add(Level.Bom, 0, $"Passou no diagnóstico rápido{day}", q.Parts is not null
+            if (q.Clean) Add(Level.Bom, 0, $"Passou no Teste rápido{day}", q.Parts is not null
                 ? $"{(q.Wrote ? $"Gravei {q.WroteBytes / 1e9:N0} GB a {q.WriteMbps:N0} MB/s, li tudo de volta a {q.ReadMbps:N0} MB/s e veio igual" : $"Li {q.ReadBytes / 1e9:N0} GB{(q.ReadMbps > 0 ? $" a {q.ReadMbps:N0} MB/s" : "")}, sem gravar")}, em {q.Regions} trechos, um a cada 5% do disco. Levou {q.Ran / 60:0.#} min. {(q.Hollow ? $"Em {q.Visits - q.RealVisits} trechos o HD respondeu sem ler o prato, porque a área está vazia: neles, só a conexão foi testada. " : "")}É uma amostra: não garante o disco inteiro."
                 : $"{q.Visits:N0} paradas em {q.Regions} regiões, {(q.Wrote ? "lendo e gravando" : "só lendo")}, em {q.Ran / 60:0.#} min. {FullAudit.Unread(q.Hollow ? q.Visits - q.RealVisits : 0, q.Visits)}É uma amostra: não garante o disco inteiro.");
         }

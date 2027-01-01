@@ -242,7 +242,7 @@ public static class FlashVerdict
         if (r.Surface is { Bad: > 0 } s) Add(Level.Ruim, 80, $"{s.Bad} ponto(s) não leram", "Salve seus arquivos agora, antes de qualquer teste.");
         if (r.FullRead is { Bad: > 0 }) Add(Level.Ruim, 80, "Tem pedaços que não leem", $"{r.FullRead.Bad} no teste completo de leitura.");
         if (r.Erase is { Stopped: false, Passed: false }) Add(Level.Ruim, 80, "Falhou ao zerar", "Pode ter sobrado dado antigo.");
-        if (r.Quick is { } q && Culprit.Failed(q)) Add(Level.Cuidado, 40, "Travou ou falhou no diagnóstico rápido", "Ligue em outra porta, direto no PC, e repita o Teste rápido. Se repetir, é ele.");
+        if (r.Quick is { } q && Culprit.Failed(q)) Add(Level.Cuidado, 40, "Travou ou falhou no Teste rápido", "Ligue em outra porta, direto no PC, e repita o Teste rápido. Se repetir, é ele.");
         if (r.Stability is { } t && !FullAudit.Steady(t)) Add(Level.Cuidado, 40, "Mau contato ou travadas", "Ligue em outra porta, direto no PC, e repita o Testar cabo e conexão. Se repetir, é ele.");
         if (r.Protected is { } locked) Add(Level.Cuidado, 45, "Está travado: só lê, não grava", locked);
 

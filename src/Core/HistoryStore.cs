@@ -52,7 +52,7 @@ public sealed partial class HistoryStore(string folder)
         {
             var path = PathOf(key);
             if (!File.Exists(path)) return [];
-            try { return JsonSerializer.Deserialize<List<Report>>(File.ReadAllText(path), AppJson.Options) ?? []; }
+            try { var list = JsonSerializer.Deserialize<List<Report>>(File.ReadAllText(path), AppJson.Options) ?? []; foreach (var r in list) BlockCheck.Tidy(r); return list; }
             catch (JsonException)
             {
                 File.Move(path, $"{path}.{DateTime.Now:yyyyMMddHHmmss}.danificado"); // guarda o arquivo ruim em vez de apagar

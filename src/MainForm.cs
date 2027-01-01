@@ -295,7 +295,7 @@ internal sealed class MainForm : Form
                     if (left.Stopped) throw new AppException($"Você parou em {100.0 * left.Read / (deep ? left.Size : (long)Leftovers.Points << 16):0}%. " + (left.Data > 0 ? "Até ali, tem dado no disco." : "Até ali, só zeros. Parado no meio, não vale como prova."));
                     report.Leftover = left;
                     report.Notes.RemoveAll(n => n.StartsWith("Restos"));
-                    var told = left.Tell(); report.Notes.Insert(0, $"{told.Title}. {told.Text}");
+                    var told = left.Tell(); report.Notes.RemoveAll(n => n.StartsWith("Restos: ")); report.Notes.Insert(0, $"{told.Title}. {told.Text}");
                     SaveAndSend(id, report);
                 });
                 break;
@@ -939,7 +939,7 @@ internal sealed class MainForm : Form
                     if (test.Stopped && test.Clean) throw new AppException($"Você parou com {test.Ran / 60:0.#} min. Até ali, nenhum problema em {test.Regions} trechos.");
                     report.Quick = test;
                     if (BlockCheck.Fill(report.Disk.Kind, report.Speed, test) is { } measured) { report.Speed = measured; report.SpeedScore = SpeedGrade.Grade(report.Disk.Kind, disk.Bus, report.Smart, disk.Size, measured, test.BusyStalls > 0); }
-                    if (test.ReadOnlyWhy is { } why) report.Notes.Insert(0, $"O Teste rápido só leu, sem gravar, porque {why}.");
+                    BlockCheck.TellOnlyRead(report); BlockCheck.Tidy(report);
                     Judge(report, heat);
                     SaveAndSend(id, report);
                     if (test.Disconnected) Send(new { type = "error", message = $"{report.Smart?.Model ?? disk.Model} sumiu do Windows no diagnóstico rápido. Desligue o PC, troque os cabos e a porta, e repita o Teste rápido." });
