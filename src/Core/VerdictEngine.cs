@@ -47,7 +47,7 @@ public static class VerdictEngine
             if (q.CrcAdded > 0) Add(Level.Cuidado, 31, $"+{q.CrcAdded} erros de comunicação no diagnóstico rápido{day}", "Quase sempre é cabo. " + trade);
             if (q.Stalls > 0) Add(q.Stalls >= 3 ? Level.Cuidado : Level.Bom, q.Stalls >= 3 ? 35 : 8, $"Travou ou caiu muito {N(q.Stalls, "vez", "vezes")} no diagnóstico rápido{day}",
                 $"{q.Stalls - q.WriteStalls} lendo e {q.WriteStalls} gravando, com o PC livre. A pior demorou {q.WorstMs / 1000:0.#} s{(q.Ran > 0 ? $", e o disco passou {100 * Math.Min(1, q.StallSeconds / q.Ran):0}% do teste parado" : "")}. " + (q.Enough ? $"Terminei antes, aos {q.Ran / 60:0.#} min, porque isso já bastava. " : "") + where);
-            if (q.Clean) Add(Level.Bom, 0, $"Passou no diagnóstico rápido{day}", $"{q.Visits:N0} paradas em {q.Regions} regiões, {(q.Wrote ? "lendo e gravando" : "só lendo")}, em {q.Ran / 60:0.#} min. É uma amostra: não garante o disco inteiro.");
+            if (q.Clean) Add(Level.Bom, 0, $"Passou no diagnóstico rápido{day}", $"{q.Visits:N0} paradas em {q.Regions} regiões, {(q.Wrote ? "lendo e gravando" : "só lendo")}, em {q.Ran / 60:0.#} min. {FullAudit.Unread(q.Hollow ? q.Visits - q.RealVisits : 0, q.Visits)}É uma amostra: não garante o disco inteiro.");
         }
         if (s is not null)
         {
@@ -121,7 +121,7 @@ public static class VerdictEngine
             if (st.CrcAdded > 0) Add(Level.Cuidado, 31, $"+{st.CrcAdded} erros de comunicação durante o teste", "O próprio disco registrou. É quase sempre cabo ou adaptador. " + swap);
             if (st.Failed > 0) Add(Level.Cuidado, 45, $"{st.Failed} leituras falharam no teste de cabo e conexão", swap + " Se continuar, rode o Teste completo pra ver se são setores ruins.");
             if (st.Hangs > 0) Add(st.Hangs >= 3 ? Level.Cuidado : Level.Bom, st.Hangs >= 3 ? 31 : 3, $"Travou {st.Hangs} {(st.Hangs == 1 ? "vez" : "vezes")} no teste de cabo e conexão", $"A pior demorou {st.WorstMs / 1000:0.#} s pra responder. " + swap);
-            if (st.Clean) Add(Level.Bom, 0, $"Conexão estável por {time}", $"{st.Reads:N0} leituras aleatórias, sem erro, travada nem queda.");
+            if (st.Clean) Add(Level.Bom, 0, $"Conexão estável por {time}", $"{st.Reads:N0} leituras aleatórias, sem erro, travada nem queda. {FullAudit.Unread(st.Instant, st.Reads)}".TrimEnd());
         }
         if (surface is { Instant: > 0 } && surface.Instant * 10 > surface.Tested)
         {

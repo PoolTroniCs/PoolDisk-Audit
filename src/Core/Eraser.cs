@@ -7,6 +7,8 @@ namespace PoolDiskAudit.Core;
 /// <summary>Acesso ao disco inteiro. Separado pra dar pra simular nos testes automáticos.</summary>
 public interface IRawDisk
 {
+    /// <summary>É um HD, que responde área vazia sem ler o prato.</summary>
+    bool Platter => false;
     long Size { get; }
     /// <summary>Devolvem 0 ou o código de erro do Windows.</summary>
     int WriteZeros(long offset, int count);
@@ -207,7 +209,7 @@ public static class Eraser
         var samples = fullCheck ? blocks : Math.Min(blocks, 1000);
         var first = state.Checking ? state.Done / Block : 0;
         result.Checked = first;
-        var reading = new Meter(report, "Conferindo", samples * Block, share, 100 - share, 0, first * Block) { Before = readBefore };
+        var reading = new Meter(report, "Conferindo", samples * Block, share, 100 - share, 0, first * Block) { Before = readBefore, Platter = disk.Platter };
         for (var i = first; i < samples && result.ReadErrors < MaxErrors; i++)
         {
             if (rest is not null) { var place = Math.Min(i * Block, disk.Size); reading.Skip(rest.Wait(ct, () => { if (state.Checking) Save(place); })); }
@@ -296,7 +298,7 @@ public static class Eraser
                 if (error != 0) result.ReadErrors++; else if (!zero) result.NotZero++;
             }
         var clean = 0;
-        var reading = new Meter(report, "Conferindo", checks * (long)Piece, 70, 30);
+        var reading = new Meter(report, "Conferindo", checks * (long)Piece, 70, 30) { Platter = disk.Platter };
         for (var i = 0; i < checks; i++)
         {
             if (ct.IsCancellationRequested) return Stop();
@@ -322,8 +324,11 @@ public static class Eraser
         public long Size { get; }
         public IReadOnlyList<(long Start, long Length)> Partitions { get; private set; } = [];
 
+        public bool Platter { get; }
+
         public PhysicalDisk(DiskInfo disk)
         {
+            Platter = disk.Kind == DiskKind.Hdd;
             Size = disk.Size;
             _disk = Native.Open($@"\\.\PhysicalDrive{disk.Number}", Native.GenericRead | Native.GenericWrite, flags: Native.NoBuffering);
             try { DiskDetector.Same(_disk, disk, true); } catch { _disk.Dispose(); throw; }

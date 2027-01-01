@@ -18,7 +18,8 @@ public static class ReadTester
         for (var i = 0; i < Cells; i++) if (map[i] != '-') cell(i, map[i] switch { 'x' => "bad", 'l' => "slow", 'v' => "skip", _ => "ok" });
         var slowMs = kind == DiskKind.Hdd ? 1000 : 500;
         var trace = state.Trace!; var earlier = state.Seconds;
-        var meter = new Meter(l => { trace.Add(l); report(l); }, "Lendo tudo", size, 0, 100, 0, first) { Before = earlier };
+        var meter = new Meter(l => { trace.Add(l); report(l); }, "Lendo tudo", size, 0, 100, 0, first) { Before = earlier, Platter = kind == DiskKind.Hdd, BeforeHollowBytes = state.HollowBytes, BeforeHollowSeconds = state.HollowSeconds };
+        var (hollowBytes, hollowSeconds) = (state.HollowBytes, state.HollowSeconds);
         var saved = System.Diagnostics.Stopwatch.GetTimestamp();
         void Save() { if (save is not null && state.Done > 0) { state.When = DateTime.Now; save(state); } saved = System.Diagnostics.Stopwatch.GetTimestamp(); }
         pace?.Use(state.Speeds); var usual = new Queue<double>(state.Usual);
@@ -46,7 +47,7 @@ public static class ReadTester
         {
             (state.Done, state.Map, state.SkippedBytes, state.Bad, state.BadAt, state.Slow, state.Seconds) = (at, new string(map), result.SkippedBytes, result.Bad, [.. result.BadAt], result.Slow, earlier + meter.Seconds);
             if (meter.Max > 0) (state.Min, state.Max) = (state.Min == 0 ? meter.Min : Math.Min(state.Min, meter.Min), Math.Max(state.Max, meter.Max));
-            state.Usual = [.. usual];
+            state.Usual = [.. usual]; (state.HollowBytes, state.HollowSeconds) = (hollowBytes + meter.HollowBytes, hollowSeconds + meter.HollowSeconds);
             if (pace is not null) state.Spots = [.. pace.Spots];
             if (System.Diagnostics.Stopwatch.GetElapsedTime(saved).TotalSeconds >= 30) Save();
         }
@@ -82,7 +83,7 @@ public static class ReadTester
             }
             else if (ms > slowMs) { result.Slow++; cellSlow = true; }
             if (error == 0) pace?.See(at, count, ms);
-            cellMs += ms; cellBytes += count; if (cellBlank && (error != 0 || !blank!(count))) cellBlank = false;
+            cellMs += ms; cellBytes += count; var zero = blank is not null && error == 0 && blank(count); cellBlank &= zero; if (blank is not null) meter.Saw(zero);
             result.Read = at + count;
             meter.Tick(at + count);
         }

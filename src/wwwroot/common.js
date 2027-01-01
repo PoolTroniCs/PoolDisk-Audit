@@ -69,18 +69,20 @@ function twoWayItems(r) {
   }
   return [box];
 }
+/* Área vazia o HD responde sem ler o prato: passa do que ele consegue, e não é velocidade. Vale também pra análise antiga. */
+const solid = (r, p) => r.disk.kind !== 'hdd' || !p.hollow && p.mbps <= 300;
 function speedItems(r) {
-  const bars = r.speed.map(p => [p.position === 0 ? 'Início' : p.position === 100 ? 'Final' : p.position + '% do disco', p.mbps, '']);
+  const bars = r.speed.map(p => [p.position === 0 ? 'Início' : p.position === 100 ? 'Final' : p.position + '% do disco', solid(r, p) ? p.mbps : 0, '']);
   if (r.erase?.writeMbps && !r.erase.quick) bars.push(['Zerando', r.erase.writeMbps, ' w']);
-  if (r.erase?.readMbps) bars.push(['Conferindo', r.erase.readMbps, '']);
-  if (r.quick?.realMbps && !r.quick.busyStalls) bars.push(['Real, com paradas', r.quick.realMbps, '']);
+  if (r.erase?.readMbps && solid(r, { mbps: r.erase.readMbps })) bars.push(['Conferindo', r.erase.readMbps, '']);
+  if (r.quick?.realMbps && !r.quick.busyStalls && solid(r, { mbps: r.quick.realMbps })) bars.push(['Real, com paradas', r.quick.realMbps, '']);
   if (r.writeMbps) bars.push(['Gravação', r.writeMbps, ' w']);
-  if (r.fullRead) bars.push(['Disco inteiro', r.fullRead.mbps, '']);
+  if (r.fullRead) bars.push(['Disco inteiro', solid(r, r.fullRead) ? r.fullRead.mbps : 0, '']);
   if (r.rescue?.mbps) bars.push(['Resgate', r.rescue.mbps, '']);
   const max = Math.max(...bars.map(b => b[1]), 1);
   return bars.length ? speedGrade(r).concat(bars.map(([k, x, c]) => {
     const e = el('div', null, 'speed' + c), t = el('div'), i = el('i'); i.style.width = 100 * x / max + '%'; t.append(i);
-    e.append(el('span', k), t, el('b', nf(x) + ' MB/s')); return e;
+    e.append(el('span', k), t, el('b', x ? nf(x) + ' MB/s' : 'área vazia')); return e;
   })) : [el('p', 'Não foi medida.')];
 }
 const auditSteps = a => a.steps.map(x => { const e = el('li', null, { ok: 'good', atencao: 'care', ruim: 'bad', pulado: 'unknown' }[x.state]); e.append(el('strong', x.name), el('b', { ok: 'Passou', atencao: 'Atenção', ruim: 'Falhou', pulado: 'Não rodou' }[x.state]), el('span', x.text)); return e; });

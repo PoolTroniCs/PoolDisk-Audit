@@ -24,6 +24,13 @@ public sealed record Live(string Stage, double Pct, double Mbps, double Average,
     public double Clock { get; init; }
     /// <summary>Outro programa usa o disco agora, ou o processador está cheio.</summary>
     public bool Crowded { get; init; }
+    /// <summary>O HD respondeu sem ler o prato, porque a área está vazia: não existe velocidade pra mostrar, e Mbps vem zero.</summary>
+    public bool Hollow { get; init; }
+    /// <summary>A mais lenta e a mais rápida, das mesmas medidas que formam a média. Nulo enquanto não mediu o bastante.</summary>
+    public double? Low { get; init; }
+    public double? High { get; init; }
+    /// <summary>De Reads, quantas saíram mesmo do prato. Só vem quando alguma não saiu.</summary>
+    public long? Solid { get; init; }
     public Rhythm? Rhythm { get; init; }
 }
 
@@ -33,7 +40,18 @@ public sealed class Meter(Action<Live> report, string stage, long total, double 
     private readonly long _start = Stopwatch.GetTimestamp();
     private readonly List<(double Time, long Bytes)> _points = [(0, startAt)];
 
-    private double _skipped;
+    private readonly List<(double Time, long Bytes)> _real = [(0, 0)]; // o mesmo, só com o que o disco leu ou gravou de verdade
+    private double _skipped; private bool _seen, _blank = true;
+
+    /// <summary>É leitura num HD: acima do que o prato consegue, é área vazia respondida sem ler, e não conta na velocidade.</summary>
+    public bool Platter { get; init; }
+    /// <summary>Avisa se o pedaço lido veio só com zeros. Ajuda quando a porta é lenta demais pra resposta pronta passar de 300 MB/s.</summary>
+    public void Saw(bool blank) { _seen = true; _blank &= blank; }
+    public long HollowBytes { get; private set; }
+    public double HollowSeconds { get; private set; }
+    /// <summary>O mesmo, de antes de uma parada.</summary>
+    public long BeforeHollowBytes { get; init; }
+    public double BeforeHollowSeconds { get; init; }
     /// <summary>Segundos já trabalhados antes de uma parada, pra média contar o trabalho todo.</summary>
     public double Before { get; init; }
 
@@ -51,23 +69,35 @@ public sealed class Meter(Action<Live> report, string stage, long total, double 
     public void Tick(long done, double now)
     {
         Seconds = now;
-        Average = Before > 0 ? done / 1e6 / (Before + now) : (done - startAt) / 1e6 / Math.Max(.001, now);
+        if (!Platter || _points.Count == 1) Average = Before > 0 ? done / 1e6 / (Before + now) : (done - startAt) / 1e6 / Math.Max(.001, now);
         if (now - _points[^1].Time < .3) return;
+        var (beganAt, had) = _points[^1]; var pace = (done - had) / 1e6 / (now - beganAt);
+        var hollow = Platter && (pace > FullAudit.HollowAny || pace > FullAudit.HollowBlank && _seen && _blank); (_seen, _blank) = (false, true);
+        if (hollow) { HollowBytes += done - had; HollowSeconds += now - beganAt; }
         _points.Add((now, done));
+        if (!hollow) { _real.Add((now - HollowSeconds, done - startAt - HollowBytes)); while (_real.Count > 2 && _real[^1].Time - _real[1].Time >= 30) _real.RemoveAt(0); }
+        if (Platter)
+        {
+            var bytes = _real[^1].Bytes + (Before > 0 ? startAt - BeforeHollowBytes : 0); var time = _real[^1].Time + (Before > 0 ? Before - BeforeHollowSeconds : 0);
+            Average = bytes <= 0 || time < .1 ? 0 : bytes / 1e6 / time;
+        }
         while (_points.Count > 2 && now - _points[1].Time >= 30) _points.RemoveAt(0);
 
-        double Speed(double seconds)
+        static double Speed(List<(double Time, long Bytes)> list, double seconds)
         {
-            var p = _points.FindLast(p => now - p.Time >= seconds);
-            if (p == default) p = _points[0];
-            return (done - p.Bytes) / 1e6 / Math.Max(.001, now - p.Time);
+            var (time, bytes) = list[^1]; var i = list.FindLastIndex(p => time - p.Time >= seconds); var p = list[Math.Max(0, i)];
+            return (bytes - p.Bytes) / 1e6 / Math.Max(.001, time - p.Time);
         }
-        var current = Speed(2);
-        if (now >= 3) // o começo oscila por causa do cache
+        var current = hollow ? 0 : Speed(_real, 2);
+        if (now >= 3 && !hollow) // o começo oscila por causa do cache
         {
             Min = Min == 0 ? current : Math.Min(Min, current);
             Max = Math.Max(Max, current);
         }
-        report(new(stage, from + span * done / total, current, Average, done, total, (total - done + bytesAfter) / 1e6 / Math.Max(.1, Speed(30))) { Clock = now });
+        report(new(stage, from + span * done / total, current, Average, done, total, (total - done + bytesAfter) / 1e6 / Math.Max(.1, Speed(_points, 30)))
+        {
+            // A média conta também os primeiros segundos: se ela passou da mais rápida, houve um momento assim.
+            Clock = now, Hollow = hollow, Low = Max > 0 && Average > 0 ? Math.Min(Min, Average) : null, High = Max > 0 && Average > 0 ? Math.Max(Max, Average) : null
+        });
     }
 }

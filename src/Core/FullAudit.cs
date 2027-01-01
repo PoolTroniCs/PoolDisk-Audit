@@ -71,10 +71,18 @@ public static class FullAudit
     {
         var dice = random ?? Random.Shared; var r = new SweepResult { Size = disk.Size }; var speeds = new SpeedMap { Size = disk.Size };
         var slice = disk.Size / Slices / 4096 * 4096; if (slice < 4096) throw new AppException("O disco é pequeno demais pra auditoria.");
-        double hang = kind == DiskKind.Hdd ? 1500 : 700, start = disk.Clock, skipped = 0, told = 0, spent = 0, latest = 0, realMs = 0; long moved = 0;
+        double hang = kind == DiskKind.Hdd ? 1500 : 700, start = disk.Clock, skipped = 0, told = 0, latest = 0, realMs = 0, low = double.MaxValue, high = 0; var empty = false;
         var map = new char[MapCells]; Array.Fill(map, '-');
-        double Now() => disk.Clock - start - skipped;
+        double Now() => disk.Clock - start - skipped; var expected = seconds;
         bool Over() => ct.IsCancellationRequested || r.Disconnected || r.Bad >= 10 || r.Stalls >= 12 || r.Stalls >= 3 && r.StallSeconds >= 60;
+
+        // Os números ao vivo saem das partes já fechadas: só no fim de cada uma dá pra saber se ele leu o prato.
+        void Tell(int i, long at)
+        {
+            var now = Now(); if (now - told < .5) return; told = now;
+            report(new("Varrendo o disco", 100.0 * i / Slices, empty ? 0 : latest, realMs > 0 ? r.Read / 1e3 / realMs : 0, at, disk.Size, Math.Max(0, expected * (Slices - i) / Slices))
+                { Hollow = empty, Low = high > 0 ? low : null, High = high > 0 ? high : null, Slow = r.Stalls + r.BusyStalls, SlowBusy = r.BusyStalls, Areas = speeds.Found });
+        }
 
         // Mede o ritmo no começo, pra saber se dá tempo de ler tudo.
         var rate = kind == DiskKind.Hdd ? 130 : 400.0; double warm = 0; long warmed = 0;
@@ -82,7 +90,7 @@ public static class FullAudit
         if (warm > 0) rate = Math.Max(10, warmed / 1e3 / warm);
         if (kind == DiskKind.Hdd) rate = Math.Min(rate, 300);
         var full = disk.Size / 1e6 / rate * (kind == DiskKind.Hdd ? 1.35 : 1.1);
-        r.Whole = full <= seconds * 1.3; var budget = r.Whole ? Math.Max(60, full * 1.5) : seconds; var expected = r.Whole ? full : seconds;
+        r.Whole = full <= seconds * 1.3; var budget = r.Whole ? Math.Max(60, full * 1.5) : seconds; expected = r.Whole ? full : seconds;
         load?.Look();
 
         for (var i = 0; i < Slices && !Over(); i++)
@@ -96,7 +104,7 @@ public static class FullAudit
             for (; at < stop && !Over(); at += Block)
             {
                 var count = (int)Math.Min(Block, stop - at);
-                var error = disk.Read(at, count, out var ms); spent += ms;
+                var error = disk.Read(at, count, out var ms);
                 if (ct.IsCancellationRequested) break;
                 if (Native.IsDisconnected(error)) { r.Disconnected = true; tone = 'x'; break; }
                 var hung = error == 995 || error == 0 && ms > hang;
@@ -113,24 +121,25 @@ public static class FullAudit
                     tone = 'x'; continue;
                 }
                 if (error != 0) continue;
-                moved += count; latest = count / 1e3 / Math.Max(ms, .001);
+                var mbps = count / 1e3 / Math.Max(ms, .001);
                 var blank = kind == DiskKind.Hdd && !disk.Data[..count].ContainsAnyExcept((byte)0); if (blank) r.Zeros += count;
-                if (IsHollow(kind, latest, blank)) { hollow += count; continue; }
+                if (IsHollow(kind, mbps, blank)) { hollow += count; if (realMs > 0 || empty) Tell(i, at); continue; }
                 good.Add((at, count, ms, busy));
-                if (!hung) rate = .98 * rate + .02 * latest;
-                var now = Now(); if (now - told < .5) continue; told = now;
-                report(new("Varrendo o disco", 100.0 * i / Slices, latest, moved / 1e3 / Math.Max(spent, .001), at, disk.Size, Math.Max(0, expected * (Slices - i) / Slices)) { Slow = r.Stalls + r.BusyStalls, SlowBusy = r.BusyStalls, Areas = speeds.Found });
+                if (!hung) rate = .98 * rate + .02 * mbps;
+                if (realMs > 0 || empty) Tell(i, at); // antes da primeira parte fechar, não tem o que mostrar
                 if (!r.Whole && at + Block < stop && Now() - began > 4 * Math.Max(share, .2)) break; // não deixa um pedaço lento comer o tempo dos outros
             }
             // O pulo da cabeça faz a primeira resposta vazia parecer leitura de verdade. Se a parte está quase toda vazia, nada nela conta como lido.
             var solid = good.Sum(x => (long)x.Count);
-            if (hollow >= solid && hollow > 0) { r.Hollow += hollow + solid; if (tone == 'o') tone = 'v'; }
+            if (hollow >= solid && hollow > 0) { empty = true; r.Hollow += hollow + solid; if (tone == 'o') tone = 'v'; }
             else if (solid > 0)
             {
                 r.Hollow += hollow; r.Read += solid; r.RealSlices++;
                 foreach (var x in good) { speeds.Add(x.At, x.Count, x.Ms, x.Busy); realMs += x.Ms; }
+                empty = false; latest = solid / 1e3 / Math.Max(.001, good.Sum(x => x.Ms)); low = Math.Min(low, latest); high = Math.Max(high, latest);
             }
             if (ct.IsCancellationRequested) break;
+            if (empty || realMs > 0) Tell(i + 1, Math.Min(stop, disk.Size - 1));
             r.Slices = i + 1; var c = (int)((long)i * MapCells / Slices);
             if ("-vol x".IndexOf(tone) > "-vol x".IndexOf(map[c])) { map[c] = tone; cell(c, tone switch { 'x' => "bad", 'l' => "slow", 'v' => "skip", _ => "ok" }); }
         }
@@ -179,14 +188,14 @@ public static class FullAudit
         string N(long n, string one, string many) => n == 1 ? "1 " + one : $"{n:N0} {many}";
         steps.Add(new("Teste interno do disco", a.SelfTest switch { true => "ok", false => "ruim", _ => "pulado" }, a.SelfTest switch { true => "Passou no teste interno curto.", false => "O teste interno do disco encontrou erro.", _ => a.SelfWhy ?? "Não rodou." }));
         if (q is not null) steps.Add(new(q.Wrote ? "Ler e gravar em ordem sorteada" : "Ler em ordem sorteada", Culprit.Failed(q) ? "ruim" : q.Clean ? "ok" : "atencao",
-            $"{q.Visits:N0} paradas em {q.Regions} regiões. " + (q.Clean ? "Nenhum erro e nenhuma travada." : $"{N(q.Stalls, "travada", "travadas")} (a pior de {q.WorstMs / 1000:0.#} s), {N(q.Errors, "erro", "erros")} e {N(q.Mismatches, "dado trocado", "dados trocados")}." + (q.Disconnected ? " O disco sumiu do Windows." : ""))));
+            $"{q.Visits:N0} paradas em {q.Regions} regiões. " + Unread(q.Hollow ? q.Visits - q.RealVisits : 0, q.Visits) + (q.Clean ? "Nenhum erro e nenhuma travada." : $"{N(q.Stalls, "travada", "travadas")} (a pior de {q.WorstMs / 1000:0.#} s), {N(q.Errors, "erro", "erros")} e {N(q.Mismatches, "dado trocado", "dados trocados")}." + (q.Disconnected ? " O disco sumiu do Windows." : ""))));
         steps.Add(w is null ? new("Varredura do disco", "pulado", "Não precisou: o defeito já estava provado.") : new("Varredura do disco", w.Failed ? "ruim" : w.Stalls > 0 || w.Areas.Any(x => x.Again == true) || w.Slices < Slices ? "atencao" : "ok",
             (w.Whole ? $"Li o disco inteiro, a {w.Mbps:N0} MB/s. " : Empty(w) ? $"Passei por {w.Slices:N0} de 1.000 partes, mas o HD só leu o prato em {w.RealSlices:N0}: o resto está vazio e ele responde sem ler. "
                 : $"Li {100 * w.Coverage:0.#}% do disco, passando por {w.Slices:N0} de 1.000 partes, a {w.Mbps:N0} MB/s. ")
             + (w.Bad + w.Flaky + w.Stalls == 0 && !w.Disconnected ? "Nenhum ponto falhou." : $"{N(w.Bad, "ponto não leu", "pontos não leram")}, {N(w.Flaky, "leu só na segunda vez", "leram só na segunda vez")} e {N(w.Stalls, "travada", "travadas")}.")
             + (w.Areas.Count(x => x.Again == true) is > 0 and var slow ? $" {N(slow, "trecho continua lento", "trechos continuam lentos")}." : "")));
         steps.Add(st is null ? new("Pontos aleatórios sem parar", "pulado", "Não precisou: o defeito já estava provado.") : new("Pontos aleatórios sem parar", !Steady(st) ? "ruim" : st.Clean ? "ok" : "atencao",
-            $"{st.Reads:N0} leituras em {st.Ran / 60:0.#} min. " + (st.Clean ? "Nenhum problema." : $"{N(st.Failed, "falha", "falhas")}, {N(st.Hangs, "travada", "travadas")} e {N(st.Mismatches, "dado trocado", "dados trocados")}.")));
+            $"{st.Reads:N0} leituras em {st.Ran / 60:0.#} min. " + Unread(st.Instant, st.Reads) + (st.Clean ? "Nenhum problema." : $"{N(st.Failed, "falha", "falhas")}, {N(st.Hangs, "travada", "travadas")} e {N(st.Mismatches, "dado trocado", "dados trocados")}.")));
         steps.Add(new("SMART antes e depois", a.Grew.Count > 0 ? "ruim" : a.SmartAfter ? "ok" : "pulado", a.Grew.Count > 0 ? string.Join(". ", a.Grew.Select(x => x.Title)) + "." : a.SmartAfter ? "Nenhum indicador de defeito subiu durante a auditoria." : "O disco ou o adaptador não deixou comparar."));
         a.Steps = steps;
 
@@ -213,6 +222,8 @@ public static class FullAudit
     /// <summary>Nenhum HD lê o prato a mais de 300 MB/s. Numa porta mais lenta a resposta pronta não passa disso, mas aí ela vem só com zeros e no limite da porta.</summary>
     internal const double HollowAny = 300, HollowBlank = 240;
     internal static bool IsHollow(DiskKind kind, double mbps, bool blank) => kind == DiskKind.Hdd && (mbps > HollowAny || mbps > HollowBlank && blank);
+    /// <summary>Quando boa parte das leituras não saiu do prato, diz isso junto: elas só provam a conexão.</summary>
+    internal static string Unread(long? hollow, long all) => hollow is { } n && n * 10 > all ? $"Em {n:N0} o HD respondeu sem ler o prato, porque a área está vazia: nelas, só a conexão foi testada. " : "";
     /// <summary>Num USB antigo tudo chega devagar: não dá pra saber se os zeros vieram do prato.</summary>
     private static bool Blurry(SweepResult w) => w.Mbps is > 0 and < 60 && w.Zeros > w.Read / 4;
     /// <summary>Em disco grande, 5% não cabe no tempo. Um pedaço de cada uma das 1.000 partes, somando 100 GB, já é amostra boa.</summary>

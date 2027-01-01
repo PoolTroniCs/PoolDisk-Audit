@@ -12,6 +12,8 @@ public abstract class RawSource
     private long _windowAt = -1, _hurtAt = -1; private int _windowLength; private bool _windowBad;
 
     public abstract long Size { get; }
+    /// <summary>É um HD, que responde área vazia sem ler o prato.</summary>
+    public virtual bool Platter => false;
     /// <summary>Tenta cada pedacinho de um trecho ruim. Na busca fica desligado, senão um disco ruim levaria dias.</summary>
     public bool Patient { get; set; }
     /// <summary>Disco nas últimas ou cópia incompleta: não sai lendo pontos sorteados só pra dar diagnóstico.</summary>
@@ -159,6 +161,7 @@ internal sealed class DiskSource(DiskInfo disk, CancellationToken ct) : RawSourc
 {
     private readonly SturdyDisk _disk = new(disk, ct); private int _falls;
     public override long Size => disk.Size;
+    public override bool Platter => disk.Kind == DiskKind.Hdd;
     protected override int ReadAligned(long at, Span<byte> data)
     {
         var error = _disk.Read(at, data);

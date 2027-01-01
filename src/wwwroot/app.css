@@ -240,6 +240,8 @@ pre{max-height:210px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;b
 
 /* Velocidade contra a esperada */
 #rhythm{--r:var(--good);display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 16px;align-items:center;margin-bottom:14px;padding:12px 14px;border:1px solid color-mix(in srgb,var(--r) 45%,transparent);border-radius:8px;background:color-mix(in srgb,var(--r) 8%,transparent)}
+#headline .blank{font-size:.45em}
+#hollowNote{margin:0 0 14px;color:var(--dim);font:14px/1.45 "Segoe UI",sans-serif}
 #rhythm.pouco{--r:var(--care)}#rhythm.muito{--r:var(--bad)}#rhythm.pc{--r:#93a1c4}
 #rhythmNow{font:700 40px/1 Bahnschrift,"Segoe UI",sans-serif;color:var(--r);font-variant-numeric:tabular-nums}
 #rhythmTitle{display:block;color:var(--r);font-size:16px}#rhythmText{color:var(--dim);font:14px/1.4 "Segoe UI",sans-serif}

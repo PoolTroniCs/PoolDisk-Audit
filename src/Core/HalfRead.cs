@@ -17,6 +17,9 @@ public sealed class HalfRead
     public List<long> BadAt { get; set; } = [];
     public int Slow { get; set; }
     public double Seconds { get; set; }
+    /// <summary>Do total, o que foi área vazia respondida sem ler o prato.</summary>
+    public long HollowBytes { get; set; }
+    public double HollowSeconds { get; set; }
     public double Min { get; set; }
     public double Max { get; set; }
     /// <summary>Ritmo dos últimos pedaços bons: sem isso, parar dentro de um trecho lento faria ele parecer normal.</summary>

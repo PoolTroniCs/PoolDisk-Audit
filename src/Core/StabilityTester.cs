@@ -26,7 +26,7 @@ public static class StabilityTester
         }
 
         read(0, Small); // acorda o disco; não conta
-        double start = clock(), skipped = 0, lastTime = 0; long bytes = 0, lastBytes = 0;
+        double start = clock(), skipped = 0, lastTime = 0, ms0 = 0, ms1 = 0, low = double.MaxValue, high = 0; long bytes = 0, fresh = 0; // ms0 e bytes: tudo; ms1 e fresh: desde o último aviso
         for (var i = 0; ; i++)
         {
             if (rest is not null) skipped += rest.Wait(ct);
@@ -44,7 +44,8 @@ public static class StabilityTester
             if (error != 0) { result.Failed++; Paint(at, "bad"); }
             else
             {
-                bytes += count;
+                // Achar a trilha e ler leva vários ms: muito menos que isso, o HD respondeu sem ler o prato.
+                if (kind == DiskKind.Hdd && ms < (count > Small ? 4 : 1)) result.Instant++; else { bytes += count; fresh += count; ms0 += ms; ms1 += ms; }
                 if (ms > hangMs) { result.Hangs++; result.WorstMs = Math.Max(result.WorstMs, ms); Paint(at, "slow"); } else Paint(at, "ok");
                 // De vez em quando lê de novo o mesmo lugar: tem que vir igual.
                 if (i % 8 == 0 && read(at, count) is { Error: 0 } second && second.Hash != hash && !ct.IsCancellationRequested)
@@ -52,8 +53,10 @@ public static class StabilityTester
                     if (read(at, count) is { Error: 0 } third && third.Hash == hash) { result.Mismatches++; Paint(at, "bad"); }
             }
             if (now - lastTime < .5) continue;
-            report(new("Testando a conexão", 100 * now / seconds, (bytes - lastBytes) / 1e6 / (now - lastTime), bytes / 1e6 / now, (long)(now * 1000), (long)(seconds * 1000), seconds - now) { Reads = result.Reads });
-            (lastTime, lastBytes) = (now, bytes);
+            var speed = ms1 > 0 ? fresh / 1e3 / ms1 : 0; if (ms1 > 0) { low = Math.Min(low, speed); high = Math.Max(high, speed); }
+            report(new("Testando a conexão", 100 * now / seconds, speed, ms0 > 0 ? bytes / 1e3 / ms0 : 0, (long)(now * 1000), (long)(seconds * 1000), seconds - now)
+                { Reads = result.Reads, Solid = result.Instant > 0 ? result.Reads - result.Failed - result.Instant : null, Hollow = ms1 == 0 && result.Instant > 0, Low = high > 0 ? low : null, High = high > 0 ? high : null });
+            (lastTime, fresh, ms1) = (now, 0, 0);
         }
         return result;
     }

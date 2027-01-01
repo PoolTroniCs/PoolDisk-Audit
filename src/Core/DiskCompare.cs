@@ -18,7 +18,7 @@ public static class DiskCompare
         }
         static string N(double v) => v.ToString("N0"); static string Speed(double v) => $"{v:N0} MB/s"; static string Size(double v) => v >= 1e12 ? $"{v / 1e12:0.#} TB" : $"{v / 1e9:N0} GB";
         static string Kind(Report r) => r.Disk.Kind switch { DiskKind.Hdd => "HDD", DiskKind.Ssd => "SSD", DiskKind.Nvme => "NVMe", DiskKind.Flash => "Pendrive", _ => "Não sei" };
-        static double? Read(Report r) => r.Speed.Count > 0 ? r.Speed.Average(p => p.Mbps) : null;
+        static double? Read(Report r) => SpeedGrade.Measure(r.Disk.Kind, r.Speed);
         static double? Write(Report r) => r.WriteMbps ?? (r.Erase is { Quick: false, WriteMbps: > 0 } e ? e.WriteMbps : null);
         static double? Errors(Report r) => r.Smart is { } s && (s.ReportedErrors ?? s.MediaErrors) is not null ? (s.ReportedErrors ?? 0) + (s.MediaErrors ?? 0) : null;
         var (la, lb) = (a.Verdict.Level, b.Verdict.Level); var known = la != Level.Desconhecido && lb != Level.Desconhecido;
@@ -29,7 +29,7 @@ public static class DiskCompare
         Row("Vida restante", a.Verdict.LifePercent, b.Verdict.LifePercent, 1, v => $"{v:0}%");
         rows.Add(new("Tipo", Kind(a), Kind(b), 0));
         Row("Tamanho", a.Disk.Size, b.Disk.Size, 1, Size, .02);
-        Row("Leitura média", Read(a), Read(b), 1, Speed, .1);
+        Row("Velocidade de leitura", Read(a), Read(b), 1, Speed, .1);
         Row("Gravação", Write(a), Write(b), 1, Speed, .1);
         Row("Tempo ligado", a.Smart?.Hours, b.Smart?.Hours, -1, v => N(v) + " h", .1);
         Row("Total gravado", a.Smart?.WrittenTb, b.Smart?.WrittenTb, 0, v => $"{v:N1} TB");

@@ -31,7 +31,7 @@ public static class SpeedGrade
     /// <summary>Um número só por disco. No HD, ignora o que ele respondeu sem ler o prato.</summary>
     public static double? Measure(DiskKind kind, IReadOnlyList<SpeedPoint> points)
     {
-        if (kind == DiskKind.Hdd) return points.Where(p => p.Mbps <= 300 && Curve.ContainsKey(p.Position)).OrderBy(p => p.Position).Select(p => (double?)(p.Mbps / Curve[p.Position])).FirstOrDefault();
+        if (kind == DiskKind.Hdd) return points.Where(p => p.Real(kind) && Curve.ContainsKey(p.Position)).OrderBy(p => p.Position).Select(p => (double?)(p.Mbps / Curve[p.Position])).FirstOrDefault();
         return points.Count == 0 ? null : points.Select(p => p.Mbps).Order().ElementAt(points.Count / 2);
     }
 
@@ -49,7 +49,7 @@ public static class SpeedGrade
 
     public static List<int> Dips(DiskKind kind, IReadOnlyList<SpeedPoint> points)
     {
-        var list = points.Where(p => kind != DiskKind.Hdd || p.Mbps <= 300).OrderBy(p => p.Position).ToList(); var dips = new List<int>();
+        var list = points.Where(p => p.Real(kind)).OrderBy(p => p.Position).ToList(); var dips = new List<int>();
         for (var i = 1; i + 1 < list.Count; i++) if (list[i].Mbps < .6 * Math.Min(list[i - 1].Mbps, list[i + 1].Mbps)) dips.Add(list[i].Position);
         return dips;
     }

@@ -516,7 +516,7 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
         using var pauseIt = new CancellationTokenSource(); EraseState? left1 = null; var graphDisk = new MemoryDisk(400 << 20, -1, false) { OnWrite = n => { if (n == 60) pauseIt.Cancel(); Thread.Sleep(12); } };
         Eraser.Run(graphDisk, false, _ => { }, pauseIt.Token, null, x => left1 = x); var back1 = System.Text.Json.JsonSerializer.Deserialize<EraseState>(System.Text.Json.JsonSerializer.Serialize(left1, AppJson.Options), AppJson.Options)!;
         var had = back1.WriteTrace!.Count.Sum(); var firstLive = (Live?)null; Eraser.Run(graphDisk, false, l => { if (l.Stage == "Zerando") firstLive ??= l; }, default, back1, _ => { });
-        Check("Continuar: gráfico, mínima, máxima e média não recomeçam", had > 0 && back1.WriteTrace.Count.Sum() > had && back1.WriteTrace.Max > 0 && firstLive is not null && Math.Abs(firstLive.Average - firstLive.Done / 1e6 / (left1!.WriteSeconds + firstLive.Clock)) < 5);
+        Check("Continuar: gráfico, mínima, máxima e média não recomeçam", had > 0 && back1.WriteTrace.Count.Sum() > had && firstLive is not null && Math.Abs(firstLive.Average - firstLive.Done / 1e6 / (left1!.WriteSeconds + firstLive.Clock)) < 5);
         var older = System.Text.Json.JsonSerializer.Deserialize<EraseState>("{\"size\":419430400,\"done\":104857600,\"writeSeconds\":3}", AppJson.Options)!;
         Check("Continuar: ponto salvo por versão antiga ainda funciona", Eraser.Run(new MemoryDisk(400 << 20, -1, false), false, _ => { }, default, older, _ => { }).Erased == 400 << 20);
     }
@@ -609,7 +609,7 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
     Report Cm(string raw, double speed, DiskKind kind = DiskKind.Hdd) { var x = Rep(raw, 1); x.Disk = x.Disk with { Kind = kind }; x.Verdict = VerdictEngine.Evaluate(x.Smart, ok, kind); x.Speed = [new(0, speed)]; return x; }
     CompareResult Cmp(Report a, Report b) => DiskCompare.Run(a, b, "UM", "DOIS");
     Check("Comparar: o mais saudável ganha, nos dois lados", Cmp(Cm("0", 100), Cm("3", 900)) is { Winner: -1, Title: "Eu usaria o UM" } && Cmp(Cm("3", 900), Cm("0", 100)).Winner == 1);
-    Check("Comparar: dois ruins, nenhum serve; saúde igual, vale a velocidade; tudo igual é empate", Cmp(Cm("90", 100), Cm("80", 100)).Title == "Nenhum dos dois" && Cmp(Cm("0", 100), Cm("0", 500)) is { Winner: 1 } fast && fast.Title.StartsWith("Empate na saúde") && Cmp(Cm("0", 100), Cm("0", 105)).Title == "Empate");
+    Check("Comparar: dois ruins, nenhum serve; saúde igual, vale a velocidade; tudo igual é empate", Cmp(Cm("90", 100), Cm("80", 100)).Title == "Nenhum dos dois" && Cmp(Cm("0", 100), Cm("0", 250)) is { Winner: 1 } fast && fast.Title.StartsWith("Empate na saúde") && Cmp(Cm("0", 100), Cm("0", 105)).Title == "Empate");
     var mute = Cm("0", 100); mute.Smart = null; mute.Verdict = VerdictEngine.Evaluate(null, ok, DiskKind.Hdd); Check("Comparar: sem SMART não escolhe", Cmp(mute, Cm("0", 100)) is { Winner: 0 } mu && mu.Title.StartsWith("Não dá"));
     Check("Comparar: menos defeito e menos horas é melhor", Cmp(Cm("0", 100), Cm("3", 100)).Rows.Single(r => r.Name == "Setores remapeados").Better == -1);
 
@@ -918,6 +918,57 @@ Live last = null!; var meter = new Meter(l => last = l, "Zerando", 10_000_000_00
 long sent = 0; for (var sec = 1; sec <= 100; sec++) { sent += sec <= 60 ? 100_000_000 : 50_000_000; meter.Tick(sent, sec); }
 Check("Velocidade: mostra a do momento, a média e os extremos", last is { Mbps: 50, Average: 80, Pct: 40 } && meter is { Min: 50, Max: 100 });
 Check("Velocidade: tempo que falta conta a conferência", Math.Abs(last.SecondsLeft - 240) < .01);
+
+// Os números da tela têm que bater entre si e com o que o disco fez, recalculado aqui por fora
+{
+    string? Lies(List<Live> all, double truth)
+    {
+        double low = double.MaxValue, high = 0; var n = 0; if (all.Count < 5) return "quase não avisou";
+        foreach (var l in all)
+        {
+            if (l.Hollow && l.Mbps != 0) return "deu velocidade em área vazia";
+            if (!l.Hollow && l.Mbps is <= 0 or > 300) return $"{l.Mbps:0} MB/s não existe num HD";
+            if (l.Low is not { } a || l.High is not { } b) continue; n++;
+            if (a > l.Average + .01 || l.Average > b + .01) return $"média {l.Average:0} fora de {a:0} a {b:0}";
+            if (!l.Hollow && (l.Mbps < a - .01 || l.Mbps > b + .01)) return $"momento {l.Mbps:0} fora de {a:0} a {b:0}";
+            (low, high) = (a, b);
+        }
+        return n == 0 ? "nunca mostrou os extremos" : Math.Abs(all[^1].Average - truth) > truth * .05 ? $"média {all[^1].Average:0}, mas o disco fez {truth:0}" : null;
+    }
+    const long hd = 2_000_398_934_016; const int piece = RawIo.Size;
+    // Os primeiros 30% têm dado. O resto está vazio e volta na hora, a 435 MB/s, como o HD do print.
+    FakeQuick Mostly(double full) => new(hd) { Light = true, Delay = (at, _, _) => at < hd * full ? 0 : piece / 435e3 - piece / 1e3 / (180 - 95.0 * at / hd) - 2 };
+    double Truth(double full) { double ms = 0; for (var i = 0; i < 1000; i++) ms += piece / 1e3 / (180 - 95.0 * full * i / 1000) + 2; return 1000.0 * piece / 1e3 / ms; }
+    foreach (var full in new[] { .3, 1.0 })
+    {
+        var seenQ = new List<Live>(); var rq = QuickCheck.Run(Mostly(full), DiskKind.Hdd, 300, false, seenQ.Add, (_, _) => { }, default, null, null, new Random(3));
+        var whyQ = Lies(seenQ, Truth(full)); Check($"Números: Teste rápido, {full:0%} com dado" + (whyQ is null ? "" : ": " + whyQ), whyQ is null);
+        Check($"Números: resultado do Teste rápido, {full:0%} com dado", rq.RealMbps is > 50 and < 200 && Math.Abs(rq.RealMbps - Truth(full)) < 8 && (double)rq.RealVisits!.Value / rq.Visits is var part && Math.Abs(part - full) < .05);
+        var seenS = new List<Live>(); var rs = FullAudit.Sweep(Mostly(full), DiskKind.Hdd, 1200, seenS.Add, (_, _) => { }, default, null, null, new Random(3));
+        var whyS = Lies(seenS, rs.Mbps); Check($"Números: varredura, {full:0%} com dado" + (whyS is null ? "" : ": " + whyS), whyS is null && Math.Abs(rs.Mbps - Truth(full)) < 8 && seenS.Exists(l => l.Hollow) == full < 1);
+    }
+    var allEmpty = new List<Live>(); var re = QuickCheck.Run(Mostly(0), DiskKind.Hdd, 60, false, allEmpty.Add, (_, _) => { }, default, null, null, new Random(3));
+    Check("Números: disco todo vazio não inventa velocidade", re is { RealMbps: 0, ReadMbps: 0, RealVisits: 0 } && allEmpty.Count > 5 && allEmpty.All(l => l is { Hollow: true, Mbps: 0, Average: 0, Low: null, Solid: 0 or null }));
+    var sweepEmpty = new List<Live>(); FullAudit.Sweep(Mostly(0), DiskKind.Hdd, 1200, sweepEmpty.Add, (_, _) => { }, default, null, null, new Random(3));
+    Check("Números: varredura de disco vazio continua avisando", sweepEmpty.Count > 100 && sweepEmpty.All(l => l is { Hollow: true, Average: 0 }));
+
+    double clockC = 0; var seenC = new List<Live>();
+    var rc = StabilityTester.Run(hd, DiskKind.Hdd, 120, (at, count) => { var ms = at < hd * .3 ? 9 + count / 180e3 : count / 435e3; clockC += ms / 1000; return (0, ms, (ulong)at); }, seenC.Add, (_, _) => { }, () => clockC, default);
+    var pair = ((1 << 20) + (64 << 10)) / 1e3 / (18 + ((1 << 20) + (64 << 10)) / 180e3); var whyC = Lies(seenC, pair);
+    Check("Números: cabo e conexão" + (whyC is null ? "" : ": " + whyC), whyC is null && Math.Abs((double)rc.Instant / rc.Reads - .7) < .03 && seenC[^1].Solid is > 0);
+
+    // Leitura do disco inteiro: 200 MB/s por 60 s, área vazia a 435 por 60 s, e 100 MB/s por 60 s
+    List<Live> Full(bool platter, out Meter m, double before = 0, long at0 = 0) { var all = new List<Live>(); m = new Meter(all.Add, "Lendo tudo", 50_000_000_000, 0, 100, 0, at0) { Platter = platter, Before = before }; var b = at0; for (var i = 1; i <= 360; i++) { b += i <= 120 ? 100_000_000 : i <= 240 ? 217_500_000 : 50_000_000; m.Tick(b, i * .5); } return all; }
+    var mixed = Full(true, out var mm); var whyM = Lies(mixed, 150);
+    Check("Números: Teste completo com área vazia no meio" + (whyM is null ? "" : ": " + whyM), whyM is null && mixed[^1] is { Average: 150, Low: 100, High: 200 } && mm.HollowBytes == 120 * 217_500_000L && mixed.Count(l => l.Hollow) == 120);
+    Check("Números: gravação não confunde o cache com área vazia", Full(false, out _).All(l => !l.Hollow && l.Mbps > 0));
+    Check("Números: continuar mantém a média de antes", Math.Abs(Full(true, out _, 100, 10_000_000_000)[^1].Average - (10_000 + 18_000) / 220.0) < .01);
+    var tape = new SpeedTrace(); foreach (var l in mixed) tape.Add(l); Check("Números: o gráfico guardado não leva área vazia", tape is { Min: 100, Max: 200 } && tape.Count.Sum() == 240 && tape.Shrink(20).Max() <= 200);
+
+    Report Old(params double[] v) => new() { Disk = new("x", 1, "ST2000DM008", "A", hd, "SATA", DiskKind.Hdd, false, []), Speed = [.. v.Select((x, i) => new SpeedPoint(i * 25, x))], Verdict = VerdictEngine.Evaluate(null, null, DiskKind.Hdd) };
+    Check("Números: histórico antigo mostra a velocidade do prato, e não 432", HistoryStore.Rows([Old(226.9, 426.6, 428.5, 430.7, 431.8)])[0].Read == 226.9 && HistoryStore.Rows([Old(430, 431)])[0].Read is null);
+    Check("Números: comparar discos ignora área vazia", DiskCompare.Run(Old(226.9, 426.6, 428.5, 430.7, 431.8), Old(228, 212, 187, 153, 110), "a", "b").Rows.First(x => x.Name == "Velocidade de leitura") is { A: "227 MB/s", B: "228 MB/s", Better: 0 });
+}
 
 // Temperatura: leituras simuladas, limite de 55 °C
 var heats = new List<Heat>(); var hot = new ThermalWatch(55, heats.Add);

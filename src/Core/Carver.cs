@@ -72,7 +72,7 @@ public static class Carver
     public static CarveResult Run(RawSource s, Action<Live> report, Action<int, string> cell, CancellationToken ct, HeatPause? rest = null, CarveResult? state = null, Action<CarveResult>? save = null)
     {
         var result = state ?? new CarveResult { Size = s.Size }; result.Stopped = false;
-        var meter = new Meter(report, "Buscando arquivos", s.Size, 0, 100, 0, result.Read);
+        var meter = new Meter(report, "Buscando arquivos", s.Size, 0, 100, 0, result.Read) { Platter = s.Platter };
         var resumed = result.Read; var map = result.Map.ToCharArray(); var saved = Environment.TickCount64;
         for (var i = 0; i < Cells; i++) if (map[i] != '-') cell(i, map[i] == 'x' ? "bad" : map[i] == 'o' ? "ok" : "skip");
         var block = new byte[4 << 20]; long skip = result.Skip; int current = (int)Math.Min(Cells - 1, (double)result.Read / s.Size * Cells); bool bad = map[current] == 'x', data = map[current] == 'o';
@@ -135,7 +135,7 @@ public static class Carver
     public static void Sample(RawSource s, LeftoverResult r, Action<Live> report, Action<int, string> cell, CancellationToken ct)
     {
         const int size = 64 << 10; var d = new byte[size]; var points = (int)Math.Clamp(s.Size / size, 1, Leftovers.Points); var random = new Random();
-        var meter = new Meter(report, "Procurando restos", (long)points * size, 0, 100); bool bad = false, data = false; var current = 0; var part = (double)s.Size / points;
+        var meter = new Meter(report, "Procurando restos", (long)points * size, 0, 100) { Platter = s.Platter }; bool bad = false, data = false; var current = 0; var part = (double)s.Size / points;
         try
         {
             for (var i = 0; i < points; i++)

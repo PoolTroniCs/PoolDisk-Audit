@@ -60,5 +60,5 @@ public static class TwoWay
     }
 
     /// <summary>As cinco medidas vieram mesmo do prato: área vazia responde rápido demais.</summary>
-    private static bool Real(List<SpeedPoint> speed) => speed.Count == 5 && speed.Find(p => p.Position == 0) is { Mbps: > 0 and <= 300 } top && speed.All(p => p.Mbps > 0 && p.Mbps <= top.Mbps * 1.06);
+    private static bool Real(List<SpeedPoint> speed) => speed.Count == 5 && speed.Find(p => p.Position == 0) is { Mbps: > 0 and <= 300 } top && speed.All(p => !p.Hollow && p.Mbps > 0 && p.Mbps <= top.Mbps * 1.06);
 }

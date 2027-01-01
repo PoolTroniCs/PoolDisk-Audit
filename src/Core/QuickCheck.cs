@@ -16,6 +16,8 @@ public sealed class QuickResult
     /// <summary>Quantas vezes parou numa região pra testar, e em quantas regiões diferentes.</summary>
     public int Visits { get; set; }
     public int Regions { get; set; }
+    /// <summary>Em quantas paradas ele leu ou gravou mesmo no prato. Nulo em testes antigos.</summary>
+    public int? RealVisits { get; set; }
     public double ReadMbps { get; set; }
     public double WriteMbps { get; set; }
     public int ReadErrors { get; set; }
@@ -81,6 +83,8 @@ public static class QuickCheck
         var states = new Dictionary<int, string>(); var seen = new HashSet<int>(); var marks = new List<(long At, bool Hang)>();
         var reads = new List<double>(); var writes = new List<double>(); Pending? pending = null;
         double start = disk.Clock, skipped = 0, told = 0, latest = 0, spent = 0; long moved = 0; var wrote = 0;
+        // O que aparece ao vivo: a velocidade do momento, a média, a menor e a maior saem sempre das mesmas paradas.
+        double shownMs = 0, low = double.MaxValue, high = 0; long shown = 0; bool empty = false, solid = false; r.RealVisits = 0;
 
         void Paint(int zone, string state)
         {
@@ -93,7 +97,7 @@ public static class QuickCheck
         void Tell()
         {
             var now = Now(); if (now - told < .5) return; told = now;
-            report(new(write ? "Lendo e gravando" : "Lendo pontos", Math.Min(100, 100 * now / seconds), latest, reads.Count == 0 ? 0 : reads.Average(), (long)(Math.Min(now, seconds) * 1000), (long)(seconds * 1000), Math.Max(0, seconds - now)) { Reads = r.Visits, Slow = r.Stalls, SlowBusy = r.BusyStalls });
+            report(new(write ? "Lendo e gravando" : "Lendo pontos", Math.Min(100, 100 * now / seconds), empty ? 0 : latest, shownMs > 0 ? shown / 1e3 / shownMs : 0, (long)(Math.Min(now, seconds) * 1000), (long)(seconds * 1000), Math.Max(0, seconds - now)) { Reads = r.Visits, Solid = r.Hollow ? r.RealVisits : null, Hollow = empty, Low = high > 0 ? low : null, High = high > 0 ? high : null, Slow = r.Stalls, SlowBusy = r.BusyStalls });
         }
         void Stall(long at, double ms, bool isHang, bool isWrite)
         {
@@ -116,9 +120,11 @@ public static class QuickCheck
         // Compara com as outras regiões. O começo de um HD é até 2,5 vezes mais rápido que o final, por isso a folga.
         void Rate(List<double> all, long at, double total, int good, bool isWrite, bool hung)
         {
-            if (good < Blocks || hung || total <= 0) return;
-            var mbps = visit / 1e3 / total; latest = mbps;
-            if (!isWrite && FullAudit.IsHollow(kind, mbps, mbps > FullAudit.HollowBlank && !disk.Data[..Block].ContainsAnyExcept((byte)0))) { r.Hollow = true; return; }
+            if (good < Blocks || total <= 0) return;
+            var mbps = visit / 1e3 / total;
+            if (!isWrite && FullAudit.IsHollow(kind, mbps, mbps > FullAudit.HollowBlank && !disk.Data[..Block].ContainsAnyExcept((byte)0))) { r.Hollow = empty = true; moved -= visit; spent -= total; return; }
+            (empty, solid, latest) = (false, true, mbps); shown += visit; shownMs += total; low = Math.Min(low, mbps); high = Math.Max(high, mbps);
+            if (hung) return;
             if (all.Count >= 5 && !(isWrite && kind != DiskKind.Hdd) && mbps < .25 * all.Order().ElementAt(all.Count / 2)) { Stall(at, total, false, isWrite); return; }
             all.Add(mbps);
         }
@@ -177,11 +183,13 @@ public static class QuickCheck
                     }
                     Rate(writes, at, total, good, true, r.Stalls + r.BusyStalls != had); wrote++;
                     // Vai pra outra ponta do disco antes de conferir, pra ler do prato e não da memória do disco.
+                    var (bytesBefore, msBefore) = (moved, spent);
                     if (!r.Disconnected && !ct.IsCancellationRequested) for (var i = 0; i < Blocks * 2 && !Over(); i++) Step((zone < Regions / 2 ? disk.Size - visit * 2 : 0) / 4096 * 4096 + i * (long)Block, false, out _);
+                    if (spent > msBefore && FullAudit.IsHollow(kind, (moved - bytesBefore) / 1e3 / (spent - msBefore), false)) (moved, spent) = (bytesBefore, msBefore);
                     Settle();
                 }
                 if (ct.IsCancellationRequested) break;
-                r.Visits++; seen.Add(zone); if (!r.Disconnected) Paint(zone, "ok");
+                r.Visits++; if (solid) r.RealVisits++; solid = false; seen.Add(zone); if (!r.Disconnected) Paint(zone, "ok");
             }
         }
         r.Regions = seen.Count; r.Ran = Math.Min(Now(), seconds); r.Stopped = ct.IsCancellationRequested;

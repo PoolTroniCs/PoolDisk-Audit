@@ -99,6 +99,8 @@ public sealed class StabilityResult
     public double Seconds { get; set; }
     public double Ran { get; set; }
     public long Reads { get; set; }
+    /// <summary>Leituras que o HD respondeu sem ler o prato, porque a área está vazia.</summary>
+    public long Instant { get; set; }
     public int Failed { get; set; }
     /// <summary>Vezes que o disco ficou travado antes de responder.</summary>
     public int Hangs { get; set; }
@@ -181,7 +183,11 @@ public sealed class EraseResult
     public double? ReadMbps { get; set; }
 }
 
-public sealed record SpeedPoint(int Position, double Mbps);
+/// <summary>Hollow: o HD respondeu sem ler o prato, então não é velocidade dele.</summary>
+public sealed record SpeedPoint(int Position, double Mbps, bool Hollow = false)
+{
+    public bool Real(DiskKind kind) => kind != DiskKind.Hdd || !Hollow && Mbps <= FullAudit.HollowAny;
+}
 public sealed record Reason(Level Level, string Title, string Text);
 public sealed record Verdict(Level Level, int? Score, string Headline, string Advice, int? LifePercent, string? LifeText, List<Reason> Reasons);
 

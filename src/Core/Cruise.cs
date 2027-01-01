@@ -48,10 +48,10 @@ public sealed class SpeedGoal
         // A mediana, e não o recorde: uma medida fora da curva não pode virar cobrança.
         static double Middle(IEnumerable<double> x) { var o = x.Order().ToList(); return o[o.Count / 2]; }
         if (kind != DiskKind.Hdd) { var each = list.Select(r => SpeedGrade.Measure(kind, r.Speed)!.Value).ToList(); var m = Middle(each); return new() { Curve = [m, m, m, m, m], Source = source, Tolerance = tolerance }; }
-        var tops = list.SelectMany(r => r.Speed).Where(p => p is { Position: 0, Mbps: <= 300 }).Select(p => p.Mbps).ToList(); if (tops.Count == 0) return null;
+        var tops = list.SelectMany(r => r.Speed).Where(p => p.Position == 0 && p.Real(kind)).Select(p => p.Mbps).ToList(); if (tops.Count == 0) return null;
         var top = Middle(tops);
         // Área vazia que o HD responde sem ler o prato vem rápida demais: não entra na curva.
-        double Place(int at) => list.SelectMany(r => r.Speed).Where(p => p.Position == at && p.Mbps <= top * 1.06).Select(p => p.Mbps).ToList() is { Count: > 0 } real ? Middle(real) : top * SpeedGrade.Curve[at];
+        double Place(int at) => list.SelectMany(r => r.Speed).Where(p => p.Position == at && p.Real(kind) && p.Mbps <= top * 1.06).Select(p => p.Mbps).ToList() is { Count: > 0 } real ? Middle(real) : top * SpeedGrade.Curve[at];
         return new() { Curve = [top, Place(25), Place(50), Place(75), Place(100)], Source = source, Tolerance = tolerance };
     }
 }
@@ -102,7 +102,7 @@ public sealed class Cruise(SpeedGoal goal, DiskKind kind, string bus, long size,
         if (seconds < Enough) { _last = l.Clock; return l; }
         var speed = (l.Done - first.Done) / 1e6 / seconds;
         var expected = mapped ? goal.At((l.Done + first.Done) / 2.0 / size) : goal.Curve[4];
-        if (kind == DiskKind.Hdd && speed > 1.3 * goal.At(0)) { _last = l.Clock; return l with { Rhythm = new("ok", "Rápido demais pra ser o prato", "Essa área está vazia, e o HD responde sem ler. Não serve pra julgar a velocidade.", expected, 100) }; }
+        if (l.Hollow || kind == DiskKind.Hdd && speed > 1.3 * goal.At(0)) { _last = l.Clock; return l with { Rhythm = new("ok", "Área vazia: sem velocidade pra medir", "O HD responde sem ler o prato. Não serve pra julgar a velocidade.", expected, -1) }; }
         var ratio = speed / expected; var percent = (int)Math.Floor(100 * ratio);
         var limit = Math.Min(goal.Tolerance, writes ? .85 : 1) + (_level == "ok" ? 0 : .03); // só volta ao normal com folga, pra não ficar piscando
         var step = l.Clock - _last; _last = l.Clock;
@@ -142,8 +142,9 @@ public sealed class SpeedTrace
 
     public void Add(Live l)
     {
+        if (l.Hollow) return; // área vazia não tem velocidade
         var i = (int)Math.Clamp(Slices * l.Done / Math.Max(1, l.Total), 0, Slices - 1);
-        (Min, Max) = Count.All(c => c == 0) ? (l.Mbps, l.Mbps) : (Math.Min(Min, l.Mbps), Math.Max(Max, l.Mbps));
+        if (l is { Low: { } low, High: { } high }) (Min, Max) = Max == 0 ? (low, high) : (Math.Min(Min, low), Math.Max(Max, high));
         Sum[i] += l.Mbps; Count[i]++;
     }
     /// <summary>Resume em menos fatias, pra guardar no histórico.</summary>

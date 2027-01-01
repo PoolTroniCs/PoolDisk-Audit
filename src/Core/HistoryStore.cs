@@ -98,7 +98,7 @@ public sealed partial class HistoryStore(string folder)
     /// <summary>Mais novo primeiro.</summary>
     public static List<HistoryRow> Rows(IEnumerable<Report> list) => list.OrderByDescending(r => r.When).Select(r => new HistoryRow(
         r.When, r.Verdict.Level, r.Verdict.Score, r.Verdict.LifePercent, r.Smart?.Reallocated, r.Smart?.Pending, r.Smart?.Hours,
-        r.Speed.Count > 0 ? r.Speed.Max(p => p.Mbps) : null, r.WriteMbps, Leftovers.Certifies(r))).ToList();
+        r.Speed.Where(p => p.Real(r.Disk.Kind)).Select(p => (double?)p.Mbps).Max(), r.WriteMbps, Leftovers.Certifies(r))).ToList();
 
     /// <summary>Diz o que mudou de uma análise pra outra.</summary>
     public static List<Reason> Compare(Report before, Report now)

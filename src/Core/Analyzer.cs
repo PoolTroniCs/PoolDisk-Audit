@@ -25,7 +25,7 @@ public static class Analyzer
                 if (surface.Bad >= 2) { notes.Add("Pulei o teste de velocidade pra não forçar um disco com falha de leitura."); return; }
                 Stage("Medindo a velocidade", 72);
                 using var load = new LoadWatch(disk);
-                List<SpeedPoint> Read() => DiskTester.ReadSpeed(disk, p => send(new { type = "speed", id, p.Position, p.Mbps, pct = 72 + p.Position * 0.25 }), ct, load);
+                List<SpeedPoint> Read() => DiskTester.ReadSpeed(disk, p => send(new { type = "speed", id, p.Position, p.Mbps, hollow = !p.Real(kind), pct = 72 + p.Position * 0.25 }), ct, load);
                 load.Look(); speed = Read(); var busy = load.Look().Busy;
                 score = SpeedGrade.Grade(kind, disk.Bus, smart, disk.Size, speed, busy);
                 if (score is { Points: null or < 80 } or { Dips.Count: > 0 })
@@ -33,7 +33,7 @@ public static class Analyzer
                     // Lento de primeira pode ser só um momento ruim do PC: mede de novo e fica com o melhor de cada região.
                     Stage("Ficou lento: medindo de novo", 72); load.Look();
                     var again = Read(); busy = load.Look().Busy;
-                    speed = [.. speed.Select(p => again.Find(a => a.Position == p.Position) is { } a && a.Mbps > p.Mbps ? a : p)];
+                    speed = [.. speed.Select(p => again.Find(a => a.Position == p.Position) is { } a && (a.Real(kind) == p.Real(kind) ? a.Mbps > p.Mbps : a.Real(kind)) ? a : p)];
                     score = SpeedGrade.Grade(kind, disk.Bus, smart, disk.Size, speed, busy);
                 }
             }
@@ -45,8 +45,8 @@ public static class Analyzer
             notes.Add(speed.Count > 0 && speed.Max(p => p.Mbps) < 45
                 ? "Velocidade típica de USB 2.0: o limite parece ser a porta ou o adaptador, não o disco."
                 : "Ligado por USB: o adaptador pode limitar a velocidade.");
-        if (kind == DiskKind.Hdd && speed.Any(p => p.Mbps > 300))
-            notes.Add("Velocidade acima do que um HD consegue: ele respondeu áreas vazias sem ler o prato. Só o valor abaixo de 300 MB/s é real.");
+        if (kind == DiskKind.Hdd && speed.Any(p => !p.Real(kind)))
+            notes.Add("Nas áreas vazias o HD responde sem ler o prato, então lá não dá pra medir a velocidade. Só aparecem os valores das partes que ele leu de verdade.");
         if (smart is not null && surface is null) notes.Insert(0, "O veredito usa só o SMART, porque a superfície não foi testada.");
         return new Report { Disk = disk with { Kind = kind }, Smart = smart, Surface = surface, Speed = speed, SpeedScore = score, Notes = notes, Verdict = VerdictEngine.Evaluate(smart, surface, kind), Protected = disk.Bus is "USB" or "SD" ? FlashFormatter.WhyLocked(disk) : null };
     }

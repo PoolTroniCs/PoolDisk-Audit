@@ -68,7 +68,7 @@ public static class LostParts
     {
         var found = new List<Lost>(); var free = d.Style == "RAW" ? [new Gap(Mb, d.Size / Mb * Mb - Mb)] : d.Gaps; var skip = 0L;
         Lost? Try(long at, long end) { if (Look(io, at, end - at) is not { } x || found.Exists(f => f.Start == x.Start)) return null; found.Add(x); return x; }
-        var total = whole ? free.Sum(g => g.Length) : Math.Max(1, free.Sum(g => Math.Min(g.Length, 256 * Mb))); var meter = new Meter(report, "Procurando partição perdida", total, 0, 100); var gone = 0L;
+        var total = whole ? free.Sum(g => g.Length) : Math.Max(1, free.Sum(g => Math.Min(g.Length, 256 * Mb))); var meter = new Meter(l => report(l with { Mbps = 0, Average = 0, Low = null, High = null }), "Procurando partição perdida", total, 0, 100); var gone = 0L;
         foreach (var g in free)
         {
             var end = g.Start + g.Length; if (d.Style == "RAW") end = d.Size;

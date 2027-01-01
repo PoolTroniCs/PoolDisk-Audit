@@ -60,7 +60,7 @@ function receive(m) {
     case 'partLive': s.pct = m.pct; s.partLive = m.live; mirror(m.id, s, m.pct); if (m.step != null && s.part?.run) s.part.run.at = m.step; updateItem(m.id); if (m.id === current && tab === 'parts') { drawRun(s); drawGo(s); } return;
     case 'progress': s.stage = m.stage; s.live = null; s.partLive = null; if (m.step != null && s.part?.run) s.part.run.at = m.step; if (m.id === current) drawView(); break;
     case 'surface': if (m.index === 0 && !m.keep) s.cells = []; s.total = m.total; s.cells[m.index] = { state: m.state, at: performance.now() }; break;
-    case 'speed': s.stage = `Lendo a ${nf(m.mbps)} MB/s`; break;
+    case 'speed': s.stage = m.hollow ? 'Área vazia: sem velocidade pra medir' : `Lendo a ${nf(m.mbps)} MB/s`; break;
     case 'writeProgress': track(s, m.live); mirror(m.id, s, m.pct); break;
     case 'eraseProgress': {
       if (s.live && s.live.phase !== m.live.phase) s.cells = [];
@@ -278,14 +278,14 @@ const slices = 200;
 function track(s, live) {
   if (s.live?.stage !== live.stage || s.live.phase !== live.phase) {
     const old = live.phase === 1 ? null : s.trace?.[live.stage.toLowerCase()], kept = old?.count.some(n => n); // continuando: o gráfico volta de onde parou
-    s.graph = kept ? old.count.map((n, i) => n ? { sum: old.sum[i], n } : undefined) : []; s.range = kept ? [old.min, old.max] : null;
+    s.graph = kept ? old.count.map((n, i) => n ? { sum: old.sum[i], n } : undefined) : []; s.range = kept && old.max ? [old.min, old.max] : null; s.hollow = false;
   }
   if (live.rhythm?.level === 'muito' && !s.warned) { s.warned = true; chime('cuidado'); }
   if (live.rhythm?.level === 'ok') s.warned = false;
   s.live = live; s.stage = live.part ? `Auditoria, etapa ${live.part}: ${live.stage.toLowerCase()}` : live.phase ? `Estágio ${live.phase} de 2: ${live.phase === 1 ? 'apagando rápido' : live.stage.toLowerCase()}` : live.stage;
-  const i = Math.min(slices - 1, Math.floor(slices * live.done / live.total)), g = s.graph[i] ??= { sum: 0, n: 0 };
-  g.sum += live.mbps; g.n++;
-  s.range = s.range ? [Math.min(s.range[0], live.mbps), Math.max(s.range[1], live.mbps)] : [live.mbps, live.mbps];
+  const i = Math.min(slices - 1, Math.floor(slices * live.done / live.total)), g = s.graph[i] ??= { sum: 0, n: 0 }; if (live.hollow) s.hollow = true;
+  if (!live.hollow) { g.sum += live.mbps; g.n++; }
+  if (live.high != null) s.range = s.range ? [Math.min(s.range[0], live.low), Math.max(s.range[1], live.high)] : [live.low, live.high]; // das mesmas medidas da média
 }
 const span = sec => sec < 0 ? 'calculando' : sec >= 3600 ? `${Math.floor(sec / 3600)} h ${Math.floor(sec % 3600 / 60)} min` : sec >= 60 ? `${Math.round(sec / 60)} min` : 'menos de 1 min';
 const speedText = n => nf(n, n < 10 ? 1 : 0);
@@ -293,25 +293,32 @@ function drawLive(s) {
   const l = s.live;
   $('stageName').textContent = s.stage;
   drawPause(s); drawRhythm(s); drawKnock(s);
-  if (s.pause) $('headline').textContent = 'Pausado'; else $('headline').replaceChildren(speedText(l.mbps), el('small', 'MB/s'));
+  if (s.pause) $('headline').textContent = 'Pausado'; else if (l.hollow) $('headline').replaceChildren(el('span', 'Área vazia', 'blank')); else $('headline').replaceChildren(speedText(l.mbps), el('small', 'MB/s'));
   $('bar').firstElementChild.style.transform = `scaleX(${s.pct / 100})`;
+  $('hollowNote').hidden = !s.hollow;
+  const rate = v => v ? speedText(v) + ' MB/s' : '–', visits = l.stage.startsWith('Lendo');
   $('liveStats').replaceChildren(...[
-    ['Progresso', nf(Math.floor(s.pct * 10) / 10, 1) + '%'], ['Média', speedText(l.average) + ' MB/s'], ['Falta', span(l.secondsLeft)],
-    ['Mais lenta', speedText(s.range[0]) + ' MB/s'], ['Mais rápida', speedText(s.range[1]) + ' MB/s'], ...(l.slow ? [['Engasgos', nf(l.slow) + (l.slowBusy ? `, ${nf(l.slowBusy)} com PC ocupado` : '')]] : []), ...(l.areas ? [['Trechos lentos', nf(l.areas)]] : []), l.reads != null ? ['Leituras', nf(l.reads)] : l.missing != null ? ['Ainda sem ler', bytes(l.missing)] : ['Feito', `${size(l.done)} de ${size(l.total)}`]
+    ['Progresso', nf(Math.floor(s.pct * 10) / 10, 1) + '%'], ['Média', rate(l.average)], ['Falta', span(l.secondsLeft)],
+    ['Mais lenta', rate(s.range?.[0])], ['Mais rápida', rate(s.range?.[1])], ...(l.slow ? [['Engasgos', nf(l.slow) + (l.slowBusy ? `, ${nf(l.slowBusy)} com PC ocupado` : '')]] : []), ...(l.areas ? [['Trechos lentos', nf(l.areas)]] : []), l.reads != null ? [visits ? 'Paradas' : 'Leituras', nf(l.reads)] : l.missing != null ? ['Ainda sem ler', bytes(l.missing)] : ['Feito', `${size(l.done)} de ${size(l.total)}`], ...(l.solid != null ? [['Lidas no prato', `${nf(l.solid)} de ${nf(l.reads)}`]] : [])
   ].map(([k, x]) => { const e = el('div'); e.append(el('dt', k), el('dd', x)); return e; }));
   const c = $('graph').getContext('2d'), W = 1000, H = 260, base = 226, top = 22;
-  const points = s.graph.map((p, i) => p && [i * W / (slices - 1), p.sum / p.n]).filter(Boolean);
+  const points = s.graph.map((p, i) => p?.n ? [i * W / (slices - 1), p.sum / p.n, i] : null).filter(Boolean);
   const aim = s.aim?.mapped && l.phase !== 1 && l.rhythm ? s.aim.curve : null;
   const max = Math.max(...points.map(p => p[1]), ...(aim ?? []), 1) * 1.1, y = v => base - (base - top) * v / max;
   c.clearRect(0, 0, W, H); c.strokeStyle = '#1f2945'; c.lineWidth = 2; c.fillStyle = '#93a1c4'; c.font = '22px "Segoe UI"';
   for (const v of [0, max / 2, max]) { c.beginPath(); c.moveTo(0, y(v)); c.lineTo(W, y(v)); c.stroke(); if (v) { c.textAlign = 'right'; c.fillText(speedText(v), W - 4, y(v) + 24); } }
   c.textAlign = 'left'; c.fillText(s.busy === 'copy' || l.reads != null || (l.missing != null && l.stage !== 'Copiando') ? 'Começo' : 'Início do disco', 0, H - 6); c.textAlign = 'right'; c.fillText('Final', W, H - 6);
   if (aim) { c.beginPath(); aim.forEach((v, i) => c[i ? 'lineTo' : 'moveTo'](i * W / 4, y(v))); c.setLineDash([14, 10]); c.strokeStyle = '#93a1c4'; c.lineWidth = 3; c.stroke(); c.setLineDash([]); c.textAlign = 'center'; c.fillText('- - esperado', W / 2, H - 6); }
+  // Fatia que só teve área vazia fica sombreada, sem linha: ali não existe velocidade.
+  c.fillStyle = '#93a1c41f'; s.graph.forEach((p, i) => { if (p && !p.n) c.fillRect((i - .5) * W / (slices - 1), top, W / (slices - 1), base - top); });
   if (!points.length) return;
-  c.beginPath(); points.forEach(([x, v], i) => c[i ? 'lineTo' : 'moveTo'](x, y(v)));
+  const gap = i => { for (let k = points[i - 1][2] + 1; k < points[i][2]; k++) if (s.graph[k]) return true; return false; }, runs = [];
+  points.forEach((p, i) => { if (!i || gap(i)) runs.push([]); runs.at(-1).push(p); });
+  c.beginPath(); for (const run of runs) { run.forEach(([x, v], i) => c[i ? 'lineTo' : 'moveTo'](x, y(v))); }
   c.strokeStyle = '#19e3ff'; c.lineWidth = 5; c.lineJoin = 'round'; c.shadowColor = '#19e3ff'; c.shadowBlur = 14; c.stroke(); c.shadowBlur = 0;
-  const [x, v] = points.at(-1);
-  c.lineTo(x, base); c.lineTo(points[0][0], base); c.closePath(); c.fillStyle = '#19e3ff1f'; c.fill();
+  c.fillStyle = '#19e3ff'; for (const run of runs) if (run.length === 1) { c.beginPath(); c.arc(run[0][0], y(run[0][1]), 6, 0, 7); c.fill(); }
+  const [x, v] = points.at(-1); c.fillStyle = '#19e3ff1f';
+  for (const run of runs) { c.beginPath(); c.moveTo(run[0][0], base); for (const [x, v] of run) c.lineTo(x, y(v)); c.lineTo(run.at(-1)[0], base); c.closePath(); c.fill(); }
   c.beginPath(); c.arc(Math.min(W - 9, Math.max(9, x)), y(v), 9, 0, 7); c.fillStyle = '#eef4ff'; c.fill();
 }
 
@@ -330,7 +337,7 @@ for (const [id, yes] of [['knockYes', true], ['knockNo', false]]) $(id).onclick 
 };
 function drawRhythm(s) {
   const r = s.pause ? null : s.live?.rhythm; $('rhythm').hidden = !r; if (!r) return;
-  $('rhythm').className = r.level; $('rhythmNow').textContent = Math.min(r.percent, 100) + '%';
+  $('rhythm').className = r.level; $('rhythmNow').textContent = r.percent < 0 ? '–' : Math.min(r.percent, 100) + '%';
   if ($('rhythmTitle').textContent !== r.title) $('rhythmTitle').textContent = r.title;
   $('rhythmText').textContent = r.text;
 }
@@ -704,7 +711,7 @@ const about = id => { const d = disks.find(x => x.id === id), r = of(id).report;
 function drawGo(s) { if (s.busy === 'target') { $('go').disabled = !s.by || !state.has(s.by); $('go').textContent = s.by ? 'Ver o trabalho' : 'Trabalhando'; $('go').classList.remove('stop'); return; } const on = s.busy === 'parts'; $('go').disabled = s.busy === 'prepare' || (on && !s.partLive && !(s.part?.run?.steps.length > 1)); if (on) $('go').textContent = s.partLive ? 'Parar' : $('go').disabled ? 'Trabalhando' : 'Parar depois desta'; }
 function begin(id, busy, stage) { Object.assign(of(id), { busy, waiting: 0, waits: [], trace: null, aim: null, heard: 0, heat: null, pause: null, pct: 0, live: null, stage, message: '', failed: false, good: false }); updateItem(id); drawView(); }
 $('read').onclick = () => {
-  asking = current; const d = disks.find(x => x.id === asking), r = of(asking).report, real = r.speed.map(p => p.mbps).filter(x => r.disk.kind !== 'hdd' || x <= 300);
+  asking = current; const d = disks.find(x => x.id === asking), r = of(asking).report, real = r.speed.filter(p => solid(r, p)).map(p => p.mbps);
   const h = d.size / 1e6 / (real.length ? real.reduce((a, b) => a + b) / real.length : r.disk.kind === 'hdd' ? 130 : 400) / 3600 * (of(asking).reading ? 1 - of(asking).reading.pct / 100 : 1), p = of(asking).reading;
   $('readSaved').hidden = $('readAgain').hidden = !p; $('readYes').textContent = p ? 'Continuar' : 'Começar';
   if (p) $('readSaved').textContent = `Parou em ${pctText(p)}, em ${date(p.when)}. O mapa e o gráfico voltam junto.`;
@@ -1090,7 +1097,7 @@ function eraseTime() {
   $('eraseFullBox').hidden = mode === 'rapido' || (mode === 'continuar' && p.checking);
   $('eraseYes').textContent = { continuar: 'Continuar zerando', completo: 'Apagar tudo', rapido: 'Apagar rápido' }[mode];
   if (mode === 'rapido') { $('eraseTime').textContent = 'Estimativa: menos de 1 minuto na maioria dos discos.'; return; }
-  const avg = r.speed.length ? r.speed.reduce((a, p) => a + p.mbps, 0) / r.speed.length : 100;
+  const real = r.speed.filter(p => solid(r, p)), avg = real.length ? real.reduce((a, p) => a + p.mbps, 0) / real.length : 100;
   const h = d.size / 1e6 / (r.disk.kind === 'hdd' ? Math.min(avg, 150) : avg) / 3600 * (mode !== 'continuar' ? ($('eraseFull').checked ? 2 : 1) : p.checking ? 2 - p.pct / 50 : 1 - p.pct / (p.fullCheck ? 50 : 95) + ($('eraseFull').checked ? 1 : 0));
   $('eraseTime').textContent = 'Estimativa: ' + (h < 1 ? `uns ${Math.max(1, Math.round(h * 60))} minutos` : `umas ${nf(h, 1)} horas`) + '. Pode variar bastante.';
 }
@@ -1195,7 +1202,7 @@ const pages = [
   ['click', '2. Clique em Analisar', ['Escolha o disco na lista e clique no botão azul Analisar. Costuma levar de segundos a poucos minutos.', 'Analisar só lê, e seus arquivos ficam como estão. Eu lembro do resultado: se uma ferramenta precisar de uma análise nova, faço sozinho.']],
   ['lights', '3. Olhe a cor', [['bom', 'Verde:', 'pode usar de boa.'], ['cuidado', 'Amarelo:', 'copie o que é importante pra outro lugar e fique de olho.'], ['ruim', 'Vermelho:', 'salve seus arquivos agora e troque o disco.'], 'Mesmo no verde, tenha sempre uma cópia do que você não pode perder.']],
   ['click', 'Onde fica cada coisa', ['Em cima ficam as abas. Testes procura defeito. Salvar arquivos tira o que é seu de um disco com problema. Partições mostra o disco desenhado. Apagar e formatar deixa ele pronto pra outro uso, inclusive PlayStation, Xbox, TV e Linux.', 'Quer o máximo de certeza? Use a Auditoria com laudo: leva até 1 hora e gera um laudo.']],
-  ['listen', 'Enquanto ele trabalha', [['bom', 'Verde:', 'a velocidade está normal pra esse disco.'], ['cuidado', 'Amarelo ou vermelho:', 'está lendo ou gravando mais devagar do que devia. Eu digo se parece o disco ou o PC ocupado.'], 'Se um HD fizer um estalo repetido, tipo "clec, clec", clique em Parar. Pode ser a peça que lê o disco falhando.']],
+  ['listen', 'Enquanto ele trabalha', [['bom', 'Verde:', 'a velocidade está normal pra esse disco.'], ['cuidado', 'Amarelo ou vermelho:', 'está lendo ou gravando mais devagar do que devia. Eu digo se parece o disco ou o PC ocupado.'], 'Área vazia: ali o HD responde sem ler o prato, então não tem velocidade pra medir.', 'Se um HD fizer um estalo repetido, tipo "clec, clec", clique em Parar. Pode ser a peça que lê o disco falhando.']],
   ['plug', 'Pendrive e cartão', ['Na aba Testes, Testar pendrive mostra se o tamanho é verdadeiro e se a memória está boa, mas apaga tudo: copie seus arquivos antes.', 'Ele não abre ou não formata? Use Formatar pendrive com problema. Se ele se travou sozinho, eu aviso que não tem conserto.']],
   ['click', 'Partições', ['Partição é um pedaço do disco que aparece com uma letra, tipo D:. Na aba Partições eu desenho o disco, e você cria, divide, junta, move, clona ou muda o tamanho. Embaixo do desenho ficam as ferramentas do disco inteiro, como Clonar disco, Procurar partição perdida e Apagar todas as partições.', 'Nada muda até você clicar em Aplicar. Apagar ou formatar uma partição leva embora o que está nela.']],
   ['click', 'Linux, Xbox 360 e instalação', ['Disco de Linux ou de Xbox 360 aparece vazio no Windows. Em Salvar arquivos, use Abrir disco de Linux ou Xbox 360 pra ver as pastas, copiar pro PC ou trazer do PC.', 'Também faço pendrive pra instalar Windows ou Linux, e levo o seu Windows pra um disco novo: clique com o botão direito no disco dele.']],
@@ -1223,6 +1230,7 @@ const goals = [
 ];
 // Novidades de cada versão, em português simples. Toda versão nova entra aqui: os testes conferem.
 const news = [
+  ['0.31.2', ['Correção nos números de velocidade: num HD vazio, ele responde sem ler o prato, e eu misturava essa resposta com leitura de verdade. Agora isso aparece como Área vazia e não entra em conta nenhuma.', 'A velocidade do momento, a média, a mais lenta, a mais rápida e o gráfico agora saem sempre das mesmas medidas.', 'O resultado, o histórico e a comparação entre discos não mostram mais velocidade que o HD não faz, nem nas análises antigas.', 'No Teste rápido e no de cabo e conexão, eu digo quantas leituras saíram mesmo do prato.']],
   ['0.31.1', ['Chega de pedir análise toda hora: o resultado de cada disco volta sozinho quando você abre o app ou liga o disco de novo, com a data dele.', 'As ferramentas não ficam mais travadas esperando análise. Se precisar de uma nova, eu faço e já abro o que você clicou.', 'Por adaptador USB, analiso de novo quando o disco é ligado outra vez, porque pode ser outro disco ali dentro.']],
   ['0.31.0', ['Segurança: antes de gravar, confiro se o disco naquele lugar ainda é o mesmo. Se você trocou, eu não mexo.', 'Fechar o app com disco trabalhando agora pergunta antes e espera o disco terminar o que está gravando.', 'Testar pendrive só aparece em pendrive e cartão de verdade, nunca em HD ou SSD com adaptador USB.', 'Arquivo recuperado que pode não ser o certo agora vem avisado como sem garantia.', 'Nomes mais claros. Zerar disco virou Apagar disco inteiro, Resgate pra arquivo virou Salvar disco morrendo, Dar sobrevida virou Usar disco com defeito, e É falso? virou Conferir tamanho real.', 'Tela mais simples: 6 abas, menu do disco mais curto, e Vigia e som dentro de Ajustes.']],
   ['0.30.0', ['Correção importante no Xbox 360: em alguns tamanhos de disco eu procurava os arquivos no lugar errado. Agora o cálculo é o mesmo dos outros programas.', 'Xbox 360 com 2 modos em Formatar pra aparelho: atualizar (FAT32 comum) e saves e jogos (área escondida).', 'Pendrive que o Xbox 360 configurou é reconhecido sozinho, com o botão pra abrir os arquivos.', 'PlayStation virou uma opção só: PLAYSTATIONS. Nintendo saiu da lista.', 'Abrir Linux ou Xbox 360 explica quando não tem o que mostrar, e Abrir a pasta, depois de formatar, agora abre mesmo.']],
