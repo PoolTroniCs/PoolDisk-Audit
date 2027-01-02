@@ -16,6 +16,7 @@ static Verdict V(string json, SurfaceResult? surface = null) { var s = SmartRead
 var ok = new SurfaceResult { Planned = 400, Tested = 400 };
 
 (int, string, int, string) R(string raw) => (5, "Reallocated_Sector_Ct", 100, raw);
+if (args.Contains("--ext4")) { Ext4Linux.Run(Check); Console.WriteLine(failed == 0 ? "Tudo certo." : $"{failed} falha(s)."); return failed; }
 if (args.Contains("--trechos")) { Trechos(); Console.WriteLine($"memória: {System.Diagnostics.Process.GetCurrentProcess().PeakWorkingSet64 >> 20} MB"); Console.WriteLine(failed == 0 ? "Tudo certo." : $"{failed} falha(s)."); return failed; }
 Check("HD limpo é verde", V(Ata(7200, true, R("0")), ok).Level == Level.Bom);
 Check("HD com 3 remapeados é amarelo", V(Ata(7200, true, R("3")), ok).Level == Level.Cuidado);
@@ -1557,6 +1558,7 @@ Check("Soltar: porta SATA fixa não bloqueia", HotSwap.WhyNot(new("i", 60, "M", 
     File.WriteAllBytes(isoFile, new byte[2 << 20]); var junk = ""; try { BootStick.Probe(isoFile); } catch (AppException e) { junk = e.Message; } Check("Imagem: recusa o que não é", junk.Length > 0); File.Delete(isoFile);
 }
 
+if (!args.Contains("--sem-linux")) Ext4Linux.Run(Check);
 Console.WriteLine(failed == 0 ? "\nTudo certo." : $"\n{failed} falha(s).");
 return failed;
 

@@ -40,6 +40,14 @@ public sealed class ExtVolume : AlienVolume
             : (_incompat & ~0x22C2u) != 0 || (_ro & ~0x47Bu) != 0 || (_compat & 0x200) != 0 || _sum && _sb[0x175] != 1 ? "Esse Linux usa um recurso que ainda não sei gravar. Aqui só dá pra ler." : null;
     }
 
+    // Tira o "desligado certo" do superbloco enquanto a mudança não termina. O Linux e o fsck entendem que precisa verificar,
+    // e este app, em outro PC, abre só pra ler.
+    protected override Action<byte[]>? Guard => page =>
+    {
+        var sb = page.AsSpan(1024, 1024); P16(sb, 58, U16(sb, 58) & ~1);
+        if (_sum) P32(sb, 0x3FC, Crc(~0u, sb[..0x3FC]));
+    };
+
     public override string System => (_incompat & 0x40) != 0 ? "ext4" : (_compat & 4) != 0 ? "ext3" : "ext2";
     public override string Label => Encoding.UTF8.GetString(_sb, 120, 16).TrimEnd('\0');
     public override long? Free => FreeBlocks * _bs;

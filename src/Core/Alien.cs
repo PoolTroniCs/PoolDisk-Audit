@@ -35,9 +35,15 @@ public abstract class AlienVolume(Ledger ledger)
     protected void Change(Action work)
     {
         if (ReadOnly is { } why) throw new AppException(why);
-        try { work(); L.Commit(); } catch { L.Drop(); Reload(); throw; }
+        try { work(); L.Commit(Guard); } catch { L.Drop(); Reload(); throw; }
     }
     protected virtual void Reload() { }
+    /// <summary>
+    /// Marca no começo do disco (os primeiros 4 KB, como estão hoje) que tem uma gravação no meio, do jeito que o aparelho dono do
+    /// formato entende. Vai pro disco antes de qualquer outra mudança e só sai na última gravação: se a luz cair e o disco for
+    /// levado pra outro lugar, ele não passa por inteiro. Nulo quando o formato não tem como avisar.
+    /// </summary>
+    protected virtual Action<byte[]>? Guard => null;
 
     /// <summary>Grava o conteúdo no espaço livre e lê de volta. Se parar aqui, o disco continua como estava.</summary>
     protected void Pour(Stream from, long length, IEnumerable<(long At, long Bytes)> room, int unit, Action<int> tick, CancellationToken ct)
@@ -114,27 +120,36 @@ public sealed class Ledger(IBlocks io, long start, long length, string? file)
     public void Flush() { if (io.Flush() != 0) throw new AppException("O disco deu erro ao gravar."); }
     public void Drop() { _new.Clear(); _seen.Clear(); }
 
-    public void Commit()
+    public void Commit(Action<byte[]>? guard = null)
     {
         if (_new.Count == 0) return;
         var pages = _new.OrderBy(p => p.Key).Select(p => (p.Key, Old: Raw(p.Key), New: p.Value)).ToList();
-        if (file is not null) Save(file, start, length, pages);
-        Apply(io, start, length, pages); if (file is not null) File.Delete(file);
+        // O aviso só vale se o começo do disco já faz parte da mudança: aí a última gravação tira ele de novo.
+        byte[]? flag = null; if (guard is not null && pages[0].Key == 0) { flag = (byte[])pages[0].Old.Clone(); guard(flag); }
+        if (file is not null) Save(file, start, length, pages, flag);
+        Apply(io, start, length, pages, flag); if (file is not null) File.Delete(file);
         foreach (var p in pages) _seen[p.Key] = p.New; _new.Clear();
     }
     private byte[] Raw(long page) { var n = Size(page); if (io.Read(start + page * Page, n) != 0) throw new AppException("O disco parou de ler. Não gravei."); var b = new byte[Page]; io.Data[..n].CopyTo(b); return b; }
 
-    private static void Apply(IBlocks io, long start, long length, List<(long Page, byte[] Old, byte[] New)> pages)
+    /// <param name="flag">O começo do disco com o aviso de gravação no meio: vai primeiro, e o começo de verdade vai por último.</param>
+    private static void Apply(IBlocks io, long start, long length, List<(long Page, byte[] Old, byte[] New)> pages, byte[]? flag = null)
     {
         int Size(long p) => (int)Math.Min(Page, (length - p * Page) / 512 * 512); const string sorry = "O disco deu erro no meio da gravação. Ligue ele de novo e abra o Explorador: eu termino de onde parei.";
-        foreach (var p in pages) { p.New.CopyTo(io.Data); if (io.Write(start + p.Page * Page, Size(p.Page)) != 0) throw new AppException(sorry); }
+        void Put(long page, byte[] data) { data.CopyTo(io.Data); if (io.Write(start + page * Page, Size(page)) != 0) throw new AppException(sorry); }
+        if (flag is not null) { Put(0, flag); if (io.Flush() != 0) throw new AppException(sorry); }
+        foreach (var p in pages) if (flag is null || p.Page != 0) Put(p.Page, p.New);
+        if (io.Flush() != 0) throw new AppException(sorry);
+        if (flag is not null) Put(0, pages[0].New);
         if (io.Flush() != 0) throw new AppException(sorry);
         foreach (var p in pages) if (io.Read(start + p.Page * Page, Size(p.Page)) != 0 || !io.Data[..Size(p.Page)].SequenceEqual(p.New.AsSpan(0, Size(p.Page)))) throw new AppException(sorry);
     }
 
-    private static void Save(string file, long start, long length, List<(long Page, byte[] Old, byte[] New)> pages)
+    private static void Save(string file, long start, long length, List<(long Page, byte[] Old, byte[] New)> pages, byte[]? flag = null)
     {
-        using var m = new MemoryStream(); using var w = new BinaryWriter(m); w.Write("PDA1"u8); w.Write(start); w.Write(length); w.Write(pages.Count); foreach (var p in pages) { w.Write(p.Page); w.Write(p.Old); w.Write(p.New); }
+        // PDA2 leva no fim o começo do disco com o aviso, pra quem for terminar saber que esse estado também é esperado.
+        using var m = new MemoryStream(); using var w = new BinaryWriter(m); w.Write(flag is null ? "PDA1"u8 : "PDA2"u8); w.Write(start); w.Write(length); w.Write(pages.Count); foreach (var p in pages) { w.Write(p.Page); w.Write(p.Old); w.Write(p.New); }
+        if (flag is not null) w.Write(flag);
         w.Flush(); var body = m.ToArray(); Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         using (var f = new FileStream(file + ".novo", FileMode.Create, FileAccess.Write)) { f.Write(body); f.Write(SHA256.HashData(body)); f.Flush(true); }
         Native.MoveNow(file + ".novo", file);
@@ -146,16 +161,17 @@ public sealed class Ledger(IBlocks io, long start, long length, string? file)
     {
         if (!File.Exists(file)) return false; var all = File.ReadAllBytes(file);
         if (all.Length < 56 || !SHA256.HashData(all.AsSpan(0, all.Length - 32)).AsSpan().SequenceEqual(all.AsSpan(all.Length - 32))) { File.Delete(file); return false; } // não chegou a começar
-        using var r = new BinaryReader(new MemoryStream(all)); r.ReadInt32(); if (r.ReadInt64() != start || r.ReadInt64() != length) return false;
+        using var r = new BinaryReader(new MemoryStream(all)); var flagged = r.ReadInt32() == 0x32414450; if (r.ReadInt64() != start || r.ReadInt64() != length) return false; // "PDA2"
         var pages = new List<(long, byte[], byte[])>(); for (var n = r.ReadInt32(); n > 0; n--) pages.Add((r.ReadInt64(), r.ReadBytes(Page), r.ReadBytes(Page)));
+        var flag = flagged ? r.ReadBytes(Page) : null;
         foreach (var (page, old, now) in pages)
         {
             var n = (int)Math.Min(Page, (length - page * Page) / 512 * 512); if (io.Read(start + page * Page, n) != 0) throw new AppException("O disco não está lendo. Não terminei a gravação que ficou no meio.");
-            for (var o = 0; o < n; o += 512) if (io.Data.Slice(o, 512) is var x && !x.SequenceEqual(old.AsSpan(o, 512)) && !x.SequenceEqual(now.AsSpan(o, 512)))
+            for (var o = 0; o < n; o += 512) if (io.Data.Slice(o, 512) is var x && !x.SequenceEqual(old.AsSpan(o, 512)) && !x.SequenceEqual(now.AsSpan(o, 512)) && !(page == 0 && flag is not null && x.SequenceEqual(flag.AsSpan(o, 512))))
             {
                 Native.MoveNow(file, file + ".velho"); return false; // daqui pra frente só lê, até a pessoa dizer que verificou
             }
         }
-        Apply(io, start, length, pages); File.Delete(file); return true;
+        Apply(io, start, length, pages, flag); File.Delete(file); return true;
     }
 }
