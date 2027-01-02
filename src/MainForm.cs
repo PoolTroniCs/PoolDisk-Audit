@@ -995,8 +995,7 @@ internal sealed class MainForm : Form
                 await RunAsync(id, async ct =>
                 {
                     if (!_reports.TryGetValue(id, out var report)) throw new AppException("Analise o disco ruim antes do resgate.");
-                    if (!_reports.TryGetValue(targetId, out var goal)) throw new AppException("Analise o disco de destino antes, pra eu saber se ele está bom.");
-                    if (goal.Verdict.Level == Level.Ruim) throw new AppException("O destino está em vermelho. Não vou salvar seus arquivos num disco que pode falhar.");
+                    _reports.TryGetValue(targetId, out var seenGoal); if (Rescuer.Distrust(seenGoal, again, DateTime.Now) is { } distrust) throw new AppException(distrust); var goal = seenGoal!;
                     var (source, target) = (DiskDetector.Require(id) with { Kind = report.Disk.Kind }, DiskDetector.Require(targetId));
                     var key = HistoryStore.KeyOf(report);
                     var state = again && key is not null ? _rescues.Load(key) : null;

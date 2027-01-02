@@ -22,6 +22,7 @@ public static class ReadTester
         var (hollowBytes, hollowSeconds) = (state.HollowBytes, state.HollowSeconds);
         var saved = System.Diagnostics.Stopwatch.GetTimestamp();
         void Save() { if (save is not null && state.Done > 0) { state.When = DateTime.Now; save(state); } saved = System.Diagnostics.Stopwatch.GetTimestamp(); }
+        if (state.Speeds is { } speeds) speeds.Platter = kind == DiskKind.Hdd;
         pace?.Use(state.Speeds); var usual = new Queue<double>(state.Usual);
         var (current, cellMs, cellBytes, cellBad, cellSlow) = ((int)((double)first / size * Cells), 0d, 0L, false, false); var cellBlank = blank is not null;
 

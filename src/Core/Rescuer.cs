@@ -74,7 +74,12 @@ public interface IRescue
 public static class Rescuer
 {
     public const int Cells = 400;
-    private const int Block = RawIo.Size, Mid = 1 << 20, Piece = 64 << 10, Tiny = 4096, SaveEvery = 30, GiveUp = 100;
+    private const int Block = RawIo.Size, Mid = 1 << 20, Piece = 64 << 10, Tiny = 4096, SaveEvery = 30, GiveUp = 100, Probe = 25;
+    /// <summary>Por que esse destino não serve pro resgate, ou nulo. Análise velha não prova que ele continua bom; continuar uma cópia já começada não exige outra.</summary>
+    public static string? Distrust(Report? goal, bool resume, DateTime now) => goal is null ? "Analise o disco de destino antes, pra eu saber se ele está bom."
+        : goal.Verdict.Level == Level.Ruim ? "O destino está em vermelho. Não vou salvar seus arquivos num disco que pode falhar."
+        : !resume && now - goal.When > TimeSpan.FromHours(25) ? $"A análise do destino é de {goal.When:dd/MM/yyyy}, e ele pode ter piorado. Analise ele de novo antes de copiar."
+        : null;
     private const long MaxJump = 256L << 20;
     private const double SlowMs = 3000;
 
@@ -179,6 +184,25 @@ public static class Rescuer
         }
         result.Mbps = meter.Average;
 
+        // Nas passadas 2 e 3 é normal falhar muito seguido, porque só sobrou o que é ruim. Pra saber se o disco parou de vez,
+        // lê um lugar que já leu bem: se nem ele responde, insistir só castiga o disco e marca como perdido o que ainda dava pra salvar.
+        var dead = 0;
+        bool Alive()
+        {
+            long good = 0;
+            foreach (var x in state.Pending.Concat(state.Hard).Concat(state.Lost).OrderBy(x => x.At)) { if (good + Tiny <= x.At) break; good = Math.Max(good, x.At + x.Length); }
+            if (good + Tiny > state.Next) return true; // não sobrou lugar bom pra comparar
+            var error = io.Read(good, Tiny, out _); Source(error); return error == 0;
+        }
+        // Conta as falhas seguidas, grandes e pequenas. O pedaço da vez continua na lista: quando o disco voltar, ele é tentado de novo.
+        void Pulse(int error)
+        {
+            dead = error == 0 ? 0 : dead + 1;
+            if (dead < Probe || ct.IsCancellationRequested) return;
+            if (!Alive()) { Save(); throw new AppException($"O disco ruim parou de responder: nem o que já tinha lido ele lê mais. Já salvei {state.SavedPct():0.##}%. Desligue, espere esfriar e tente continuar."); }
+            dead = 0;
+        }
+
         // 2ª passada: o que foi pulado, de 1 em 1 MB. 3ª: o que falhou de novo, em pedacinhos.
         foreach (var (list, step, stage, from, span) in new[] { (state.Pending, Mid, "Voltando nos pulados", 90d, 5d), (state.Hard, Piece, "Insistindo nos difíceis", 95d, 4d) })
         {
@@ -195,6 +219,7 @@ public static class Rescuer
                 var error = io.Read(at, count, out _);
                 if (ct.IsCancellationRequested) return Finish(true);
                 Source(error);
+                Pulse(error);
                 if (error == 0) Target(io.Write(at, count));
                 else if (step == Mid) Add(state.Hard, at, count);
                 else
@@ -206,6 +231,7 @@ public static class Rescuer
                         error = io.Read(at + p, n, out _);
                         if (ct.IsCancellationRequested) return Finish(true); // esse pedaço ainda está na lista e será refeito
                         Source(error);
+                        Pulse(error);
                         if (error == 0) Target(io.Write(at + p, n)); else Add(lost, at + p, n);
                     }
                     foreach (var r in lost) Add(state.Lost, r.At, r.Length);

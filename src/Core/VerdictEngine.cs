@@ -156,7 +156,9 @@ public static class VerdictEngine
         }
         if (speed is { } v)
         {
-            var got = $"Leu a {v.Mbps:N0} MB/s. Pra esse tipo de disco, o normal é uns {v.Expected:N0} ou mais.";
+            var got = v is { MeasuredAt: { } place, Measured: { } there }
+                ? $"Leu a {there:N0} MB/s em {place}% do disco, porque o começo não deu medida. Pela conta, isso equivale a uns {v.Mbps:N0} MB/s no começo. Pra esse tipo de disco, o normal é uns {v.Expected:N0} ou mais."
+                : $"Leu a {v.Mbps:N0} MB/s. Pra esse tipo de disco, o normal é uns {v.Expected:N0} ou mais.";
             if (v.Busy && v.Points is null) Add(Level.Bom, 0, "Lento, mas com o PC ocupado", $"{got} Outro programa estava usando o disco ou o processador na hora, então não descontei. Feche tudo e analise de novo.");
             else if (v.Adapter) Add(Level.Bom, 0, "Lento pelo USB", $"{got} Pode ser a porta ou o adaptador, então não descontei. Pra saber, ligue direto no SATA.");
             else if (v.Points is < 20) Add(Level.Cuidado, 31, $"Muito lento: velocidade {v.Points}/100", $"{got} Medi duas vezes.");

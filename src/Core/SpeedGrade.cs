@@ -19,6 +19,9 @@ public sealed class SpeedScore
     public double? Best { get; set; }
     public DateTime? BestWhen { get; set; }
     /// <summary>A nota contando também a gravação e as travadas. Nulo quando não muda nada.</summary>
+    /// <summary>No HD, quando o começo do disco não deu medida: em que lugar (%) mediu e quanto deu ali. Mbps é a conta do que isso equivale no começo.</summary>
+    public int? MeasuredAt { get; set; }
+    public double? Measured { get; set; }
     public int? Overall { get; set; }
     public string? Why { get; set; }
 }
@@ -59,7 +62,8 @@ public static class SpeedGrade
         if (kind is DiskKind.Desconhecido or DiskKind.Flash || Measure(kind, points) is not { } mbps) return null;
         var expected = Expected(kind, s, size); var score = (int)Math.Clamp(Math.Round(100 * mbps / expected), 0, 100);
         var adapter = bus == "USB" && score < 80;
-        return new() { Points = adapter || busy && score < 80 ? null : score, Mbps = mbps, Expected = expected, Busy = busy, Adapter = adapter, Dips = busy ? [] : Dips(kind, points) };
+        var used = kind == DiskKind.Hdd ? points.Where(p => p.Real(kind) && Curve.ContainsKey(p.Position)).OrderBy(p => p.Position).FirstOrDefault() : null;
+        return new() { Points = adapter || busy && score < 80 ? null : score, Mbps = mbps, Expected = expected, Busy = busy, Adapter = adapter, Dips = busy ? [] : Dips(kind, points), MeasuredAt = used is { Position: > 0 } ? used.Position : null, Measured = used is { Position: > 0 } ? used.Mbps : null };
     }
 
     /// <summary>Ler rápido em 5 pontos não basta: se ele trava ou grava devagar, a velocidade de verdade é outra.</summary>

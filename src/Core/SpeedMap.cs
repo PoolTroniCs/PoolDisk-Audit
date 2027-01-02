@@ -26,6 +26,8 @@ public sealed class SpeedMap
     /// <summary>Partes medidas com outro programa disputando: não servem pra culpar o disco.</summary>
     public bool[] Busy { get; set; } = new bool[Cells];
     public long Size { get; set; }
+    /// <summary>É HD: o que passa de 300 MB/s é área vazia respondida sem ler o prato, e não serve de comparação.</summary>
+    public bool Platter { get; set; }
     private int _last = -1; private List<SlowArea> _areas = [];
 
     [JsonIgnore] public bool Valid => Ms is { Length: Cells } && Bytes is { Length: Cells } && Busy is { Length: Cells } && Size > 0;
@@ -44,6 +46,8 @@ public sealed class SpeedMap
     {
         // Mais de 300 MB/s num HD é área vazia respondida sem ler, mas em SSD é normal: por isso só o vizinho decide.
         var speed = Enumerable.Range(0, Cells).Select(i => Bytes[i] == 0 || Ms[i] <= 0 ? 0 : Bytes[i] / 1e3 / Ms[i]).ToArray();
+        // Num HD meio vazio, a área vazia virava o "normal" e todo trecho com dado parecia lento ao lado dela.
+        if (Platter) for (var i = 0; i < Cells; i++) if (speed[i] > FullAudit.HollowAny) speed[i] = 0;
         var found = new List<(int From, int To, double Normal)>();
         for (var i = 0; i < Cells; i++)
         {

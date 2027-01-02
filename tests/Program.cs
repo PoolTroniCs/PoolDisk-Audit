@@ -270,6 +270,10 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
         Check("Velocidade: HD lento perde nota, muito lento é amarelo", Vs(Gr(DiskKind.Hdd, Curve(60, hd))) is { Level: Level.Bom, Score: < 95 } && Vs(Gr(DiskKind.Hdd, Curve(15, hd))).Level == Level.Cuidado);
         Check("Velocidade: PC ocupado ou USB não tiram ponto", Gr(DiskKind.Hdd, Curve(30, hd), busy: true) is { Points: null } g2 && Vs(g2).Score == 100 && Gr(DiskKind.Hdd, Curve(30, hd), "USB") is { Points: null, Adapter: true } g3 && Vs(g3).Score == 100);
         Check("Velocidade: SSD em SATA antigo é julgado pelo cabo que tem", Gr(DiskKind.Ssd, Curve(265, flat), link: "3.0 Gb/s").Points == 98 && Gr(DiskKind.Ssd, Curve(265, flat)).Points < 60);
+        var shifted = Gr(DiskKind.Hdd, [new(0, 900, true), new(25, 100), new(50, 90), new(75, 75), new(100, 55)]); var fromStart = Gr(DiskKind.Hdd, [new(0, 120), new(25, 100), new(50, 90), new(75, 75), new(100, 55)]);
+        Check("Velocidade: quando o começo não deu medida, o texto diz onde mediu e que o número é uma conta", shifted is { MeasuredAt: 25, Measured: 100 } && fromStart is { MeasuredAt: null, Mbps: 120 }
+            && VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd, speed: shifted).Reasons.Any(r => r.Text.Contains("Leu a 100 MB/s em 25% do disco") && r.Text.Contains("equivale"))
+            && !VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd, speed: fromStart).Reasons.Any(r => r.Text.Contains("equivale")));
         Check("Velocidade: HD que responde sem ler o prato não engana a nota", Gr(DiskKind.Hdd, [new(0, 90), new(25, 420), new(50, 410), new(75, 400), new(100, 390)]).Mbps == 90 && SpeedGrade.Grade(DiskKind.Hdd, "SATA", null, 1, Curve(400, 1, 1), false) is null);
         Check("Velocidade: buraco no meio do disco é apontado", Gr(DiskKind.Hdd, Curve(180, 1, .93, .3, .67, .48)).Dips is [50]);
         var fast1 = Rep("0", 1); fast1.Speed = [.. Curve(180, hd)]; var slow1 = Rep("0", 2); slow1.Speed = [.. Curve(100, hd)]; slow1.SpeedScore = Gr(DiskKind.Hdd, Curve(100, hd)); SpeedGrade.Against(slow1, [fast1, slow1]);
@@ -312,6 +316,9 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
         double Hdd(double x) => 180 - 95 * x;
         SpeedMap Mapped(Func<double, double> rate, Func<double, bool>? pc = null, double until = 1) { var m = new SpeedMap { Size = tb }; for (var i = 0; i < 4000 * until; i++) { var x = i / 4000.0; m.Add((long)(x * tb), 4 << 20, (4 << 20) / 1e3 / rate(x), pc?.Invoke(x) ?? false); } return m; }
         Check("Mapa: HD bom do começo ao fim não tem trecho lento", Mapped(Hdd).Areas().Count == 0);
+        var halfEmpty = Mapped(x => x >= .5 ? 1500 : Hdd(x)); var wrongly = halfEmpty.Areas().Count; halfEmpty.Platter = true;
+        var pitToo = Mapped(x => x >= .5 ? 1500 : x is >= .11 and < .13 ? 16 : Hdd(x)); pitToo.Platter = true;
+        Check($"Mapa: em HD meio vazio, a área vazia não faz o trecho com dado parecer lento (sem saber que é HD: {wrongly})", wrongly > 0 && halfEmpty.Areas().Count == 0 && pitToo.Areas() is [{ Mbps: > 15 and < 17, Normal: < 300 }]);
         var lazy = Mapped(x => x is >= .11 and < .13 ? 16 : Hdd(x)).Areas();
         Check("Mapa: área comprida a 16 MB/s é achada no lugar certo", lazy is [{ Mbps: > 15 and < 17, Normal: > 150 }] && Math.Abs(lazy[0].From - .11 * tb) < .002 * tb && Math.Abs(lazy[0].To - .13 * tb) < .002 * tb);
         Check("Mapa: acha ainda no meio do teste, e vizinhos viram um só", Mapped(x => x is >= .11 and < .13 && (int)(x * 1000) % 3 != 0 ? 16 : Hdd(x), until: .3).Found == 1);
@@ -940,6 +947,21 @@ Check("Apelido: mesma chave da análise", SmartReader.ParseIdentity(Ident("ATA",
     var healed = Save(new(100 * mb) { Target = half.D.Target }, System.Text.Json.JsonSerializer.Deserialize<RescueState>(half.D.Saved)!);
     Check("Resgate: ao continuar, refaz a tabela de partições da cópia", healed.R is { Stopped: false, Wrong: 0 } && Same(healed.D));
     GC.Collect(); // esses discos de memória são grandes
+    {
+        // Uma área ruim de 16 MB: nas passadas 2 e 3 falha centenas de vezes seguidas, e isso não é o disco parado.
+        long[] zone = [.. Enumerable.Range(0, 4096).Select(i => 40L * mb + i * 4096L)];
+        var rough = Save(new(100 * mb, zone));
+        Check("Resgate: área ruim grande não é confundida com disco parado", rough.R is { Lost: 16 * mb, Wrong: 0 } && rough.Error == "" && Same(rough.D));
+        var dying = new FakeRescue(100 * mb, zone); var coldState = new RescueState(); string fell = "";
+        dying.OnRead = n => { if (dying.DeadAfter < 0 && coldState.Next >= 100 * mb) dying.DeadAfter = n + 3; }; // a 1ª passada acabou: o disco morre 3 leituras depois
+        try { Rescuer.Run(dying, coldState, _ => { }, (_, _) => { }, default, _ => { }); } catch (AppException e) { fell = e.Message; }
+        var tried = dying.Reads - dying.DeadAfter; var lostSoFar = coldState.Lost.Sum(x => x.Length);
+        var cooled = new FakeRescue(100 * mb, zone) { Target = dying.Target }; var end = Save(cooled, coldState);
+        Check($"Resgate: disco que para de responder nas passadas de insistir é largado logo ({tried} leituras), sem dar o resto por perdido", fell.Contains("parou de responder") && tried is > 0 and <= 30 && lostSoFar <= 2 * 65536);
+        Check("Resgate: depois de esfriar, continuar termina igual", end.R is { Lost: 16 * mb, Wrong: 0 } && Same(cooled));
+    }
+    Check("Resgate: destino com análise velha é recusado, menos pra continuar uma cópia", Rescuer.Distrust(null, false, DateTime.Now)?.Contains("Analise") == true && Rescuer.Distrust(Rep("0", 1), false, new DateTime(2026, 1, 1, 20, 0, 0)) is null
+        && Rescuer.Distrust(Rep("0", 1), false, new DateTime(2026, 1, 3, 10, 0, 0))?.Contains("01/01/2026") == true && Rescuer.Distrust(Rep("0", 1), true, new DateTime(2026, 6, 1)) is null && Rescuer.Distrust(Rep("50", 1), true, new DateTime(2026, 1, 1, 11, 0, 0))?.Contains("vermelho") == true);
     var gone = Save(new(100 * mb) { GoneAt = 12 });
     Check("Resgate: disco ruim desconectou, guarda o ponto", gone.Error.StartsWith("RescueLost") && System.Text.Json.JsonSerializer.Deserialize<RescueState>(gone.D.Saved)!.Next > 20 * mb);
     Check("Resgate: erro no destino para na hora", Save(new(100 * mb) { TargetBadAt = 40 * mb }).Error.Contains("destino deu erro"));
@@ -1590,6 +1612,8 @@ sealed class FakeRescue : IRescue
     public long[] Bad { get; }
     public Action<int>? OnRead { get; set; }
     public int GoneAt { get; init; } = -1;
+    /// <summary>Depois de tantas leituras, o disco para de responder: tudo dá erro, sem desconectar.</summary>
+    public int DeadAfter { get; set; } = -1;
     public long TargetBadAt { get; init; } = -1;
     public bool Lies { get; init; }
     public int Reads => _reads;
@@ -1601,6 +1625,7 @@ sealed class FakeRescue : IRescue
     {
         ms = 1; OnRead?.Invoke(++_reads);
         if (_reads == GoneAt) return 1167;
+        if (DeadAfter >= 0 && _reads > DeadAfter) return 1117;
         if (Bad.Any(b => b >= at && b < at + count)) return 1117;
         Source.AsSpan((int)at, count).CopyTo(_buffer); return 0;
     }
