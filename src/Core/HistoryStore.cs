@@ -156,21 +156,23 @@ public sealed partial class HistoryStore(string folder)
         var wiped = old.Append(now).Select(r => r.Erase).Where(e => e is { Passed: true, Quick: false, Stopped: false } && e.Erased == e.Size).Select(e => (DateTime?)e!.When).Max();
         bool Stands(DateTime when) => wiped is null || wiped <= when;
         DateTime? since = null;
-        T? Take<T>(T? mine, Func<Report, T?> of, Func<T, Report, DateTime> when, Func<T, DateTime, bool> bad) where T : class
+        // O defeito só sai com um teste que foi até o fim e passou. Um teste parado no começo, ou mais fraco que o que achou o defeito, não prova nada.
+        T? Take<T>(Func<Report, T?> of, Func<T, Report, DateTime> when, Func<T, bool> bad, Func<T, T, bool> clears, Func<DateTime, bool>? valid = null) where T : class
         {
-            if (mine is not null || old.LastOrDefault(r => of(r) is not null) is not { } r) return null;
-            var (found, at) = (of(r)!, when(of(r)!, r));
-            if (!bad(found, at)) return null;
-            if (since is null || at < since) since = at;
+            T? found = null; Report? from = null;
+            foreach (var r in old.Append(now))
+                if (of(r) is { } x) { if (bad(x)) (found, from) = (x, r); else if (found is not null && clears(x, found)) (found, from) = (null, null); }
+            if (found is null || from == now || valid?.Invoke(when(found, from!)) == false) return null;
+            var at = when(found, from!); if (since is null || at < since) since = at;
             return found;
         }
-        var read = Take(now.FullRead, r => r.FullRead, (f, _) => f.When, (f, at) => f.Bad > 0 && Stands(at));
-        var capacity = Take(now.Capacity, r => r.Capacity, (_, r) => r.When, (c, _) => c.Wrong > 0 || c.Errors > 0);
-        var erase = Take(now.Erase, r => r.Erase, (e, _) => e.When, (e, _) => e is { Stopped: false, Passed: false });
-        var stability = Take(now.Stability, r => r.Stability, (_, r) => r.When, (s, at) => !s.Clean && !s.Stopped && now.When - at < TimeSpan.FromDays(VerdictEngine.ProofDays));
-        var self = Take(now.SelfTest, r => r.SelfTest, (t, _) => t.When, (t, _) => t.Passed == false);
-        var rescue = Take(now.Rescue, r => r.Rescue, (x, _) => x.When, (x, at) => x.Lost > 0 && Stands(at));
-        var sweep = Take(now.Audit, r => r.Audit, (a, _) => a.When, (a, at) => a.Sweep is { } w && (w.Bad > 0 || w.Flaky > 0) && Stands(at))?.Sweep;
+        var read = Take(r => r.FullRead, (f, _) => f.When, f => f.Bad > 0, (f, _) => !f.Stopped && !f.StoppedEarly && f.Read >= f.Size, Stands);
+        var capacity = Take(r => r.Capacity, (_, r) => r.When, c => c.Wrong > 0 || c.Errors > 0, (c, _) => c.Passed);
+        var erase = Take(r => r.Erase, (e, _) => e.When, e => e is { Stopped: false, Passed: false }, (e, was) => e is { Passed: true, Stopped: false } && (!e.Quick || was.Quick));
+        var stability = Take(r => r.Stability, (_, r) => r.When, s => !s.Clean && !s.Stopped, (s, _) => s.Clean && !s.Stopped, at => now.When - at < TimeSpan.FromDays(VerdictEngine.ProofDays));
+        var self = Take(r => r.SelfTest, (x, _) => x.When, x => x.Passed == false, (x, was) => x.Passed == true && (x.Full || !was.Full));
+        var rescue = Take(r => r.Rescue, (x, _) => x.When, x => x.Lost > 0, (x, _) => !x.Stopped && x.Copied >= x.Size, Stands);
+        var sweep = Take(r => r.Audit?.Sweep, (_, r) => r.Audit!.When, w => w.Bad > 0 || w.Flaky > 0, (w, was) => w.Slices >= was.Slices, Stands);
         return new(read, capacity, erase, stability, self, rescue, sweep, since);
     }
 

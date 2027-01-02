@@ -1423,7 +1423,7 @@ internal sealed class MainForm : Form
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         // Analisar de novo só refaz SMART, superfície e velocidade: o que os outros testes provaram de ruim continua valendo.
         var kept = HistoryStore.Keep(report, past);
-        report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity ?? kept.Capacity, report.Erase ?? kept.Erase, report.Thermal, proven, report.When, report.FullRead ?? kept.FullRead, report.Stability ?? kept.Stability, report.SelfTest ?? kept.SelfTest, report.Rescue ?? kept.Rescue, report.SpeedScore, report.Revive, knock, report.TwoWay, quick, quickWhen, report.Culprit, report.Audit?.Sweep ?? kept.Sweep, report.Audit?.Grew, report.SpeedLost.Count, report.Dropped);
+        report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, kept.Capacity ?? report.Capacity, kept.Erase ?? report.Erase, report.Thermal, proven, report.When, kept.FullRead ?? report.FullRead, kept.Stability ?? report.Stability, kept.SelfTest ?? report.SelfTest, kept.Rescue ?? report.Rescue, report.SpeedScore, report.Revive, knock, report.TwoWay, quick, quickWhen, report.Culprit, kept.Sweep ?? report.Audit?.Sweep, report.Audit?.Grew, report.SpeedLost.Count, report.Dropped);
         if (kept.Note is { } carried) report.Verdict.Reasons.Add(carried);
         FullAudit.Conclude(report, proven);
         KeepCopy(report, past); Extras.Apply(report, _drops.Of(report.Disk));

@@ -418,6 +418,14 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
             && HistoryStore.Keep(fresh, [Old(1, r => r.Erase = new() { When = d0.AddHours(1), Size = 1000, Erased = 1000, NotZero = 4 })]).Erase is { NotZero: 4 }
             && HistoryStore.Keep(fresh, [Old(1, r => r.SelfTest = new() { When = d0.AddHours(1), Passed = false })]).SelfTest is { Passed: false } && HistoryStore.Keep(fresh, [Old(1, r => r.SelfTest = new() { When = d0.AddHours(1), Passed = true })]).SelfTest is null
             && HistoryStore.Keep(fresh, [Old(1, r => r.Rescue = lostSome)]).Rescue == lostSome && HistoryStore.Keep(fresh, [Old(1, r => r.Rescue = lostSome), Old(3, r => r.Erase = wipe)]).Rescue is null);
+        ReadResult barely = new() { When = d0.AddHours(2), Size = 1000, Read = 20, Stopped = true }; EraseResult failedWipe = new() { When = d0.AddHours(1), Size = 1000, Erased = 1000, NotZero = 4 };
+        Check("Guardar defeito: teste parado no começo não limpa o que já foi provado, nem guardado nem agora", HistoryStore.Keep(fresh, [Old(1, r => r.FullRead = ruined), Old(2, r => r.FullRead = barely)]).FullRead == ruined && HistoryStore.Keep(Old(30, r => r.FullRead = barely), [Old(1, r => r.FullRead = ruined)]).FullRead == ruined
+            && HistoryStore.Keep(Old(30, r => r.FullRead = ruined), [Old(1, r => r.FullRead = ruined)]).FullRead is null);
+        Check("Guardar defeito: apagar rápido ou apagar parado não limpa um apagar completo que falhou, e o completo limpa", HistoryStore.Keep(fresh, [Old(1, r => r.Erase = failedWipe), Old(3, r => r.Erase = halfWipe)]).Erase == failedWipe
+            && HistoryStore.Keep(Old(30, r => r.Erase = new() { Size = 1000, Erased = 10, Stopped = true }), [Old(1, r => r.Erase = failedWipe)]).Erase == failedWipe && HistoryStore.Keep(fresh, [Old(1, r => r.Erase = failedWipe), Old(3, r => r.Erase = wipe)]).Erase is null);
+        SelfTestResult longBad = new() { When = d0.AddHours(1), Full = true, Passed = false }; RescueResult cutShort = new() { When = d0.AddHours(2), Size = 1000, Copied = 10, Stopped = true };
+        Check("Guardar defeito: autoteste curto não limpa o longo, e resgate parado não limpa a perda", HistoryStore.Keep(fresh, [Old(1, r => r.SelfTest = longBad), Old(2, r => r.SelfTest = new() { Passed = true })]).SelfTest == longBad && HistoryStore.Keep(fresh, [Old(1, r => r.SelfTest = longBad), Old(2, r => r.SelfTest = new() { Full = true, Passed = true })]).SelfTest is null
+            && HistoryStore.Keep(fresh, [Old(1, r => r.Rescue = lostSome), Old(2, r => r.Rescue = cutShort)]).Rescue == lostSome);
         StabilityResult loose = new() { Reads = 500, Failed = 3, Ran = 120 };
         Check("Guardar defeito: o de cabo vale por uns dias, e resultado bom ou análise futura não entram", HistoryStore.Keep(fresh, [Old(1, r => r.Stability = loose)]).Stability == loose && HistoryStore.Keep(Old(24 * 9, _ => { }), [Old(1, r => r.Stability = loose)]).Stability is null
             && HistoryStore.Keep(fresh, [Old(1, r => r.Stability = new() { Reads = 500, Ran = 120 })]).Stability is null && HistoryStore.Keep(fresh, [Old(40, r => r.FullRead = ruined)]) is { FullRead: null, Since: null });
@@ -1287,6 +1295,7 @@ Check("Soltar: porta SATA fixa não bloqueia", HotSwap.WhyNot(new("i", 60, "M", 
     {
         // A ordem importa: recusar o destino tem que vir antes de esquecer onde um resgate parou.
         var form = File.ReadAllText(Path.Combine(home, "MainForm.cs"));
+        Check("Guardar defeito: o veredito usa o guardado antes do teste de agora", new[] { "FullRead", "Erase", "Capacity", "Stability", "SelfTest", "Rescue" }.All(f => form.Contains($"kept.{f} ?? report.{f}")));
         bool First(string from, string refusal) { var at = form.IndexOf(from, StringComparison.Ordinal); var no = at < 0 ? -1 : form.IndexOf(refusal, at, StringComparison.Ordinal); var wipe = at < 0 ? -1 : form.IndexOf("_rescues.DeleteTo(", at, StringComparison.Ordinal); return no > 0 && wipe > no; }
         Check("Clone, pendrive de instalação e Levar o Windows recusam o destino antes de esquecer os pontos de parada", First("var isoSure", "cannotBoot") && First("case \"winMove\"", "cannotMove") && First("case \"clone\"", "cannotClone"));
         var node = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Select(p => Path.Combine(p.Trim('"'), "node.exe")).FirstOrDefault(File.Exists);
