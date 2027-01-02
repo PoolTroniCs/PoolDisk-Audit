@@ -19,16 +19,16 @@ function metricItems(r) {
     ['Máxima trabalhando', r.thermal && r.thermal.max + ' °C'],
     ['Setores remapeados', hdd && m.reallocated != null && nf(m.reallocated)], ['Setores instáveis', hdd && m.pending != null && nf(m.pending)],
     ['Reserva', m.spare != null && m.spare + '%'], ['Conexão', m.linkSpeed],
-    ['Apagamento', r.erase && (!r.erase.passed ? 'Com falhas' : r.erase.quick ? 'Rápido' : 'Zerado e conferido')],
-    ['Restos', r.leftover && (r.leftover.data || r.leftover.badBytes ? r.leftover.files || r.leftover.partitions ? 'Dá pra recuperar' : 'Tem dado' : 'Só zeros')],
+    ['Apagamento', r.erase && (!r.erase.passed ? 'Com falhas' : r.erase.quick ? 'Rápido' : r.erase.fullCheck ? 'Zerado e conferido' : 'Zerado, conferido por amostra')],
+    ['Restos', r.leftover && (r.leftover.data || r.leftover.badBytes ? r.leftover.files || r.leftover.partitions ? 'Dá pra recuperar' : 'Tem dado' : r.leftover.full ? 'Só zeros' : 'Só zeros na amostra')],
     ['Teste de pendrive', r.flash && (r.flash.fake ? 'Falso' : r.flash.passed ? r.flash.full ? 'Completo, passou' : 'Rápido, passou' : 'Falhou')],
     ['Guarda mesmo', r.flash?.fake && r.flash.real && 'uns ' + size(r.flash.real)], ['Lê e grava', r.flash?.writeMbps && `${nf(r.flash.readMbps)} e ${nf(r.flash.writeMbps)} MB/s`],
     ['Capacidade', r.capacity && (r.capacity.passed ? 'Confere' : 'Não confere')],
-    ['Teste rápido', r.quick && (quickBad(r.quick) ? 'Com problema' : 'Passou')],
+    ['Teste rápido', r.quick && (quickBad(r.quick) ? 'Com problema' : r.quick.realVisits === 0 ? 'Só achou área vazia' : 'Passou')],
     ['Cabo e conexão', r.stability && (r.stability.disconnected || r.stability.failed || r.stability.mismatches || r.stability.crcAdded || r.stability.hangs ? 'Com problema' : 'Estável')],
     ['Teste interno', r.selfTest && (r.selfTest.passed ? 'Passou' : 'Falhou')],
-    ['Resgate', r.rescue && (r.rescue.lost ? bytes(r.rescue.lost) + ' perdidos' : 'Copiou tudo')],
-    ['Leitura completa', r.fullRead && (r.fullRead.bad ? nf(r.fullRead.bad) + ' com defeito' : 'Sem defeito')],
+    ['Resgate', r.rescue && (r.rescue.lost ? bytes(r.rescue.lost) + ' perdidos' : r.rescue.wrong ? 'Copiou, mas a conferência não bateu' : 'Copiou tudo')],
+    ['Leitura completa', r.fullRead && ((r.fullRead.bad ? nf(r.fullRead.bad) + ' com defeito' : 'Sem defeito') + (r.fullRead.read < r.fullRead.size ? `, parou em ${Math.floor(100 * r.fullRead.read / r.fullRead.size)}%` : ''))],
     ['Pontos lidos', r.surface && `${r.surface.tested} de ${r.surface.planned}`]
   ].filter(x => x[1]).map(([k, x]) => { const e = el('div'); e.append(el('dt', k), el('dd', x)); return e; });
 }

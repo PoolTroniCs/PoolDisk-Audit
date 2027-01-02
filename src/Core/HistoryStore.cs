@@ -15,6 +15,11 @@ public static class AppJson
 /// <summary>Uma linha do histórico, já resumida pra mostrar na tela e no PDF.</summary>
 public sealed record HistoryRow(DateTime When, Level Level, int? Score, int? Life, long? Reallocated, long? Pending, long? Hours, double? Read, double? Write, bool Certificate = false);
 public sealed record HistoryDisk(string Key, string Model, string Serial, long Size, List<HistoryRow> Rows);
+/// <summary>Defeitos provados em análises anteriores, que a análise nova não refez. Since é a data do mais antigo.</summary>
+public sealed record Kept(ReadResult? FullRead, CapacityResult? Capacity, EraseResult? Erase, StabilityResult? Stability, SelfTestResult? SelfTest, RescueResult? Rescue, SweepResult? Sweep, DateTime? Since)
+{
+    public Reason? Note => Since is { } day ? new(Level.Bom, "Contei defeito de teste anterior", $"Analisar de novo não apaga o que um teste já provou. Vale desde {day:dd/MM/yyyy} e só sai quando o mesmo teste rodar de novo e passar.") : null;
+}
 
 /// <summary>Guarda as análises em um arquivo por disco, só neste PC.</summary>
 public sealed partial class HistoryStore(string folder)
@@ -138,6 +143,35 @@ public sealed partial class HistoryStore(string folder)
             || r.Erase is { Passed: true, Quick: false, Stopped: false } e && e.Erased == e.Size && e.Size == size;
         var full = list.Append(now).Where(r => r.When <= now.When && Whole(r, now.Disk.Size)).MaxBy(r => r.When);
         return full is null || Compare(full, now).Any(c => c.Level == Level.Ruim) ? null : full.When;
+    }
+
+    /// <summary>
+    /// O que os testes de análises anteriores provaram de ruim e ainda vale. Analisar de novo só refaz SMART, superfície e velocidade:
+    /// sem isso, um disco reprovado no Teste completo ou de capacidade falsa voltava a verde. Cada defeito vale até o mesmo teste rodar de novo.
+    /// Zerar o disco inteiro com sucesso também encerra os de leitura, porque regravou tudo. O de cabo vale só por uns dias, como o Teste rápido.
+    /// </summary>
+    public static Kept Keep(Report now, IEnumerable<Report> past)
+    {
+        var old = past.Where(r => r.When < now.When).OrderBy(r => r.When).ToList();
+        var wiped = old.Append(now).Select(r => r.Erase).Where(e => e is { Passed: true, Quick: false, Stopped: false } && e.Erased == e.Size).Select(e => (DateTime?)e!.When).Max();
+        bool Stands(DateTime when) => wiped is null || wiped <= when;
+        DateTime? since = null;
+        T? Take<T>(T? mine, Func<Report, T?> of, Func<T, Report, DateTime> when, Func<T, DateTime, bool> bad) where T : class
+        {
+            if (mine is not null || old.LastOrDefault(r => of(r) is not null) is not { } r) return null;
+            var (found, at) = (of(r)!, when(of(r)!, r));
+            if (!bad(found, at)) return null;
+            if (since is null || at < since) since = at;
+            return found;
+        }
+        var read = Take(now.FullRead, r => r.FullRead, (f, _) => f.When, (f, at) => f.Bad > 0 && Stands(at));
+        var capacity = Take(now.Capacity, r => r.Capacity, (_, r) => r.When, (c, _) => c.Wrong > 0 || c.Errors > 0);
+        var erase = Take(now.Erase, r => r.Erase, (e, _) => e.When, (e, _) => e is { Stopped: false, Passed: false });
+        var stability = Take(now.Stability, r => r.Stability, (_, r) => r.When, (s, at) => !s.Clean && !s.Stopped && now.When - at < TimeSpan.FromDays(VerdictEngine.ProofDays));
+        var self = Take(now.SelfTest, r => r.SelfTest, (t, _) => t.When, (t, _) => t.Passed == false);
+        var rescue = Take(now.Rescue, r => r.Rescue, (x, _) => x.When, (x, at) => x.Lost > 0 && Stands(at));
+        var sweep = Take(now.Audit, r => r.Audit, (a, _) => a.When, (a, at) => a.Sweep is { } w && (w.Bad > 0 || w.Flaky > 0) && Stands(at))?.Sweep;
+        return new(read, capacity, erase, stability, self, rescue, sweep, since);
     }
 
     private string PathOf(string key) => Path.Combine(folder, Clean(key) + ".json");

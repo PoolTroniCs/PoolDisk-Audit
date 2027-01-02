@@ -275,7 +275,7 @@ public static class PartitionRunner
             'check' {
               $v = Get-Volume -Partition $p
               if ($v.FileSystemType -eq 'NTFS') { "SAUDE=$(Repair-Volume -InputObject $v -Scan)" }
-              else { $null = & "$env:SystemRoot\System32\chkdsk.exe" $v.Path.TrimEnd('\'); 'SAUDE=' + $(if ($LASTEXITCODE -eq 0) { 'NoErrorsFound' } elseif ($LASTEXITCODE -eq 3) { throw 'o Windows não conseguiu verificar essa partição.' } else { 'Errors' }) }
+              else { $null = & "$env:SystemRoot\System32\chkdsk.exe" $v.Path.TrimEnd('\'); 'SAUDE=' + $(if ($LASTEXITCODE -eq 0) { 'NoErrorsFound' } else { 'Errors' }) } # sem /f, o chkdsk devolve 3 também quando achou erro e não corrigiu
             }
             'fix' { "SAUDE=$(Repair-Volume -InputObject (Get-Volume -Partition $p) -OfflineScanAndFix)" }
           }

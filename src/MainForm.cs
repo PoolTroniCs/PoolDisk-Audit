@@ -96,6 +96,9 @@ internal sealed class MainForm : Form
                 if (!_toldHide) _tray.Say("Continuo de olho nos discos", _running.IsEmpty ? "Estou perto do relógio. Pra fechar de vez, clique com o botão direito e escolha Sair." : "O trabalho continua rodando. Estou perto do relógio: clique pra abrir.", false);
                 _toldHide = true; return;
             }
+            // O Windows vai desligar com disco trabalhando: segura e mostra o motivo na tela de desligamento. Quem decide forçar é o usuário.
+            if (!_exit && e.CloseReason == CloseReason.WindowsShutDown && (_updating || !_running.IsEmpty)) { ShutdownBlockReasonCreate(Handle, "Tem disco trabalhando. Desligar agora pode deixar uma gravação pela metade."); e.Cancel = true; return; }
+            if (e.CloseReason == CloseReason.WindowsShutDown) ShutdownBlockReasonDestroy(Handle);
             // Fechar no meio de uma gravação estraga o disco: pergunta, manda parar e espera cada um terminar direito.
             if (!_exit && e.CloseReason is (CloseReason.UserClosing or CloseReason.TaskManagerClosing) && (_updating || !_running.IsEmpty)) { e.Cancel = true; _ = LeaveAsync(); return; }
             foreach (var c in _running.Values) c.Cancel();
@@ -529,7 +532,8 @@ internal sealed class MainForm : Form
                 {
                     Healthy(id); var d = DiskDetector.Require(id); if (isoFile is null) throw new AppException("Escolha a imagem de novo."); _reports.TryGetValue(id, out var r);
                     if (r?.Flash is { Fake: true }) throw new AppException("Esse pendrive é falso: ele perde arquivo, e a instalação ia falhar.");
-                    Eraser.Check(d, isoSure); _found.TryRemove(id, out Recovery? _); _rescues.DeleteTo(RescueState.TargetOf(d)); if (r is not null && HistoryStore.KeyOf(r) is { } key) { _erases.Delete(key); _scans.Delete(key); }
+                    Eraser.Check(d, isoSure); if (BootStick.WhyNot(isoFile, d) is { } cannotBoot) throw new AppException(cannotBoot); // recusa antes de esquecer os pontos de parada
+                    _found.TryRemove(id, out Recovery? _); _rescues.DeleteTo(RescueState.TargetOf(d)); if (r is not null && HistoryStore.KeyOf(r) is { } key) { _erases.Delete(key); _scans.Delete(key); }
                     try
                     {
                         var letter = await BootStick.RunAsync(isoFile, d, isoSure, l => Send(new { type = "partLive", id, live = l, pct = l.Pct }), ct);
@@ -559,7 +563,8 @@ internal sealed class MainForm : Form
                     Hold(winTo, id, "Recebendo o Windows", stop);
                     try
                     {
-                        Eraser.Check(to, winSure); _found.TryRemove(winTo, out Recovery? _); _rescues.DeleteTo(RescueState.TargetOf(to)); if (there is not null && HistoryStore.KeyOf(there) is { } key) { _erases.Delete(key); _scans.Delete(key); _reads.Delete(key); }
+                        Eraser.Check(to, winSure); if (await Task.Run(() => WindowsMover.WhyNot(from, WindowsMover.See(from), to)) is { } cannotMove) throw new AppException(cannotMove); // recusa antes de esquecer os pontos de parada
+                        _found.TryRemove(winTo, out Recovery? _); _rescues.DeleteTo(RescueState.TargetOf(to)); if (there is not null && HistoryStore.KeyOf(there) is { } key) { _erases.Delete(key); _scans.Delete(key); _reads.Delete(key); }
                         await WindowsMover.RunAsync(from, to, winSure, l => Send(new { type = "partLive", id, live = l, pct = l.Pct }), stop.Token);
                         Send(new { type = "kitDone", id, name = $"O Windows também está no {to.Model}", letter = "", steps = new[] { "Desligue o PC e tire o disco antigo. Com os dois ligados, o Windows pode confundir um com o outro.", "Ligue só com o disco novo. Se não iniciar sozinho, escolha ele na lista de início (F12, F11, F8 ou Esc).", "Confira seus programas e arquivos. Guarde o disco antigo sem mexer por uns dias, até ter certeza.", "A partição de recuperação do Windows não vai junto. Se precisar dela, use um pendrive de instalação." } });
                     }
@@ -644,6 +649,9 @@ internal sealed class MainForm : Form
                     try
                     {
                         void Tick(Live l) => Send(new { type = "partLive", id, live = l, pct = l.Pct });
+                        // Primeiro confere se o clone vai mesmo acontecer. Só então esquece o que dependia do conteúdo antigo do destino: um clone recusado não pode levar junto o ponto de parada de um resgate.
+                        if (cloneStart is not null) { if (!sureClone) throw new AppException("Faltou confirmar."); if (Partitions.Read(from).Parts.Find(p => p.Start == cloneStart) is null) throw new AppException("Não achei essa partição."); }
+                        else { Eraser.Check(to, sureClone); if (await Task.Run(() => Cloner.WhyNot(from, Partitions.Read(from), to)) is { } cannotClone) throw new AppException(cannotClone); }
                         _found.TryRemove(cloneTo, out Recovery? _); _rescues.DeleteTo(RescueState.TargetOf(to)); if (there is not null && HistoryStore.KeyOf(there) is { } key) { _erases.Delete(key); _scans.Delete(key); if (cloneStart is null) { _reads.Delete(key); _rescues.Delete(key); } }
                         Task<bool> Work(Func<bool> f) => Task.Factory.StartNew(f, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                         if (cloneStart is { } start)
@@ -1414,7 +1422,10 @@ internal sealed class MainForm : Form
         report.Culprit = null;
         try { if (past.Append(report).Any(r => r.Quick is { } bad && Culprit.Failed(bad))) report.Culprit = Culprit.Of(report, past, _history.Others(HistoryStore.KeyOf(report))); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity, report.Erase, report.Thermal, proven, report.When, report.FullRead, report.Stability, report.SelfTest, report.Rescue, report.SpeedScore, report.Revive, knock, report.TwoWay, quick, quickWhen, report.Culprit, report.Audit?.Sweep, report.Audit?.Grew);
+        // Analisar de novo só refaz SMART, superfície e velocidade: o que os outros testes provaram de ruim continua valendo.
+        var kept = HistoryStore.Keep(report, past);
+        report.Verdict = VerdictEngine.Evaluate(report.Smart, report.Surface, report.Disk.Kind, report.Capacity ?? kept.Capacity, report.Erase ?? kept.Erase, report.Thermal, proven, report.When, report.FullRead ?? kept.FullRead, report.Stability ?? kept.Stability, report.SelfTest ?? kept.SelfTest, report.Rescue ?? kept.Rescue, report.SpeedScore, report.Revive, knock, report.TwoWay, quick, quickWhen, report.Culprit, report.Audit?.Sweep ?? kept.Sweep, report.Audit?.Grew, report.SpeedLost.Count, report.Dropped);
+        if (kept.Note is { } carried) report.Verdict.Reasons.Add(carried);
         FullAudit.Conclude(report, proven);
         KeepCopy(report, past); Extras.Apply(report, _drops.Of(report.Disk));
     }
@@ -1747,6 +1758,8 @@ internal sealed class MainForm : Form
     // Com o app na frente, disco que aparece não abre janela do Explorador: num disco morrendo, ela trava e ainda força leitura nele.
     private static readonly int CancelAutoPlay = (int)RegisterWindowMessage("QueryCancelAutoPlay");
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessage(string name);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool ShutdownBlockReasonCreate(IntPtr window, string reason);
+    [DllImport("user32.dll")] private static extern bool ShutdownBlockReasonDestroy(IntPtr window);
     [DllImport("user32.dll")] private static extern bool ChangeWindowMessageFilterEx(IntPtr window, uint message, uint action, IntPtr info);
 
     protected override void WndProc(ref Message m)

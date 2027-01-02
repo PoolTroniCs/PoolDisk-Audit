@@ -73,7 +73,18 @@ public sealed class MoveStore(string folder)
 
     public void Save(string disk, long done, bool back)
     {
-        using var f = new FileStream(At(disk, ".pos"), FileMode.Open, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.WriteThrough);
+        // Antivírus, indexador ou sincronização podem segurar o arquivo por um instante: tenta de novo antes de parar uma mudança de horas.
+        FileStream Open()
+        {
+            for (var tries = 0; ; tries++)
+                try { return new FileStream(At(disk, ".pos"), FileMode.Open, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.WriteThrough); }
+                catch (IOException e) when (e is not FileNotFoundException and not DirectoryNotFoundException)
+                {
+                    if (tries >= 50) throw new AppException("Outro programa está segurando o diário da mudança. Nada se perdeu: feche antivírus ou sincronização da pasta Documentos e clique em Continuar.");
+                    Thread.Sleep(100);
+                }
+        }
+        using var f = Open();
         var all = new byte[2 * Slot]; f.ReadExactly(all); var seq = Last(all).Seq + 1;
         var one = new byte[Slot]; BitConverter.TryWriteBytes(one.AsSpan(0), seq); BitConverter.TryWriteBytes(one.AsSpan(8), done); one[16] = back ? (byte)1 : (byte)0;
         BitConverter.TryWriteBytes(one.AsSpan(24), StabilityTester.Hash(one.AsSpan(0, 24)));

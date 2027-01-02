@@ -16,7 +16,10 @@ public sealed class Ntfs
         public bool Folder, InUse, HasData, Encrypted, Packed; public long Size, Ready; public DateTime? When; public byte[]? Resident; public List<Run> Runs = [];
         public long Start => Resident is null && Runs.Count > 0 && Runs[0] is { Vcn: 0, Lcn: >= 0 } r ? Volume.Start + r.Lcn * Volume.Cluster : -1;
         public long CopyTo(RawSource s, Sink w, CancellationToken ct) => Volume.Copy(this, s, w, ct);
+        // Arquivo apagado ainda tem o endereço, mas o lugar pode já ser de outro. Se o começo não combina com o tipo do nome, avisa em vez de salvar como bom.
+        public string? Doubt(RawSource s, string name) => DoubtOf(s, name, InUse, Size, Resident is not null, Unit, Start);
     }
+    internal static string? DoubtOf(RawSource s, string name, bool inUse, long size, bool resident, int unit, long start) => !inUse && size > 0 && !resident && unit == 0 && start >= 0 && Recoverer.Looks(s, start, name) == false ? Recoverer.Taken : null;
 
     public long Start { get; private init; }
     public int Cluster { get; private init; }
@@ -68,12 +71,12 @@ public sealed class Ntfs
         return v;
     }
 
-    private static long ClusterOf(byte[] r)
+    internal static long ClusterOf(byte[] r)
     {
         for (int at = U16(r, 20); at + 64 <= r.Length && U32(r, at) != 0xFFFFFFFF;)
         {
             if (U32(r, at) == 0x80 && r[at + 8] == 1) return I64(r, at + 40) / Math.Max(1, I64(r, at + 24) + 1);
-            var n = (int)U32(r, at + 4); if (n < 16) break; at += n;
+            var n = (int)U32(r, at + 4); if (n < 16 || n > r.Length - at) break; at += n;
         }
         return 0;
     }
@@ -105,7 +108,7 @@ public sealed class Ntfs
         for (int at = U16(r, 20); at >= 24 && at + 24 <= r.Length && U32(r, at) != 0xFFFFFFFF;)
         {
             var size = (int)Math.Min(U32(r, at + 4), int.MaxValue);
-            if (size < 24 || at + size > r.Length) break;
+            if (size < 24 || size > r.Length - at) break; // "at + size" estourava com tamanho estragado e derrubava a listagem inteira
             var a = r.Slice(at, size); at += size;
             var type = U32(a, 0);
             if (a[8] == 0)

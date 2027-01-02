@@ -27,7 +27,7 @@ By **PoolTroniCs**
 - **Nota de velocidade:** de 0 a 100, comparando com discos do mesmo tipo e com o próprio disco no passado. Se o PC estava ocupado ou o limite pode ser o USB, não desconta.
 - **Disco lento ou PC congestionado:** nos testes longos, volta em cada engasgo. Se repetir no mesmo lugar é o disco; se não, foi passageiro.
 - **Leitura contra gravação:** em HD as duas são quase iguais. Se só uma cai, o app diz qual e em que parte do disco.
-- **Teste rápido:** em 5 ou 10 minutos, lê e grava em 100 regiões do disco e devolve tudo como estava. Diz se o problema fica no mesmo lugar ou vai e volta.
+- **Teste rápido:** em 5 ou 10 minutos, grava 1 ou 2 GB em cada 5% do disco e lê tudo de volta conferindo. Nesse modo, o que estava nesses trechos não volta: só funciona em disco sem partição e sem dados, e pergunta antes. Também tem o modo que só lê. Diz se o problema fica no mesmo lugar ou vai e volta.
 - **PoolDisk Auditoria:** em até 1 hora, junta autoteste, leitura e gravação em ordem sorteada, varredura das 1.000 partes do disco, pontos aleatórios e SMART de antes e depois. Gera um laudo em PDF que diz também o que não foi provado.
 - **Disco ou cabo?** Junta os testes do disco e dos outros ligados no mesmo lugar. Só confirma o culpado depois da troca de cabo, porta e energia.
 - **Disco sem responder:** avisa na hora quando o app está esperando o disco.

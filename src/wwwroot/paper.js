@@ -19,7 +19,7 @@ function certificate({ report: r, after, afterText, when }) {
   const e = r.erase, disk = $('disk'), erase = $('erase');
   $('when').textContent = 'Emitido em ' + date(when);
   $('advice').textContent = `Zeramento completo conferido em ${date(r.when)}, sem nenhum erro.`;
-  disk.append(row('Modelo', r.smart.model), row('Número de série', r.smart.serial), row('Tipo', kindNames[r.disk.kind]), row('Tamanho', `${size(e.size)} (${nf(e.size)} bytes)`));
+  disk.append(row('Modelo', r.smart?.model ?? r.disk.model), row('Número de série', r.smart?.serial ?? r.disk.serial), row('Tipo', kindNames[r.disk.kind]), row('Tamanho', `${size(e.size)} (${nf(e.size)} bytes)`));
   erase.append(row('Começou em', date(e.when)), row('Método', 'Zeros gravados no disco inteiro, 1 passada'), row('Apagado', '100%'), row('Conferência', e.fullCheck ? 'Completa: o disco inteiro foi relido' : `Por amostra: ${nf(e.checked)} pontos espalhados pelo disco`),
     row('Resultado', 'Todos os pontos relidos estavam zerados'), row('Falhas de gravação ou leitura', nf(e.writeErrors + e.readErrors)));
   $('sample').hidden = e.fullCheck; $('ssd').hidden = r.disk.kind === 'hdd';

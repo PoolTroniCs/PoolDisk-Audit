@@ -14,7 +14,7 @@ public static class Analyzer
         var kind = disk.Flash ? disk.Kind : smart is { Kind: not DiskKind.Desconhecido } ? smart.Kind : disk.Kind;
 
         SurfaceResult? surface = null;
-        List<SpeedPoint> speed = []; SpeedScore? score = null;
+        List<SpeedPoint> speed = []; SpeedScore? score = null; var lost = new SortedSet<int>(); var dropped = false;
         await Task.Factory.StartNew(() =>
         {
             try
@@ -25,7 +25,7 @@ public static class Analyzer
                 if (surface.Bad >= 2) { notes.Add("Pulei o teste de velocidade pra não forçar um disco com falha de leitura."); return; }
                 Stage("Medindo a velocidade", 72);
                 using var load = new LoadWatch(disk);
-                List<SpeedPoint> Read() => DiskTester.ReadSpeed(disk, p => send(new { type = "speed", id, p.Position, p.Mbps, hollow = !p.Real(kind), pct = 72 + p.Position * 0.25 }), ct, load);
+                List<SpeedPoint> Read() => DiskTester.ReadSpeed(disk, p => send(new { type = "speed", id, p.Position, p.Mbps, hollow = !p.Real(kind), pct = 72 + p.Position * 0.25 }), ct, load, at => lost.Add(at));
                 load.Look(); speed = Read(); var busy = load.Look().Busy;
                 score = SpeedGrade.Grade(kind, disk.Bus, smart, disk.Size, speed, busy);
                 if (score is { Points: null or < 80 } or { Dips.Count: > 0 })
@@ -37,7 +37,7 @@ public static class Analyzer
                     score = SpeedGrade.Grade(kind, disk.Bus, smart, disk.Size, speed, busy);
                 }
             }
-            catch (AppException e) { notes.Add(e.Message); }
+            catch (AppException e) { notes.Add(e.Message); dropped = e.Message == DiskTester.Dropped; }
         }, ct, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
         ct.ThrowIfCancellationRequested();
@@ -48,6 +48,6 @@ public static class Analyzer
         if (kind == DiskKind.Hdd && speed.Any(p => !p.Real(kind)))
             notes.Add("Nas áreas vazias o HD responde sem ler o prato, então lá não dá pra medir a velocidade. Só aparecem os valores das partes que ele leu de verdade.");
         if (smart is not null && surface is null) notes.Insert(0, "O veredito usa só o SMART, porque a superfície não foi testada.");
-        return new Report { Disk = disk with { Kind = kind }, Smart = smart, Surface = surface, Speed = speed, SpeedScore = score, Notes = notes, Verdict = VerdictEngine.Evaluate(smart, surface, kind), Protected = disk.Bus is "USB" or "SD" ? FlashFormatter.WhyLocked(disk) : null };
+        return new Report { Disk = disk with { Kind = kind }, Smart = smart, Surface = surface, Speed = speed, SpeedScore = score, SpeedLost = [.. lost], Dropped = dropped, Notes = notes, Verdict = VerdictEngine.Evaluate(smart, surface, kind, speedLost: lost.Count, dropped: dropped), Protected = disk.Bus is "USB" or "SD" ? FlashFormatter.WhyLocked(disk) : null };
     }
 }

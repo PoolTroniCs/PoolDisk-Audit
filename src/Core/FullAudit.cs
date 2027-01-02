@@ -208,6 +208,9 @@ public static class FullAudit
 
         var failed = steps.Any(s => s.State == "ruim") || r.Verdict.Level == Level.Ruim;
         var busy = (q?.BusyStalls ?? 0) + (w?.BusyStalls ?? 0) >= 3;
+        // Etapa que não rodou não passou: o texto diz qual foi.
+        var skipped = steps.Where(s => s.State == "pulado").Select(s => s.Name).ToList();
+        var passed = skipped.Count == 0 ? "Passou em todas as etapas" : "Passou nas etapas que rodaram"; var left = skipped.Count == 0 ? "" : $" Não rodou: {string.Join(", ", skipped)}.";
         var thin = w is null || w.Slices < Slices || (!Enough(w) || Blurry(w)) && proven is null;
         (a.Outcome, a.Title, a.Text) = failed ? ("reprovado", "Reprovado", disc is { Who: "disco", Sure: "confirmado" } ? "O defeito é do disco, confirmado com a troca de cabo, porta e energia. Não use mais."
                 : steps[0].State == "ruim" || w is { Bad: > 0 } || r.Verdict.Level == Level.Ruim ? "Achei defeito no próprio disco. Salve o que for importante e troque ele."
@@ -216,8 +219,8 @@ public static class FullAudit
             : busy ? ("inconclusivo", "Inconclusivo", "Outros programas disputaram o disco durante o teste. Feche tudo e repita a Auditoria com laudo.")
             : thin ? ("inconclusivo", "Inconclusivo", "Não falhou, mas consegui ler pouco do disco de verdade. Faça o Teste completo ou zere antes.")
             : r.Verdict.Level == Level.Cuidado || steps.Any(s => s.State == "atencao") ? ("ressalvas", "Aprovado com ressalvas", "Passou nos testes de agora, mas tem sinais que pedem atenção. Não deixe nada importante só nele.")
-            : ("aprovado", "Aprovado", w!.Whole ? "Passou em todas as etapas, com o disco inteiro lido."
-                : Empty(w) && proven is { } full ? $"Passou em todas as etapas. A superfície das partes vazias conta com o teste do disco inteiro de {full:dd/MM/yyyy}." : "Passou em todas as etapas.");
+            : ("aprovado", "Aprovado", w!.Whole ? $"{passed}, com o disco inteiro lido.{left}"
+                : Empty(w) && proven is { } full ? $"{passed}. A superfície das partes vazias conta com o teste do disco inteiro de {full:dd/MM/yyyy}.{left}" : $"{passed}.{left}");
     }
     /// <summary>Nenhum HD lê o prato a mais de 300 MB/s. Numa porta mais lenta a resposta pronta não passa disso, mas aí ela vem só com zeros e no limite da porta.</summary>
     internal const double HollowAny = 300, HollowBlank = 240;

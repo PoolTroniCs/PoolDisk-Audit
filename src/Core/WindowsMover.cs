@@ -34,7 +34,9 @@ public static class WindowsMover
         {
             if (!await Task.Factory.StartNew(() => Copy(source, w, target, foto.Device, report, ct), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)) throw new AppException("Você parou. O disco novo ficou vazio, e o seu Windows não mudou.");
             report(BootStick.Step("Preparando pra ligar", 95)); await PartitionRunner.SettleAsync(target, First, ""); var made = Partitions.Read(target); var part = made.Parts.Find(p => p.Start == First)!; letter = part.Letter; if (letter.Length == 0) throw new AppException("O Windows não deu letra pra cópia. Reinicie o PC e tente de novo.");
-            var room = Partitions.Room(made, part) / Mb * Mb; if (room - part.Length >= 8 * Mb) await PartitionRunner.ApplyAsync(target, made.Stamp, [new("resize", First, room)], true, (_, _) => { }, default);
+            var room = Partitions.Room(made, part) / Mb * Mb; if (room - part.Length >= 8 * Mb)
+                try { await PartitionRunner.ApplyAsync(target, made.Stamp, [new("resize", First, room)], true, (_, _) => { }, default); }
+                catch (AppException) { } // esticar a partição é opcional: se o Windows recusar, a cópia ainda precisa ganhar o boot
 
             // A cópia tem que achar a si mesma como C:, e não procurar o disco antigo.
             byte[] self; using (var io = new RawBlocks(target, false)) self = DiskTable.Entry(DiskTable.Read(io.Handle), First)!.AsSpan(48, 16).ToArray();

@@ -241,13 +241,24 @@ public static class BlockCheck
     public static void TellOnlyRead(Report r) { r.Notes.RemoveAll(OnlyRead); if (r.Quick?.ReadOnlyWhy is { } why) r.Notes.Insert(0, $"O Teste rápido só leu, sem gravar, porque {why}."); }
 
     /// <summary>Por que não dá pra gravar. Nulo quando dá. A partição reservada do GPT não guarda arquivo e fica fora dos trechos.</summary>
-    public static string? WhyNotWrite(DiskInfo disk)
+    public static string? WhyNotWrite(DiskInfo disk) => WhyNotWrite(disk, Partitions.Read, Preparer.RequireEmpty);
+
+    /// <param name="read">Lê a tabela de partições.</param>
+    /// <param name="empty">Lança erro se as pontas do disco não estiverem zeradas.</param>
+    internal static string? WhyNotWrite(DiskInfo disk, Func<DiskInfo, DiskLayout> read, Action<DiskInfo> empty)
     {
         if (disk.IsSystem) return "é o disco do Windows";
         if (disk.Flash) return "pendrive e cartão têm um teste só deles";
         if (disk.Letters.Length > 0) return "o disco tem partição, e gravar apagaria arquivos";
-        try { return Blocked(Partitions.Read(disk)); } catch (AppException) { return "não consegui conferir as partições dele"; }
+        DiskLayout layout;
+        try { layout = read(disk); } catch (AppException) { return "não consegui conferir as partições dele"; }
+        if (Blocked(layout) is { } taken) return taken;
+        // Sem tabela o Windows não mostra partição nenhuma, mas o disco pode estar cheio: Linux, console, criptografado ou tabela estragada que ainda dá pra recuperar.
+        if (layout.Style == "RAW") try { empty(disk); } catch (AppException) { return NoTable; }
+        return null;
     }
+
+    public const string NoTable = "ele não tem tabela de partições, mas tem dados que o Windows não reconhece, ou não deu pra ler. Se não quer mais o que está nele, use antes Apagar disco inteiro, no rápido, que leva segundos";
 
     internal static string? Blocked(DiskLayout d) => d.Parts.Exists(p => p.Kind != "Reservada" || p.End > Edge) ? "o disco tem partição, e gravar apagaria arquivos" : null;
 

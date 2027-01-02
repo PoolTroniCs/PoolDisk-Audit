@@ -29,6 +29,12 @@ public sealed class CopyInfo
     /// <summary>Tempo somado de todas as tentativas, e quantas vezes o disco travou nelas.</summary>
     public double Seconds { get; set; }
     public int Hangs { get; set; }
+    /// <summary>
+    /// Até que pedaço a primeira volta (a que salta pra longe das travadas) já foi, e até onde a insistência já tentou.
+    /// Sem isso, cada Continuar recomeçava do início, batia nas mesmas travadas e parava no mesmo lugar, sem nunca copiar o resto.
+    /// </summary>
+    public int Swept { get; set; }
+    public int Insisted { get; set; }
     /// <summary>Trava tanto e rende tão pouco que insistir só acaba com ele.</summary>
     public bool Hopeless => !Done && Hangs >= 40 && Good < Size / 2 && Good / Hangs < 20L << 20;
     public string? Outlook
@@ -86,12 +92,14 @@ public sealed class ImageRescue : RawSource, IDisposable
             {
                 // A cópia foi cortada por fora. O mapa ainda diz que o final está salvo: esquece isso, e grava antes de crescer o arquivo.
                 for (var c = (int)(real / Chunk); c < _map.Length; c++) _map[c] = 0;
+                info.Swept = Math.Min(info.Swept, (int)(real / Chunk)); info.Insisted = 0;
                 RandomAccess.Write(_mapFile, bytes, 0); RandomAccess.FlushToDisk(_mapFile); info.Done = false;
             }
             if (write && real != info.Size) { Native.Ioctl(_image, 0x900C4, [], 0); RandomAccess.SetLength(_image, info.Size); } // esparso: zeros não ocupam espaço
             else if (!write && RandomAccess.GetLength(_image) != info.Size) throw new AppException("O arquivo da cópia está com o tamanho errado. Ele pode ter sido cortado ou trocado.");
         }
         catch { _image?.Dispose(); _mapFile?.Dispose(); throw; }
+        if (!Array.Exists(_map, m => m != 0)) info.Swept = info.Insisted = 0; // mapa novo ou perdido: começa do início
         info.Good = Enumerable.Range(0, _map.Length).Sum(GoodIn);
         if (info.Hangs == 0) info.Hangs = _map.Count(m => (m & Fell) != 0); // cópia feita antes de existir essa conta
     }
@@ -262,8 +270,11 @@ public sealed class ImageRescue : RawSource, IDisposable
         var meter = new Meter(l => report(l with { Missing = Missing }), "Copiando o resto", _info.Size, 0, 100);
         // Na primeira volta, salta pra longe de onde travou. Na segunda, pega o que ficou pra trás.
         for (var pass = 0; pass < 2; pass++)
-            for (var c = 0; c < _map.Length;)
+        {
+            // A primeira volta continua de onde parou, mesmo depois de fechar: o que ela saltou fica pra segunda, que marca cada travada.
+            for (var c = pass == 0 ? Math.Clamp(_info.Swept, 0, _map.Length) : 0; c < _map.Length;)
             {
+                if (pass == 0) _info.Swept = c;
                 _ct.ThrowIfCancellationRequested();
                 if (_map[c] != 0) { c++; continue; }
                 var n = 1; while (n < Many && c + n < _map.Length && _map[c + n] == 0) n++;
@@ -272,8 +283,10 @@ public sealed class ImageRescue : RawSource, IDisposable
                 var o = Try((long)c * Chunk, _buffer.AsSpan(0, (int)Math.Min((long)n * Chunk, _info.Size - (long)c * Chunk)));
                 if (o == Outcome.Ok) { for (var i = 0; i < n; i++) Mark(c + i, 0); c += n; }
                 else if (o == Outcome.Bad) { for (var i = 0; i < n; i++) if (_map[c + i] == 0) Fetch(c + i); c += n; }
-                else { Recover(o); c += (int)(Leap / Chunk); }
+                else { c += (int)(Leap / Chunk); _info.Swept = Math.Min(c, _map.Length); Recover(o); } // guarda o salto antes: Recover pode parar tudo
             }
+            if (pass == 0) _info.Swept = _map.Length;
+        }
     }
 
     /// <summary>Mais uma chance pros pedacinhos que falharam. Os que travaram o disco só entram se a pessoa mandar continuar de novo.</summary>
@@ -281,7 +294,9 @@ public sealed class ImageRescue : RawSource, IDisposable
     {
         var list = Enumerable.Range(0, _map.Length).Where(c => (_map[c] & All) != 0 && (everything || (_map[c] & Fell) == 0)).ToList();
         var meter = new Meter(l => report(l with { Missing = Missing }), "Insistindo nos difíceis", Math.Max(1, list.Count) * (long)Chunk, 0, 100); long done = 0;
-        foreach (var c in list) { _ct.ThrowIfCancellationRequested(); Small(c, _map[c] & All, true); meter.Tick(done += Chunk); }
+        // Continua depois do último que já tentou: senão as mesmas travadas do começo da lista encerravam toda tentativa.
+        foreach (var c in list.SkipWhile(c => c < _info.Insisted)) { _ct.ThrowIfCancellationRequested(); _info.Insisted = c + 1; Small(c, _map[c] & All, true); meter.Tick(done += Chunk); }
+        _info.Insisted = 0;
     }
 
     private static readonly string[] Homes = ["Users", "Usuários", "Documents and Settings"], Kinds = ["Fotos", "Documentos", "Vídeos", "Músicas"],

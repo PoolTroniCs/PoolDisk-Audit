@@ -166,8 +166,9 @@ public static partial class Recoverer
                 foreach (var f in type) r.Tree.Add(sub, $"{type.Key}_{++i:000000}.{type.Key}", false, f.Size, null, false, f);
             }
         }
-        r.Diagnosis.Add(new(found.Files.Count > 0 ? Level.Bom : Level.Cuidado, $"Busca por tipo{old}{(found.Stopped ? $" parada em {100.0 * found.Read / s.Size:0}%" : "")}: {files.Count:N0} arquivos{(repeated > 0 ? " a mais" : "")}",
-            (repeated > 0 ? $"Outros {repeated:N0} já estavam na lista. " : "") + (files.Count > 0 ? "Vêm sem o nome e a pasta originais. " : "") + "Arquivo que estava dividido em pedaços fica de fora." + (found.BadBytes > 0 ? $" {found.BadBytes / 1024:N0} KB do disco não leram." : "")));
+        var capped = !found.Stopped && found.Read < s.Size && found.Files.Count >= Carver.MaxFiles; // bateu no limite antes do fim do disco
+        r.Diagnosis.Add(new(found.Files.Count > 0 && !capped ? Level.Bom : Level.Cuidado, $"Busca por tipo{old}{(found.Stopped || capped ? $" parada em {100.0 * found.Read / s.Size:0}%" : "")}: {files.Count:N0} arquivos{(repeated > 0 ? " a mais" : "")}",
+            (capped ? $"Parei no limite de {Carver.MaxFiles:N0} arquivos: o resto do disco não foi lido. Salve o que precisa destes e me avise se faltar. " : "") + (repeated > 0 ? $"Outros {repeated:N0} já estavam na lista. " : "") + (files.Count > 0 ? "Vêm sem o nome e a pasta originais. " : "") + "Arquivo que estava dividido em pedaços fica de fora." + (found.BadBytes > 0 ? $" {found.BadBytes / 1024:N0} KB do disco não leram." : "")));
         return found;
     }
 
@@ -231,6 +232,7 @@ public static partial class Recoverer
             if (log.Length < 5 << 20) log.AppendLine($"{why}: {path}"); if (problems.Count < 300) problems.Add(new(why, path));
         }
 
+        AppException? fell = null; // o disco de origem sumiu: para, mas sem deixar arquivo pela metade nem ficar sem o resumo
         foreach (var f in files.OrderBy(f => f.Id))
         {
             if (f.Blocked is not null || f.Content is null) { blocked++; Note(f, f.Blocked ?? "Sem conteúdo"); continue; }
@@ -253,6 +255,7 @@ public static partial class Recoverer
                 saved++; bytes += f.Size; var kind = RecoverTree.KindOf(f.Name); var g = groups.GetValueOrDefault(kind); groups[kind] = (g.Files + 1, g.Bytes + f.Size);
             }
             catch (OperationCanceledException) { if (path is not null) TryDelete(path); stopped = true; break; }
+            catch (AppException e) { if (path is not null) TryDelete(path); fell = e; break; }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
             {
                 if (path is not null) TryDelete(path);
@@ -262,7 +265,8 @@ public static partial class Recoverer
         }
         var summary = Path.Combine(folder, "Resumo da recuperação.txt");
         File.WriteAllText(summary, $"PoolDisk Audit, recuperação de {DateTime.Now:dd/MM/yyyy HH:mm}\r\n\r\nSalvos: {saved:N0} ({Size(bytes)})\r\nSalvos com pedaço faltando: {damaged:N0}\r\nSalvos sem garantia: {unsure:N0}\r\nVazios, não salvos: {empty:N0}\r\nBloqueados: {blocked:N0}\r\nFalharam: {failed:N0}\r\n"
-            + (stopped ? "Você parou antes do fim.\r\n" : "") + "\r\nAbra alguns arquivos pra conferir: vir com o tamanho certo não garante que o conteúdo está inteiro.\r\n\r\n" + log, new UTF8Encoding(true));
+            + (stopped ? "Você parou antes do fim.\r\n" : "") + (fell is not null ? "O disco parou de responder antes do fim: o que falta não foi salvo.\r\n" : "") + "\r\nAbra alguns arquivos pra conferir: vir com o tamanho certo não garante que o conteúdo está inteiro.\r\n\r\n" + log, new UTF8Encoding(true));
+        if (fell is not null) throw new AppException($"{fell.Message} Já tinham sido salvos {saved:N0} arquivos em {folder}.");
         return new(saved, bytes, empty, damaged, failed, blocked, stopped, folder, summary, groups.OrderByDescending(g => g.Value.Files).Select(g => new SaveGroup(g.Key, g.Value.Files, g.Value.Bytes)).ToList(), problems, unsure);
         static void TryDelete(string p) { try { File.Delete(p); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
     }

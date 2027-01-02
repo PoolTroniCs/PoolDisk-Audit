@@ -184,8 +184,9 @@ public sealed class Pace(ILoad? load = null)
         foreach (var a in all.OrderBy(a => a.Mbps / a.Normal).Take(again is null ? 0 : most))
         {
             if (ct.IsCancellationRequested || clock.Elapsed.TotalSeconds > 60) break;
-            // Ir e voltar entre pontos já custa uns milissegundos: só é lento se passar bem disso.
-            var limit = Math.Max(120, 3 * RawIo.Size / 1e3 / a.Normal); double total = 0; var failed = false; load?.Look();
+            // O trecho entrou aqui por ler a menos da metade dos vizinhos. Na volta, só "respondeu bem" se chegar perto do normal deles,
+            // com uma folga pra ir e voltar entre os pontos. O piso fixo de antes deixava passar HD a 35 MB/s e SSD a 100.
+            var normalMs = RawIo.Size / 1e3 / a.Normal; var limit = 1.7 * normalMs + Math.Min(20, normalMs); double total = 0; var failed = false; load?.Look();
             for (var i = 0; i < points && !failed && !ct.IsCancellationRequested; i++)
             {
                 var at = (a.From + (a.To - a.From - RawIo.Size) / points * i) / RawIo.Size * RawIo.Size;

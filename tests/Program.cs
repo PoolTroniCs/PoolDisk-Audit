@@ -20,6 +20,24 @@ if (args.Contains("--trechos")) { Trechos(); Console.WriteLine($"memória: {Syst
 Check("HD limpo é verde", V(Ata(7200, true, R("0")), ok).Level == Level.Bom);
 Check("HD com 3 remapeados é amarelo", V(Ata(7200, true, R("3")), ok).Level == Level.Cuidado);
 Check("HD com 50 remapeados é vermelho", V(Ata(7200, true, R("50")), ok).Level == Level.Ruim);
+Check("Análise: erro lendo na medida de velocidade não sai verde", VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd, speedLost: 1) is { Level: Level.Cuidado } oneLost && oneLost.Reasons.Any(r => r.Title.Contains("não leu na medida de velocidade"))
+    && VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd, speedLost: 2).Level == Level.Ruim
+    && VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), new SurfaceResult { Planned = 400, Tested = 400, Bad = 1 }, DiskKind.Hdd, speedLost: 1).Level == Level.Ruim
+    && VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd).Level == Level.Bom);
+Check("Sem SMART: defeito medido fica amarelo com o aviso, e sem defeito continua cinza", VerdictEngine.Evaluate(null, new SurfaceResult { Planned = 400, Tested = 400, Bad = 1 }, DiskKind.Hdd) is { Level: Level.Cuidado } blind1 && blind1.Reasons.Any(r => r.Title.Contains("SMART"))
+    && VerdictEngine.Evaluate(null, ok, DiskKind.Hdd).Level == Level.Desconhecido);
+Check("Teste rápido: erros que se repetem no mesmo lugar são vermelho, e os que vão e voltam são amarelo", VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd, quick: new() { Visits = 20, Regions = 20, ReadErrors = 3, Again = 2 }).Level == Level.Ruim
+    && VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd, quick: new() { Visits = 20, Regions = 20, ReadErrors = 3, Gone = 2 }).Level == Level.Cuidado
+    && VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd, quick: new() { Visits = 20, Regions = 20, ReadErrors = 1, Again = 1 }).Level == Level.Cuidado);
+Check("Teste rápido: só diz que leu tudo de volta se leu mesmo", VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd, quick: new() { Visits = 20, RealVisits = 20, Regions = 20, Wrote = true, WroteBytes = 20_000_000_000, ReadBytes = 10_000_000_000, ReadMbps = 100, WriteMbps = 100, Parts = [] }).Reasons.Any(r => (r.Title + r.Text).Contains("li de volta 10 GB") && (r.Title + r.Text).Contains("antes de eu reler"))
+    && VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd, quick: new() { Visits = 20, RealVisits = 20, Regions = 20, Wrote = true, WroteBytes = 20_000_000_000, ReadBytes = 20_000_000_000, ReadMbps = 100, WriteMbps = 100, Parts = [] }).Reasons.Any(r => (r.Title + r.Text).Contains("li tudo de volta")));
+{
+    var rec = new byte[1024]; BitConverter.TryWriteBytes(rec.AsSpan(20), (ushort)56); BitConverter.TryWriteBytes(rec.AsSpan(56), 0x10u); BitConverter.TryWriteBytes(rec.AsSpan(60), 0x7FFFFFF0u);
+    var calm14 = false; try { calm14 = Ntfs.ClusterOf(rec) == 0; } catch (Exception) { }
+    Check("NTFS: registro com tamanho estragado não derruba a leitura", calm14);
+}
+Check("Análise: disco que some no meio não sai verde", VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), null, DiskKind.Hdd, dropped: true) is { Level: Level.Cuidado } fell0 && fell0.Reasons.Any(r => r.Title == "Sumiu do Windows durante a análise")
+    && VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd, dropped: true).Level == Level.Cuidado);
 Check("HD com 12 instáveis é vermelho", V(Ata(7200, true, (197, "Current_Pending_Sector", 100, "12"))).Level == Level.Ruim);
 Check("SMART reprovado é vermelho", V(Ata(7200, false, R("0")), ok).Level == Level.Ruim);
 Check("Erro de cabo (CRC) não condena o disco", V(Ata(7200, true, (199, "UDMA_CRC_Error_Count", 200, "500")), ok).Level == Level.Bom);
@@ -301,6 +319,7 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
         Pace Drive(Func<long, bool> slowAt) { var p = new Pace(); p.Use(new() { Size = tb }); for (long at = 0; at < tb; at += tb / 20000 / 4096 * 4096) p.See(at, 4 << 20, slowAt(at) ? 260 : 25); return p; }
         var inPit = Drive(at => at is > 110_000_000_000 and < 130_000_000_000);
         Check("Mapa: lentidão contínua, que não é engasgo, agora aparece e é confirmada", inPit.Finish((at, _) => at is > 110_000_000_000 and < 130_000_000_000 ? 260 : 30, default) is { Slow: 0, Areas: [{ Again: true }] });
+        Check("Mapa: voltar a menos da metade do normal não conta como responder bem", inPit.Finish((_, _) => 100, default) is { Areas: [{ Again: true }] });
         Check("Mapa: se na volta responde bem, não condena", inPit.Finish((_, _) => 35, default) is { Areas: [{ Again: false }] } fineAgain && VerdictEngine.Evaluate(SmartReader.Parse(Ata(7200, true, R("0"))), ok, DiskKind.Hdd, fullRead: new() { Size = tb, Read = tb, Pace = fineAgain }).Score == 100);
         var slowRead = Scan(d0.AddHours(3)); slowRead.Pace = new() { Areas = [new() { From = 110_000_000_000, To = 130_000_000_000, Mbps = 16, Normal = 170, Again = true }] };
         var away = Reviver.MapOf([With(WipedMap(false, d0, zoned[0]), null), With(null, slowRead)], tb)!; var kept = Reviver.Choose(tb, DiskKind.Hdd, [], away.Zones);
@@ -373,6 +392,26 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
         Check("Velocidade: analisar de novo não apaga as travadas, passar limpo apaga", SpeedGrade.LastQuick(At(5, null), [At(1, healthy), At(2, real14)]) is { Result: not null, When: not null } && SpeedGrade.LastQuick(At(5, null), [At(1, real14), At(2, healthy)]).Result is null
             && SpeedGrade.LastQuick(At(24 * 9, null), [At(1, real14)]).Result is null);
 
+        // Analisar de novo não pode apagar o que outro teste já provou
+        Report Old(double h, Action<Report> set) { var r = With(null, null); r.When = d0.AddHours(h); set(r); return r; }
+        var cleanSmart = SmartReader.Parse(Ata(7200, true, R("0")));
+        ReadResult ruined = new() { When = d0.AddHours(1), Size = 1000, Read = 1000, Bad = 3, BadAt = [5] }, readAgain = new() { When = d0.AddHours(2), Size = 1000, Read = 1000 };
+        EraseResult wipe = new() { When = d0.AddHours(3), Size = 1000, Erased = 1000, Passed = true }, halfWipe = new() { When = d0.AddHours(3), Size = 1000, Erased = 1000, Passed = true, Quick = true };
+        var fresh = Old(30, _ => { }); var keptRead = HistoryStore.Keep(fresh, [Old(1, r => r.FullRead = ruined)]);
+        Check("Guardar defeito: Teste completo com trechos ruins continua valendo depois de analisar de novo", keptRead.FullRead == ruined && keptRead.Since == ruined.When && keptRead.Note is not null
+            && VerdictEngine.Evaluate(cleanSmart, ok, DiskKind.Hdd, fullRead: fresh.FullRead ?? keptRead.FullRead).Level == Level.Ruim && VerdictEngine.Evaluate(cleanSmart, ok, DiskKind.Hdd, fullRead: fresh.FullRead).Level == Level.Bom);
+        Check("Guardar defeito: sai quando o mesmo teste passa ou o disco inteiro é zerado, mas não com o apagar rápido", HistoryStore.Keep(fresh, [Old(1, r => r.FullRead = ruined), Old(2, r => r.FullRead = readAgain)]) is { FullRead: null, Since: null, Note: null }
+            && HistoryStore.Keep(fresh, [Old(1, r => r.FullRead = ruined), Old(3, r => r.Erase = wipe)]).FullRead is null && HistoryStore.Keep(fresh, [Old(1, r => r.FullRead = ruined), Old(3, r => r.Erase = halfWipe)]).FullRead == ruined
+            && HistoryStore.Keep(Old(30, r => r.FullRead = readAgain), [Old(1, r => r.FullRead = ruined)]).FullRead is null);
+        var fake = new CapacityResult { TestedBytes = 1000, GoodBytes = 100, Wrong = 9 }; var lostSome = new RescueResult { When = d0.AddHours(1), Size = 1000, Copied = 900, Lost = 100 << 10, LostAt = [7] };
+        Check("Guardar defeito: capacidade falsa, zeramento que falhou, autoteste reprovado e resgate com perda não somem", HistoryStore.Keep(Old(24 * 400, _ => { }), [Old(1, r => r.Capacity = fake)]).Capacity == fake
+            && HistoryStore.Keep(fresh, [Old(1, r => r.Erase = new() { When = d0.AddHours(1), Size = 1000, Erased = 1000, NotZero = 4 })]).Erase is { NotZero: 4 }
+            && HistoryStore.Keep(fresh, [Old(1, r => r.SelfTest = new() { When = d0.AddHours(1), Passed = false })]).SelfTest is { Passed: false } && HistoryStore.Keep(fresh, [Old(1, r => r.SelfTest = new() { When = d0.AddHours(1), Passed = true })]).SelfTest is null
+            && HistoryStore.Keep(fresh, [Old(1, r => r.Rescue = lostSome)]).Rescue == lostSome && HistoryStore.Keep(fresh, [Old(1, r => r.Rescue = lostSome), Old(3, r => r.Erase = wipe)]).Rescue is null);
+        StabilityResult loose = new() { Reads = 500, Failed = 3, Ran = 120 };
+        Check("Guardar defeito: o de cabo vale por uns dias, e resultado bom ou análise futura não entram", HistoryStore.Keep(fresh, [Old(1, r => r.Stability = loose)]).Stability == loose && HistoryStore.Keep(Old(24 * 9, _ => { }), [Old(1, r => r.Stability = loose)]).Stability is null
+            && HistoryStore.Keep(fresh, [Old(1, r => r.Stability = new() { Reads = 500, Ran = 120 })]).Stability is null && HistoryStore.Keep(fresh, [Old(40, r => r.FullRead = ruined)]) is { FullRead: null, Since: null });
+
         // Troca de cabos: o caso real de 30/12
         QuickResult Hung(int n = 11) => new() { Ran = 300, Visits = 130, Regions = 100, Stalls = n, WorstMs = 5000, Gone = n, Wrote = true };
         Report Trial(double h, QuickResult? x, string? where = null, bool? movedAll = null, bool? goodOld = null) { var r = At(h, x); r.Disk = r.Disk with { Port = where }; r.Swapped = movedAll; r.GoodThere = goodOld; return r; }
@@ -423,6 +462,7 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
         }
         StabilityResult calm = new() { Reads = 9000, Ran = 300, Seconds = 300 };
         Check("Laudo: disco bom é aprovado e diz o que não provou", Audited(bigHd, healthy, calm).Audit is { Outcome: "aprovado", Steps.Count: 5 } a1 && a1.Limits.Any(x => x.Contains("99%")));
+        Check("Laudo: com etapa que não rodou, não diz que passou em todas", Audited(bigHd, healthy, calm, null).Audit is { } a0 && !a0.Text.Contains("todas as etapas") && (a0.Outcome != "aprovado" || a0.Text.Contains("Não rodou: Teste interno do disco")));
         Check("Laudo: travou é reprovado, sem culpar o disco antes da troca", Audited(null, real14, null).Audit is { Outcome: "reprovado" } a2 && a2.Text.Contains("pra saber se é o disco") && !a2.Text.Contains("defeito") && a2.Steps.Any(x => x.State == "pulado"));
         Check("Laudo: setor que não lê reprova", Audited(badZone, healthy, calm).Audit!.Outcome == "reprovado");
         Check("Laudo: autoteste reprovado reprova", Audited(bigHd, healthy, calm, false).Audit!.Outcome == "reprovado");
@@ -485,6 +525,7 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
             if (fullRead is { } v) r.FullRead = new() { Size = gb2, Read = gb2, Mbps = v, Curve = readCurve }; return r;
         }
         Verdict Told(TwoWayResult? t) => VerdictEngine.Evaluate(new() { Passed = true, Kind = DiskKind.Hdd }, new() { Planned = 400, Tested = 400 }, DiskKind.Hdd, twoWay: t);
+        Check("Ler x gravar: gravação lenta avisa que em HD SMR isso é normal", Told(new TwoWayResult { Read = 137, Write = 50, Slow = "gravacao", Percent = 36 }).Reasons.Any(r => r.Text.Contains("SMR")));
         var goodHd = TwoWay.Of(Both(two, 182), []); var weakHd = TwoWay.Of(Both(oneTb, 105), []);
         Check($"Ler x gravar: o HD de 2 TB faz as duas iguais ({goodHd?.Read:0} e 182)", goodHd is { Slow: "igual", Percent: >= 95 } && Told(goodHd).Score == 100);
         Check($"Ler x gravar: o HD de 1 TB grava mal ({weakHd?.Read:0} e 105)", weakHd is { Slow: "gravacao", Percent: > 70 and < 82 } && Told(weakHd) is { Level: Level.Bom, Score: 95 });
@@ -548,7 +589,31 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
         var shelf = new CopyStore(Path.Combine(bench, "copias.json")); shelf.Add(info.Path); CopyStore.Write(info); var sheet = shelf.Find(info.Path)!;
         using (var only = ImageRescue.Open(sheet, default)) { var some = new byte[70000]; Check("Resgate pra arquivo: a cópia abre sem o disco", only.Read(12345, some) == 0 && some.AsSpan().SequenceEqual(dying.AsSpan(12345, 70000)) && sheet.Pct == 100); }
         shelf.Forget(info.Path); Check("Resgate pra arquivo: tirar da lista não apaga a cópia", shelf.All().Count == 0 && File.Exists(info.Path));
+
+        // 60 pontos que travam, um a cada 16 MB: cada tentativa para na 40ª travada, e a seguinte tem que continuar dali
+        const int spots = 60; var wide = new CopyInfo { Path = Path.Combine(bench, "travado.img"), Model = "TESTE", Key = "k", Size = (spots + 1) * (16L << 20) };
+        bool Stuck(long at, int n) { var k = (at - (8L << 20) + (16L << 20) - 1) / (16L << 20); return k is >= 0 and < spots && (8L << 20) + k * (16L << 20) < at + n; }
+        var tries60 = 0; var moved60 = true; ImageResult? allOfIt = null;
+        for (; tries60 < 8 && allOfIt is null; tries60++)
+        {
+            var had = wide.Good;
+            try { using var m = ImageRescue.Start(wide, new Sticky(Stuck), default); m.RestMs = 0; allOfIt = m.Run((_, _) => { }, _ => { }); } catch (AppException) { moved60 &= wide.Good > had; }
+        }
+        Check("Salvar disco: com mais de 40 travadas, cada Continuar avança e a cópia termina", allOfIt is { Stopped: false } && moved60 && tries60 is > 1 and <= 5 && wide.Done && allOfIt.Missing == spots * 65536L);
+        var insisted = 0; var ended = false;
+        for (; insisted < 4 && !ended; insisted++)
+            try { using var m = ImageRescue.Start(wide, new Sticky(Stuck), default); m.RestMs = 0; m.Run((_, _) => { }, _ => { }); ended = true; } catch (AppException) { }
+        Check("Salvar disco: insistir nos que travaram também não repete sempre os mesmos 40", ended && insisted == 2 && wide.Insisted == 0);
         Directory.Delete(bench, true);
+    }
+    {
+        var small = new MemorySource(new byte[8 << 20]); var box = new Recovery(); var one = new Found("Fotos", "jpg", 1 << 20, 5);
+        var crowded = new CarveResult { Size = 8 << 20, Read = 4 << 20 }; for (var i = 0; i < Carver.MaxFiles; i++) crowded.Files.Add(one);
+        Recoverer.Scan(small, box, _ => { }, (_, _) => { }, default, null, crowded);
+        Check("Busca por tipo: parar no limite de arquivos avisa que o resto do disco não foi lido", box.Diagnosis[^1] is { Level: Level.Cuidado } capNote && capNote.Title.Contains("parada em 50%") && capNote.Text.Contains("limite"));
+        var jpgAt8k = new byte[1 << 20]; new byte[] { 0xFF, 0xD8, 0xFF, 0xE0 }.CopyTo(jpgAt8k, 8192); var gone24 = new MemorySource(jpgAt8k);
+        Check("NTFS: arquivo apagado cujo começo não combina com o tipo sai sem garantia", Ntfs.DoubtOf(gone24, "foto.jpg", false, 5000, false, 0, 4096) == Recoverer.Taken && Ntfs.DoubtOf(gone24, "foto.jpg", false, 5000, false, 0, 8192) is null
+            && Ntfs.DoubtOf(gone24, "foto.jpg", true, 5000, false, 0, 4096) is null && Ntfs.DoubtOf(gone24, "nota.xyz", false, 5000, false, 0, 4096) is null && Ntfs.DoubtOf(gone24, "foto.jpg", false, 5000, true, 0, -1) is null);
     }
     Check("Disco vazio é avisado", Recoverer.Open(new MemorySource(new byte[8 << 20]), "SSD BOM", false, (_, _) => { }, default).Diagnosis.Exists(d => d.Title.Contains("vazio")));
     Recoverer.Scan(source, recovery, _ => { }, (_, _) => { }, default);
@@ -563,6 +628,12 @@ if (Array.IndexOf(args, "--estavel") is >= 0 and var st0)
         Check("Salvar: pedaço que não leu é avisado e o só com zeros fica de fora", saved is { Damaged: 1, Empty: 1, Failed: 0, Stopped: false } && !written.Any(w => w.EndsWith("zeros.txt")) && File.ReadAllText(saved.Summary).Contains("não leram"));
         Check("Salvar: nome malicioso não sai da pasta", written.Any(w => w.EndsWith(".._.._fora.txt")) && written.Any(w => w.EndsWith("_CON")) && !File.Exists(Path.Combine(output, "..", "fora.txt")));
         var stop = new CancellationTokenSource(); stop.Cancel();
+        {
+            var readsQ = 0; source.Before = _ => { if (++readsQ > 2) throw new AppException("O disco desconectou."); }; AppException? fellOff = null; var half = output + "\\q";
+            try { Recoverer.Save(source, recovery.Tree, all, half, _ => { }, default); } catch (AppException e) { fellOff = e; }
+            source.Before = null; var note = Path.Combine(half, "Resumo da recuperação.txt"); var kept = File.Exists(note) ? Directory.GetFiles(half, "*", SearchOption.AllDirectories).Length - 1 : -1;
+            Check("Salvar: disco que some no meio não deixa arquivo pela metade e escreve o resumo", fellOff is not null && kept >= 0 && fellOff.Message.Contains($"salvos {kept:N0} arquivos") && File.ReadAllText(note).Contains("parou de responder"));
+        }
         Check("Salvar: parar não deixa arquivo pela metade", Recoverer.Save(source, recovery.Tree, all, output + "\\p", _ => { }, stop.Token) is { Stopped: true, Saved: 0 } && Directory.GetFiles(output + "\\p").Length == 1);
     }
     finally { if (Directory.Exists(output)) Directory.Delete(output, true); }
@@ -912,6 +983,15 @@ Check("Atualização: troca os arquivos e sabe desfazer", swapped && Is("a.txt")
 Seed(); var failedSwap = false;
 using (File.Open(Path.Combine(up, "b.txt"), FileMode.Open, FileAccess.Read, FileShare.None)) try { Updater.Swap(up, novo); } catch (IOException) { failedSwap = true; }
 Check("Atualização: se um arquivo travar, volta tudo", failedSwap && Is("a.txt") == "velho" && Is("b.txt") == "velho");
+Seed(); var back3 = Updater.Swap(up, novo); var stuckUndo = false;
+using (File.Open(Path.Combine(up, "a.txt"), FileMode.Open, FileAccess.Read, FileShare.None)) try { back3(); } catch (IOException) { stuckUndo = true; }
+var undone = Updater.Repair(up);
+Check("Atualização: desfazer que trava no meio é terminado na próxima abertura", stuckUndo && undone && Is("a.txt") == "velho" && Is("b.txt") == "velho");
+{
+    Seed(); var mark = Path.Combine(up, Updater.WorkFolder, "no-meio"); File.WriteAllText(mark, "1"); var refused = false;
+    try { Updater.DownloadAsync(Updater.Parse(Rel("v0.10.0"), v070)!, up, _ => { }).GetAwaiter().GetResult(); } catch (AppException) { refused = true; } catch (Exception) { }
+    Check("Atualização: não baixa outra por cima de uma troca que ficou pela metade", refused && File.Exists(mark) && File.Exists(Path.Combine(novo, "a.txt"))); File.Delete(mark);
+}
 Directory.Delete(up, true);
 
 // Velocidade ao vivo: 100 MB/s por 60 s e depois 50 MB/s, com o mesmo tanto ainda por conferir
@@ -1039,7 +1119,16 @@ void Trechos()
     DiskLayout Lay(params PartInfo[] p) => new("GPT", two, false, false, [.. p]); var msr = new PartInfo(1 << 20, 16L << 20, "Reservada", "", "", "", null);
     Check("Trechos: a reservada do GPT não atrapalha", BlockCheck.Blocked(Lay(msr)) is null && BlockCheck.Blocked(Lay()) is null);
     Check("Trechos: qualquer outra partição bloqueia a gravação, mesmo sem letra", new[] { "Dados", "Linux", "Recuperação", "Dinâmica", "Inicialização", "Estendida" }.All(k => BlockCheck.Blocked(Lay(msr, new PartInfo(300L << 20, 1L << 30, k, "", "", "", null))) is not null) && BlockCheck.Blocked(Lay(msr with { Length = 400L << 20 })) is not null);
-    Check("Trechos: disco do Windows, com letra ou pendrive nunca grava", new DiskInfo[] { new("x", 99, "a", "b", two, "SATA", DiskKind.Hdd, true, []), new("x", 99, "a", "b", two, "SATA", DiskKind.Hdd, false, ["E"]), new("x", 99, "a", "b", two, "USB", DiskKind.Flash, false, []), new("x", 99, "a", "b", two, "SATA", DiskKind.Hdd, false, []) }.All(d => BlockCheck.WhyNotWrite(d) is not null));
+    // A tabela e o conteúdo entram de fora, pra cada trava ser testada sozinha: lendo o disco de verdade, todo caso recusava por não achar o disco.
+    DiskInfo Unit(bool system = false, string[]? letters = null, DiskKind kind = DiskKind.Hdd) => new("x", 99, "a", "b", two, "SATA", kind, system, letters ?? []);
+    DiskLayout Never(DiskInfo _) => throw new InvalidOperationException("não era pra ler"); void Dirty(DiskInfo _) => throw new AppException("tem dados"); void Blank(DiskInfo _) { }
+    var bare = new DiskLayout("RAW", two, false, false, []);
+    Check("Trechos: disco do Windows, com letra ou pendrive nunca grava, cada um pelo seu motivo", BlockCheck.WhyNotWrite(Unit(system: true), Never, Blank)!.Contains("Windows")
+        && BlockCheck.WhyNotWrite(Unit(letters: ["E"]), Never, Blank)!.Contains("tem partição") && BlockCheck.WhyNotWrite(Unit(kind: DiskKind.Flash), Never, Blank)!.Contains("pendrive")
+        && BlockCheck.WhyNotWrite(Unit(), _ => Lay(msr, new PartInfo(300L << 20, 1L << 30, "Linux", "", "", "", null)), Blank)!.Contains("tem partição")
+        && BlockCheck.WhyNotWrite(Unit(), _ => throw new AppException("x"), Blank)!.Contains("não consegui conferir"));
+    Check("Trechos: disco livre grava, com tabela vazia ou sem tabela e zerado", BlockCheck.WhyNotWrite(Unit(), _ => Lay(msr), Dirty) is null && BlockCheck.WhyNotWrite(Unit(), _ => Lay(), Dirty) is null && BlockCheck.WhyNotWrite(Unit(), _ => bare, Blank) is null);
+    Check("Trechos: disco sem tabela mas com dados não grava", BlockCheck.WhyNotWrite(Unit(), _ => bare, Dirty) == BlockCheck.NoTable);
 
     // Conferir se apagou mesmo: dado do app não é resto de ninguém
     var left = new byte[1 << 20]; new Random(1).NextBytes(left); BlockCheck.Stamp(left, 8 << 20, 77);
@@ -1170,6 +1259,44 @@ Check("Soltar: porta SATA fixa não bloqueia", HotSwap.WhyNot(new("i", 60, "M", 
     Check("Explorador: só chama de aberto pelo Windows o que tem letra e formato", Explorer.Plain(new("MBR", 99, false, false, somePlain)) is [{ Letter: "E" }]);
     var twice = new[] { "common.js", "app.js", "parts.js", "explorer.js" }.Where(f => File.Exists(Path.Combine(home, "wwwroot", f))).SelectMany(f => System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(Path.Combine(home, "wwwroot", f)), @"(?m)^(?:const|let|(?:async )?function) +([\w$]+)").Select(m => m.Groups[1].Value)).GroupBy(n => n).Where(g => g.Count() > 1).Select(g => g.Key).ToList();
     Check("Tela: nenhum nome repetido entre os arquivos " + string.Join(", ", twice), twice.Count == 0);
+    {
+        // A ordem importa: recusar o destino tem que vir antes de esquecer onde um resgate parou.
+        var form = File.ReadAllText(Path.Combine(home, "MainForm.cs"));
+        bool First(string from, string refusal) { var at = form.IndexOf(from, StringComparison.Ordinal); var no = at < 0 ? -1 : form.IndexOf(refusal, at, StringComparison.Ordinal); var wipe = at < 0 ? -1 : form.IndexOf("_rescues.DeleteTo(", at, StringComparison.Ordinal); return no > 0 && wipe > no; }
+        Check("Clone, pendrive de instalação e Levar o Windows recusam o destino antes de esquecer os pontos de parada", First("var isoSure", "cannotBoot") && First("case \"winMove\"", "cannotMove") && First("case \"clone\"", "cannotClone"));
+        var node = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Select(p => Path.Combine(p.Trim('"'), "node.exe")).FirstOrDefault(File.Exists);
+        if (node is null) Console.WriteLine("AVISO: sem o Node.js instalado, os 3 testes da tela (cartões e certificado) não rodaram.");
+        else
+        {
+            var script = Path.Combine(Path.GetTempPath(), "pda-tela-" + Guid.NewGuid().ToString("N") + ".js");
+            File.WriteAllText(script, """
+                const fs = require('fs'), vm = require('vm'); const [, , common, paper] = process.argv;
+                const mk = () => { const e = { children: [], textContent: '', hidden: false, append(...c) { e.children.push(...c); } }; return e; };
+                const els = {}; const document = { createElement: mk, getElementById: id => els[id] ??= mk() };
+                const window = { chrome: { webview: { addEventListener() { }, postMessage() { } } } };
+                const ctx = vm.createContext({ document, window });
+                vm.runInContext(fs.readFileSync(common, 'utf8') + '\n' + fs.readFileSync(paper, 'utf8') + '\n;globalThis.api = { metricItems, certificate };', ctx);
+                const cards = r => Object.fromEntries(ctx.api.metricItems({ disk: { kind: 'hdd', size: 1e12 }, ...r }).map(e => [e.children[0].textContent, e.children[1].textContent]));
+                const out = {
+                  sample: cards({ erase: { passed: true }, leftover: {}, quick: { realVisits: 0 }, rescue: { wrong: 3 }, fullRead: { bad: 0, read: 25e10, size: 1e12 } }),
+                  whole: cards({ erase: { passed: true, fullCheck: true }, leftover: { full: true }, quick: { realVisits: 20 }, rescue: {}, fullRead: { bad: 0, read: 1e12, size: 1e12 } }),
+                };
+                try {
+                  ctx.api.certificate({ report: { when: '2027-01-01T10:00:00', disk: { kind: 'flash', model: 'PENDRIVE X', serial: 'ABC123', size: 32e9 }, erase: { size: 32e9, when: '2027-01-01T09:00:00', fullCheck: true, checked: 0, writeErrors: 0, readErrors: 0 } }, when: '2027-01-01T10:00:00' });
+                  out.paper = els.disk.children.map(r => r.children.map(c => c.textContent).join('=')).join('|');
+                } catch (e) { out.paper = 'ERRO ' + e.message; }
+                console.log(JSON.stringify(out));
+                """);
+            var run = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(node) { ArgumentList = { script, Path.Combine(home, "wwwroot", "common.js"), Path.Combine(home, "wwwroot", "paper.js") }, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, StandardOutputEncoding = System.Text.Encoding.UTF8 })!;
+            var said = run.StandardOutput.ReadToEnd(); var wrong = run.StandardError.ReadToEnd(); run.WaitForExit(); File.Delete(script); if (wrong.Length > 0) Console.WriteLine("   node: " + wrong.Trim());
+            string Card(string set, string name) { try { return System.Text.Json.JsonDocument.Parse(said).RootElement.GetProperty(set).TryGetProperty(name, out var v) ? v.GetString() ?? "" : ""; } catch (Exception) { return "?"; } }
+            Check("Cartões: amostra, área vazia, leitura parada e cópia que não conferiu não saem como resultado cheio", Card("sample", "Apagamento") == "Zerado, conferido por amostra" && Card("sample", "Restos") == "Só zeros na amostra" && Card("sample", "Teste rápido") == "Só achou área vazia"
+                && Card("sample", "Resgate") == "Copiou, mas a conferência não bateu" && Card("sample", "Leitura completa") == "Sem defeito, parou em 25%");
+            Check("Cartões: resultado inteiro continua dizendo que foi inteiro", Card("whole", "Apagamento") == "Zerado e conferido" && Card("whole", "Restos") == "Só zeros" && Card("whole", "Teste rápido") == "Passou" && Card("whole", "Resgate") == "Copiou tudo" && Card("whole", "Leitura completa") == "Sem defeito");
+            var paper = ""; try { paper = System.Text.Json.JsonDocument.Parse(said).RootElement.GetProperty("paper").GetString() ?? ""; } catch (Exception) { }
+            Check("Certificado de apagamento sai pra pendrive, que não tem SMART", paper.Contains("Modelo=PENDRIVE X") && paper.Contains("Número de série=ABC123"));
+        }
+    }
     var js = File.ReadAllText(Path.Combine(home, "wwwroot/app.js")); var table = js[js.IndexOf("const asks = [")..]; table = table[..table.IndexOf("];")];
     var ways = System.Text.RegularExpressions.Regex.Matches(table, @"\[/(.+?)/, '(\w+)'\]").Select(m => new System.Text.RegularExpressions.Regex(m.Groups[1].Value)).ToList();
     var begs = new System.Text.RegularExpressions.Regex(@"\b([Uu]se|[Cc]lique em|[Ff]aça (o|a|outro)|[Rr]epita (o|a)|[Rr]ode( o)?|direto em|mas) (?=[A-Z][a-zá-ú]+ )"); var loose = new System.Text.RegularExpressions.Regex(@"\b(repita|zere)[.:,]");
@@ -1266,6 +1393,12 @@ Check("Soltar: porta SATA fixa não bloqueia", HotSwap.WhyNot(new("i", 60, "M", 
         Check($"Mover: {cuts} quedas de luz e {turnedBack} voltas atrás, nenhum byte perdido", lost == 0 && cuts > 200 && turnedBack > 30);
         var bad = new CutDisk(64 * U, rnd) { Broken = 20 * U }; string? told = null; try { Mover.Scan(bad, 10 * U, 30 * U, Shape.All(30L << 20), (_, _) => { }, default, U); } catch (AppException e) { told = e.Message; }
         Check("Mover: pedaço que não lê é achado antes de mexer", told?.Contains("Não mexi em nada") == true);
+        {
+            var busy = new MoveStore(dir); busy.Begin(new() { Disk = "w", Length = 1 }, []); busy.Save("w", 3, false); var wPos = Directory.GetFiles(dir, "*.pos").Single();
+            var grip = File.Open(wPos, FileMode.Open, FileAccess.Read, FileShare.None); var letGo = Task.Run(() => { Thread.Sleep(400); grip.Dispose(); });
+            var wrote7 = false; try { busy.Save("w", 7, false); wrote7 = true; } catch (Exception e) when (e is IOException or AppException) { }
+            letGo.Wait(); Check("Mover: diário preso por outro programa por um instante não para a mudança", wrote7 && busy.Load("w") is { Done: 7 }); busy.Delete("w");
+        }
         var torn = new MoveStore(dir); torn.Begin(new() { Disk = "y", Length = 1 }, []); torn.Save("y", 5, false); torn.Save("y", 9, true); var pos = Directory.GetFiles(dir, "*.pos")[0]; var raw = File.ReadAllBytes(pos); raw[8] ^= 0xFF; File.WriteAllBytes(pos, raw);
         Check("Mover: diário rasgado volta pro ponto anterior", torn.Load("y") is { Done: 5, Back: false }); torn.Delete("y"); Check("Mover: diário some no final", !torn.Has("y") && Directory.GetFiles(dir).Length == 0);
     }
@@ -1308,6 +1441,7 @@ Check("Soltar: porta SATA fixa não bloqueia", HotSwap.WhyNot(new("i", 60, "M", 
     DiskInfo Dk(double gb, DiskKind k = DiskKind.Hdd) => new("k", 60, "M", "S", (long)(gb * 1e9), "USB", k, false, []);
     Check("Aparelho: PlayStation é uma opção só, com as 3 pastas, em FAT32 até 2 TB", DeviceKit.All.Where(k => k.Group == "PlayStation").ToList() is [{ Name: "PLAYSTATIONS", Folders.Length: 3 } ps] && DeviceKit.SystemFor(ps, 31457280000) == "FAT32" && DeviceKit.SystemFor(ps, 2_000_398_934_016) == "FAT32" && DeviceKit.SystemFor(ps, 4_000_787_030_016) == "exFAT" && DeviceKit.WhyNot(ps, Dk(4000)) is null);
     Check("Aparelho: Nintendo saiu, e o Xbox 360 tem 2 modos", !DeviceKit.All.Any(k => k.Group == "Nintendo") && DeviceKit.All.Count(k => k.Name.StartsWith("Xbox 360")) == 2);
+    Check("Aparelho: atualizar o Xbox 360 também recusa acima de 2 TB, antes de apagar", DeviceKit.WhyNot(DeviceKit.Find("x360up"), Dk(4000)) is not null && DeviceKit.WhyNot(DeviceKit.Find("x360up"), Dk(32)) is null);
     Check("Aparelho: Xbox de 128 GB pra cima, 360 até 2 TB", DeviceKit.WhyNot(DeviceKit.Find("xoneplay"), Dk(64)) is not null && DeviceKit.WhyNot(DeviceKit.Find("xoneplay"), Dk(128)) is null && DeviceKit.WhyNot(DeviceKit.Find("x360play"), Dk(4000)) is not null);
     Check("Aparelho: nenhum repetido, e FAT32 nunca passa de 2 TB", DeviceKit.All.Select(k => k.Id).Distinct().Count() == DeviceKit.All.Length && DeviceKit.All.Where(k => k.System == "FAT32").All(k => DeviceKit.WhyNot(k, Dk(3000)) is not null || k.Max == 0 && k.Id is "x360up"));
 
@@ -1499,6 +1633,13 @@ sealed class Dying(byte[] data) : IFragile
         Bytes += d.Length; data.AsSpan((int)at, d.Length).CopyTo(d); return 0;
     }
     public bool Return() => !Gone;
+    public void Dispose() { }
+}
+/// <summary>Disco só de zeros que trava (erro 995) em toda leitura que encosta num ponto marcado.</summary>
+sealed class Sticky(Func<long, int, bool> stuck) : IFragile
+{
+    public int Read(long at, Span<byte> d) { if (stuck(at, d.Length)) return 995; d.Clear(); return 0; }
+    public bool Return() => true;
     public void Dispose() { }
 }
 sealed class FakeLoad : ILoad { public LoadState Now; public LoadState? Always; public void Ours(long bytes) { } public LoadState Look() => Always ?? Now; }

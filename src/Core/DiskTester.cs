@@ -9,6 +9,8 @@ public static class DiskTester
 {
     private const int Mb = 1 << 20, Block = RawIo.Size;
     private const int MaxErrors = 5;
+    /// <summary>O disco sumiu do Windows no meio. Quem chama compara com esse texto pra pôr a queda no veredito.</summary>
+    public const string Dropped = "O disco desconectou no meio do teste. Confira o cabo ou o adaptador.";
 
     /// <summary>Lê pontos espalhados pelo disco inteiro. O callback recebe (posição, total, estado).</summary>
     public static SurfaceResult Surface(DiskInfo disk, DiskKind kind, Action<int, int, string> report, CancellationToken ct)
@@ -31,7 +33,7 @@ public static class DiskTester
             var where = i == 0 ? 0 : i == points - 1 ? disk.Size - Mb : (long)(slice * (i + Random.Shared.NextDouble()));
             var error = io.Transfer(handle, where / Mb * Mb, Mb, out var ms);
             ct.ThrowIfCancellationRequested();
-            if (Native.IsDisconnected(error)) throw new AppException("O disco desconectou no meio do teste. Confira o cabo ou o adaptador.");
+            if (Native.IsDisconnected(error)) throw new AppException(Dropped);
 
             result.Tested++;
             var state = error != 0 ? "bad" : ms > slowMs ? "slow" : "ok";
@@ -46,7 +48,8 @@ public static class DiskTester
     }
 
     /// <summary>Velocidade de leitura sequencial em cinco regiões do disco.</summary>
-    public static List<SpeedPoint> ReadSpeed(DiskInfo disk, Action<SpeedPoint> report, CancellationToken ct, ILoad? load = null)
+    /// <param name="failed">Recebe a região (0 a 100) que deu erro ou não respondeu: isso é defeito, e não pode sumir calado.</param>
+    public static List<SpeedPoint> ReadSpeed(DiskInfo disk, Action<SpeedPoint> report, CancellationToken ct, ILoad? load = null, Action<int>? failed = null)
     {
         using var handle = OpenDisk(disk);
         using var io = new RawIo(ct);
@@ -55,7 +58,7 @@ public static class DiskTester
         {
             var zeros = true;
             var start = (long)(Math.Max(0, disk.Size - 4096L * Mb) * (position / 100.0)) / Mb * Mb;
-            if (Measure(io, handle, start, Math.Min(start + 4096L * Mb, disk.Size), 1.2, ct, load: load, blank: () => zeros = false) is not { } mbps) continue;
+            if (Measure(io, handle, start, Math.Min(start + 4096L * Mb, disk.Size), 1.2, ct, load: load, blank: () => zeros = false, broke: () => failed?.Invoke(position)) is not { } mbps) continue;
             var p = new SpeedPoint(position, mbps, FullAudit.IsHollow(disk.Kind, mbps, zeros));
             list.Add(p);
             report(p);
@@ -86,7 +89,7 @@ public static class DiskTester
         return Measure(io, handle, 0, max, 8, ct, write: true, report) ?? throw new AppException("O disco deu erro ao gravar.");
     }
 
-    private static double? Measure(RawIo io, SafeFileHandle handle, long start, long end, double seconds, CancellationToken ct, bool write = false, Action<Live>? report = null, ILoad? load = null, Action? blank = null)
+    private static double? Measure(RawIo io, SafeFileHandle handle, long start, long end, double seconds, CancellationToken ct, bool write = false, Action<Live>? report = null, ILoad? load = null, Action? blank = null, Action? broke = null)
     {
         var clock = Stopwatch.StartNew();
         long done = 0;
@@ -96,8 +99,8 @@ public static class DiskTester
             ct.ThrowIfCancellationRequested();
             var error = io.Transfer(handle, at, Block, out _, write);
             ct.ThrowIfCancellationRequested();
-            if (Native.IsDisconnected(error)) throw new AppException("O disco desconectou no meio do teste. Confira o cabo ou o adaptador.");
-            if (error != 0) return null;
+            if (Native.IsDisconnected(error)) throw new AppException(Dropped);
+            if (error != 0) { broke?.Invoke(); return null; }
             if (blank is not null && io.Data[..Block].ContainsAnyExcept((byte)0)) { blank(); blank = null; } // achou dado: não é área vazia
             done += Block; load?.Ours(Block);
             meter?.Tick(done);

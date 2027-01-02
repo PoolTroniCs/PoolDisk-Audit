@@ -37,7 +37,9 @@ public static class BootStick
             if (!File.Exists(from + @"efi\boot\bootx64.efi") && !File.Exists(from + @"efi\boot\bootaa64.efi") && !File.Exists(from + "bootmgr")) throw new AppException("Essa imagem não tem como iniciar um PC. Não apaguei nada.");
             var files = Directory.GetFiles(from, "*", SearchOption.AllDirectories).Select(f => new FileInfo(f)).ToList(); var big = files.Find(f => f.Length > uint.MaxValue || f.Name.Equals("install.wim", StringComparison.OrdinalIgnoreCase) && f.Length > (long)splitMb << 20);
             if (big is not null && !big.Name.EndsWith(".wim", StringComparison.OrdinalIgnoreCase)) throw new AppException($"O arquivo {big.Name} passa de 4 GB, e o formato que todo PC inicia não aceita. Baixe a imagem no site da Microsoft. Não apaguei nada.");
-            report(Step("Formatando", 1)); var letter = await FlashFormatter.RunAsync(disk, "FAT32", iso.Label.Length > 0 ? iso.Label : "INSTALAR", null, (s, p) => report(Step(s, p / 20))); var to = letter + @":\";
+            report(Step("Formatando", 1)); var letter = await FlashFormatter.RunAsync(disk, "FAT32", iso.Label.Length > 0 ? iso.Label : "INSTALAR", null, (s, p) => report(Step(s, p / 20)));
+            if (letter.Length == 0) throw new AppException("Formatei o pendrive, mas o Windows não deu letra pra ele. Tire, ligue de novo e tente outra vez.");
+            var to = letter + @":\";
             await Task.Factory.StartNew(() => Files(from, to, files, big, splitMb, report, ct), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             // Pra PC antigo, sem UEFI: código de início na partição e no disco, e ela marcada como ativa
             if (File.Exists(to + "bootmgr") && Path.Combine(Environment.SystemDirectory, "bootsect.exe") is var tool && File.Exists(tool)) { Tool(tool, $"/nt60 {letter}: /mbr /force"); using var io = new RawBlocks(disk, true); if (io.Read(0, 4096) == 0 && io.Data[510] == 0x55) { io.Data[446] = 0x80; io.Write(0, 4096); io.Flush(); } }

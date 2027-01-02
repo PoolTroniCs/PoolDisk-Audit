@@ -12,7 +12,7 @@ public static class VerdictEngine
     /// <param name="proven">Último teste do disco inteiro que passou, se ainda serve de prova.</param>
     /// <param name="when">Data da análise. Sem ela, vale agora.</param>
     public static Verdict Evaluate(SmartData? s, SurfaceResult? surface, DiskKind kind, CapacityResult? capacity = null, EraseResult? erase = null, ThermalResult? thermal = null,
-        DateTime? proven = null, DateTime? when = null, ReadResult? fullRead = null, StabilityResult? stability = null, SelfTestResult? selfTest = null, RescueResult? rescue = null, SpeedScore? speed = null, ReviveResult? revive = null, KnockResult? knock = null, TwoWayResult? twoWay = null, QuickResult? quick = null, DateTime? quickWhen = null, CulpritResult? culprit = null, SweepResult? sweep = null, List<Reason>? grew = null)
+        DateTime? proven = null, DateTime? when = null, ReadResult? fullRead = null, StabilityResult? stability = null, SelfTestResult? selfTest = null, RescueResult? rescue = null, SpeedScore? speed = null, ReviveResult? revive = null, KnockResult? knock = null, TwoWayResult? twoWay = null, QuickResult? quick = null, DateTime? quickWhen = null, CulpritResult? culprit = null, SweepResult? sweep = null, List<Reason>? grew = null, int speedLost = 0, bool dropped = false)
     {
         var reasons = new List<Reason>();
         var score = 100;
@@ -50,13 +50,15 @@ public static class VerdictEngine
                 if (q.WriteLags) Add(Level.Cuidado, 33, $"Grava a menos da metade da velocidade de leitura{day}", $"Gravou a {q.WriteMbps:N0} MB/s e leu a {q.ReadMbps:N0} MB/s. Num HD, as duas deviam ser parecidas. {full}".Trim());
             }
             if (q.Disconnected) Add(Level.Cuidado, 45, $"Sumiu do Windows no Teste rápido{day}", trade);
-            if (q.Errors > 0) Add(Level.Cuidado, 45, $"{N(q.Errors, "erro", "erros")} no Teste rápido{day}", $"{q.ReadErrors} lendo e {q.WriteErrors} gravando. " + where);
-            if (q.Mismatches > 0) Add(Level.Cuidado, 45, $"Gravei uma coisa e li outra {N(q.Mismatches, "vez", "vezes")}", "Não guarde nada nele. " + trade);
+            // Dois erros ou mais que se repetem no mesmo lugar valem como duas falhas na superfície: é vermelho. Se vão e voltam, pode ser cabo, e fica amarelo.
+            var settled = q.Errors >= 2 && q.Again > 0 && q.Again >= q.Gone;
+            if (q.Errors > 0) Add(settled ? Level.Ruim : Level.Cuidado, settled ? 80 : 45, $"{N(q.Errors, "erro", "erros")} no Teste rápido{day}", $"{q.ReadErrors} lendo e {q.WriteErrors} gravando. " + where);
+            if (q.Mismatches > 0) Add(Level.Cuidado, 45, $"Gravei uma coisa e li outra {N(q.Mismatches, "vez", "vezes")}", "Enquanto não achar a causa, não guarde nada nele. " + trade);
             if (q.CrcAdded > 0) Add(Level.Cuidado, 31, $"+{q.CrcAdded} erros de comunicação no Teste rápido{day}", "Quase sempre é cabo. " + trade);
             if (q.Stalls > 0) Add(q.Stalls >= 3 ? Level.Cuidado : Level.Bom, q.Stalls >= 3 ? 35 : 8, $"Travou ou caiu muito {N(q.Stalls, "vez", "vezes")} no Teste rápido{day}",
                 $"{q.Stalls - q.WriteStalls} lendo e {q.WriteStalls} gravando, com o PC livre. A pior demorou {q.WorstMs / 1000:0.#} s{(q.Ran > 0 ? $", e o disco passou {100 * Math.Min(1, q.StallSeconds / q.Ran):0}% do teste parado" : "")}. " + (q.Enough ? $"Terminei antes, aos {q.Ran / 60:0.#} min, porque isso já bastava. " : "") + where);
             if (q.Clean) Add(Level.Bom, 0, $"Passou no Teste rápido{day}", q.Parts is not null
-                ? $"{(q.Wrote ? $"Gravei {q.WroteBytes / 1e9:N0} GB a {q.WriteMbps:N0} MB/s, li tudo de volta a {q.ReadMbps:N0} MB/s e veio igual" : $"Li {q.ReadBytes / 1e9:N0} GB{(q.ReadMbps > 0 ? $" a {q.ReadMbps:N0} MB/s" : "")}, sem gravar")}, em {q.Regions} trechos, um a cada 5% do disco. Levou {q.Ran / 60:0.#} min. {(q.Hollow ? $"Em {q.Visits - q.RealVisits} trechos o HD respondeu sem ler o prato, porque a área está vazia: neles, só a conexão foi testada. " : "")}É uma amostra: não garante o disco inteiro."
+                ? $"{(q.Wrote ? $"Gravei {q.WroteBytes / 1e9:N0} GB a {q.WriteMbps:N0} MB/s, {(q.ReadBytes >= q.WroteBytes ? "li tudo de volta" : $"li de volta {q.ReadBytes / 1e9:N0} GB")} a {q.ReadMbps:N0} MB/s e veio igual{(q.ReadBytes >= q.WroteBytes ? "" : ". O tempo acabou antes de eu reler o resto")}" : $"Li {q.ReadBytes / 1e9:N0} GB{(q.ReadMbps > 0 ? $" a {q.ReadMbps:N0} MB/s" : "")}, sem gravar")}, em {q.Regions} trechos, um a cada 5% do disco. Levou {q.Ran / 60:0.#} min. {(q.Hollow ? $"Em {q.Visits - q.RealVisits} trechos o HD respondeu sem ler o prato, porque a área está vazia: neles, só a conexão foi testada. " : "")}É uma amostra: não garante o disco inteiro."
                 : $"{q.Visits:N0} paradas em {q.Regions} regiões, {(q.Wrote ? "lendo e gravando" : "só lendo")}, em {q.Ran / 60:0.#} min. {FullAudit.Unread(q.Hollow ? q.Visits - q.RealVisits : 0, q.Visits)}É uma amostra: não garante o disco inteiro.");
         }
         if (s is not null)
@@ -103,6 +105,14 @@ public static class VerdictEngine
 
         if (surface is { Bad: > 0 })
             Add(surface.Bad >= 2 ? Level.Ruim : Level.Cuidado, surface.Bad >= 2 ? 80 : 45, $"{surface.Bad} falhas de leitura na superfície", "O app não conseguiu ler pontos do disco.");
+        // Erro lendo em sequência é falha de leitura igual às da superfície: somam pra decidir entre amarelo e vermelho.
+        if (speedLost > 0)
+        {
+            var unread = (surface?.Bad ?? 0) + speedLost;
+            Add(unread >= 2 ? Level.Ruim : Level.Cuidado, unread >= 2 ? 80 : 45, speedLost == 1 ? "1 trecho não leu na medida de velocidade" : $"{speedLost} trechos não leram na medida de velocidade",
+                "O disco deu erro ou não respondeu lendo em sequência. O Teste completo mostra onde fica o defeito.");
+        }
+        if (dropped) Add(Level.Cuidado, 45, "Sumiu do Windows durante a análise", "A análise não terminou. Desligue o PC, troque o cabo de dados, a porta e o cabo de energia, e analise de novo. Se continuar com tudo trocado, é o disco.");
         if (surface is { Tested: > 0 } && surface.Slow * 50 > surface.Tested)
             Add(Level.Cuidado, 31, $"{surface.Slow} pontos lentos", "Demoraram bem mais que o normal pra responder.");
         if (surface is { StoppedEarly: true, Bad: < 2 })
@@ -185,7 +195,7 @@ public static class VerdictEngine
             {
                 var bad = tw.Percent < 60; var write = tw.Slow == "gravacao";
                 Add(bad ? Level.Cuidado : Level.Bom, bad ? 31 : 5, write ? $"Lê bem, mas grava devagar: {tw.Percent}% da leitura" : $"Grava bem, mas lê devagar: {tw.Percent}% da gravação",
-                    facts + " Num HD bom, as duas são quase iguais." + where + (write ? " Pode ser a cabeça gravando mal, vibração ou falta de energia." : " O disco pode estar insistindo pra ler setores fracos.") + (solved ? "" : " Troque o cabo de energia e repita o Teste rápido: se continuar, é o disco."));
+                    facts + " Num HD bom, as duas são quase iguais." + where + (write ? " Pode ser a cabeça gravando mal, vibração ou falta de energia. Em HD do tipo SMR, gravar bem mais devagar é normal: confira o modelo antes de culpar o disco." : " O disco pode estar insistindo pra ler setores fracos.") + (solved ? "" : " Troque o cabo de energia e repita o Teste rápido: se continuar, é o disco."));
             }
         }
         if (knock is not null)
@@ -212,8 +222,9 @@ public static class VerdictEngine
         var worst = reasons.Count == 0 ? Level.Bom : reasons.Max(r => r.Level);
         if (s is null && worst != Level.Ruim) // sem SMART não dá pra dizer que está bom
         {
-            reasons.Insert(0, new(Level.Desconhecido, "Não consegui ler a saúde (SMART)", "O adaptador pode estar bloqueando. Ligue direto na SATA ou use outro adaptador."));
-            return new(Level.Desconhecido, null, "Não dá pra garantir", "Sem os dados de saúde, eu não posso dizer que esse disco está bom.", null, null, reasons);
+            var blind = new Reason(Level.Desconhecido, "Não consegui ler a saúde (SMART)", "O adaptador pode estar bloqueando. Ligue direto na SATA ou use outro adaptador.");
+            if (worst == Level.Bom) { reasons.Insert(0, blind); return new(Level.Desconhecido, null, "Não dá pra garantir", "Sem os dados de saúde, eu não posso dizer que esse disco está bom.", null, null, reasons); }
+            reasons.Add(blind); // já tem defeito medido: o cinza esconderia ele, então segue amarelo e avisa que faltou a saúde
         }
 
         score = worst switch { Level.Ruim => Math.Clamp(score, 1, 30), Level.Cuidado => Math.Clamp(score, 31, 69), _ => Math.Clamp(score, 70, 100) };

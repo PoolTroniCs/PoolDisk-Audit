@@ -54,6 +54,8 @@ public sealed class Updater(string api = Updater.Api, string downloads = Updater
     public static async Task<string> DownloadAsync(NewVersion next, string app, Action<double> progress)
     {
         var work = Path.Combine(app, WorkFolder);
+        // Com a marca ali, a pasta guarda a única cópia da versão antiga: apagar agora deixaria o app sem volta.
+        if (File.Exists(Path.Combine(work, Halfway))) throw new AppException("A última atualização não terminou de ser desfeita. Feche o app, abra de novo e tente outra vez.");
         if (Directory.Exists(work)) Directory.Delete(work, true);
         Directory.CreateDirectory(work);
         var zip = Path.Combine(work, "pacote.zip"); var fresh = Path.Combine(work, "novo");
@@ -105,10 +107,23 @@ public sealed class Updater(string api = Updater.Api, string downloads = Updater
             moves.Push((from, to));
         }
         var mark = Path.Combine(app, WorkFolder, Halfway);
-        void Undo() { while (moves.TryPop(out var m)) File.Move(m.To, m.From, true); File.Delete(mark); }
+        void Flag() { Directory.CreateDirectory(Path.GetDirectoryName(mark)!); using var f = new FileStream(mark, FileMode.Create, FileAccess.Write, FileShare.None, 1, FileOptions.WriteThrough); f.WriteByte(1); }
+        // A marca volta antes de desfazer: se um arquivo ficar preso no meio, a próxima abertura termina de pôr a versão antiga no lugar.
+        void Undo()
+        {
+            Flag();
+            while (moves.TryPeek(out var m))
+            {
+                for (var tries = 0; ; tries++)
+                    try { File.Move(m.To, m.From, true); break; }
+                    catch (IOException) when (tries < 10) { Thread.Sleep(100); }
+                moves.Pop();
+            }
+            File.Delete(mark);
+        }
         try
         {
-            using (var f = new FileStream(mark, FileMode.Create, FileAccess.Write, FileShare.None, 1, FileOptions.WriteThrough)) f.WriteByte(1);
+            Flag();
             // O programa em si por último: se a luz cair no meio, ainda abre o antigo, que desfaz a troca.
             foreach (var file in Directory.GetFiles(fresh, "*", SearchOption.AllDirectories).OrderBy(f => Path.GetFileNameWithoutExtension(f).Equals("PoolDiskAudit", StringComparison.OrdinalIgnoreCase)))
             {

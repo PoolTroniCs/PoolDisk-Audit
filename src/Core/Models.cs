@@ -200,6 +200,10 @@ public sealed class Report
     public SurfaceResult? Surface { get; set; }
     public List<SpeedPoint> Speed { get; set; } = [];
     public SpeedScore? SpeedScore { get; set; }
+    /// <summary>Regiões (0 a 100) onde a medida de velocidade deu erro de leitura ou não respondeu.</summary>
+    public List<int> SpeedLost { get; set; } = [];
+    /// <summary>O disco sumiu do Windows no meio da análise.</summary>
+    public bool Dropped { get; set; }
     /// <summary>Velocidade do último trabalho longo contra a esperada.</summary>
     public CruiseResult? Cruise { get; set; }
     /// <summary>Leitura contra gravação, só em HD.</summary>
